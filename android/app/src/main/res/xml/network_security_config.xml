@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Un certificato firmato dalla CA aziendale installata sul telefono come
+     "certificato utente" viene accettato senza domande. Un self-signed si
+     accetta una volta controllando l'impronta (vedi MainActivity). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

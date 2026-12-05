@@ -1,0 +1,76 @@
+<h1 align="center">Raptor</h1>
+
+<p align="center"><b>I tuoi task sul tuo server.<br>Elenco, Kanban e calendario sugli stessi task, promemoria con notifica o sveglia.</b></p>
+
+<p align="center">
+  <img alt="Docker Compose" src="https://img.shields.io/badge/installazione-docker%20compose-2496ed?logo=docker&logoColor=white">
+  <img alt="Client" src="https://img.shields.io/badge/client-browser%20e%20Android-555555">
+  <img alt="Self-hosted" src="https://img.shields.io/badge/dati-sul%20tuo%20server-34c759">
+  <a href="LICENSE"><img alt="Licenza MIT" src="https://img.shields.io/badge/licenza-MIT-0a6cdf"></a>
+</p>
+
+Raptor è un gestore di task self-hosted, alternativa a Todoist.
+Un solo insieme di task, che vedi come **elenco**, come **Kanban** o su un **calendario** scegliendo la vista dal selettore in alto.
+Ogni task può avere un **promemoria**: una notifica sul telefono e nel browser, oppure una **sveglia** a schermo intero che suona anche con il telefono in silenzioso.
+
+## ✨ Cosa sa fare
+
+<table>
+  <tr><td width="30%">🗂️ <b>Tre viste, stessi task</b></td><td>Elenco per scadenza (in ritardo, oggi, domani, prossimi giorni), Kanban con Da fare / In corso / Fatto e calendario mensile. Si trascinano le schede tra le colonne e i task da un giorno all'altro (col dito: pressione lunga).</td></tr>
+  <tr><td>⏰ <b>Notifica o sveglia</b></td><td>All'ora, 10 o 30 minuti prima, un'ora o un giorno prima. Dalla notifica: Fatto o Tra 10 minuti. La sveglia sull'app Android è a schermo intero, anche a telefono bloccato.</td></tr>
+  <tr><td>🔁 <b>Ricorrenze</b></td><td>Ogni giorno, giorni feriali, ogni settimana, mese o anno: segnando fatto il task passa alla prossima data.</td></tr>
+  <tr><td>🎨 <b>Progetti</b></td><td>Raggruppano e colorano i task; filtro rapido in alto. Ricerca su titolo e note.</td></tr>
+  <tr><td>📱 <b>App Android offline</b></td><td>Funziona anche senza rete e senza server: i task stanno sul telefono e i promemoria partono dal telefono. Se colleghi il server si sincronizzano con il browser e gli altri dispositivi.</td></tr>
+  <tr><td>🔐 <b>Accesso</b></td><td>Account locali e SSO con qualsiasi provider OIDC (Keycloak, Authentik, Entra ID, Google…), senza installarne uno.</td></tr>
+  <tr><td>💾 <b>Backup ogni notte</b></td><td>Copia verificata del database in <code>./backups</code>.</td></tr>
+</table>
+
+## 🚀 Installazione
+
+Serve un server Linux con Docker e il plugin Compose.
+
+```bash
+git clone https://github.com/ranzaWARE/raptor.git
+cd raptor
+./installa.sh
+```
+
+Lo script crea `.env` con un segreto casuale, chiede IP e nome del server, avvia il container e stampa l'indirizzo, ad esempio `https://192.168.1.20:8443`.
+Al primo accesso crei l'account amministratore; gli altri utenti si aggiungono da Impostazioni › Utenti oppure entrano con l'SSO.
+
+Aggiornare: `git pull && ./installa.sh`.
+
+### Certificato e notifiche push
+
+Le notifiche push del browser funzionano solo in HTTPS con un certificato **valido** per il browser.
+Il certificato self-signed generato al primo avvio basta per usare Raptor, ma per le notifiche nel browser conviene:
+
+- mettere in `./certs` un `server.crt` e `server.key` emessi dalla CA aziendale (già fidata sui PC), oppure
+- pubblicare Raptor dietro un reverse proxy con un certificato Let's Encrypt (`TRUST_PROXY=1`).
+
+L'app Android non ne ha bisogno: i suoi promemoria partono dal telefono.
+
+### SSO (OIDC)
+
+Nel file `.env` compila `OIDC_ISSUER`, `OIDC_CLIENT_ID` e `OIDC_CLIENT_SECRET`; sul provider registra come redirect `https://<server>:8443/auth/oidc/callback`. Il pulsante di accesso SSO compare da solo nella pagina di login.
+
+## 📱 App Android
+
+Scarica l'APK dalle [release `android-v*`](https://github.com/ranzaWARE/raptor/releases?q=android-v&expanded=true) e installalo.
+L'app parte subito, senza server. Per sincronizzare: Impostazioni › Server, indirizzo e utente/password (con l'SSO: crea un codice dal browser in Impostazioni › Collega l'app Android e incollalo nell'app).
+
+Al primo promemoria l'app chiede il permesso per le notifiche; da Impostazioni si controllano anche sveglie esatte e sveglia a schermo intero.
+
+## 🛠️ Sviluppo
+
+```bash
+cd backend && npm install
+DB_PATH=./data/dev.db SESSION_SECRET=dev-dev-dev-dev-dev npm start   # http://localhost:3000
+npm test
+```
+
+- `backend/` server Node (Express + SQLite), API e scheduler dei promemoria push
+- `backend/public/` interfaccia web, la stessa copiata nell'app Android
+- `android/` app Android (WebView + promemoria e sveglie native)
+
+Le release sono automatiche: ogni modifica su `main` pubblica la release del server (`v*`) e, se cambia l'app, l'APK (`android-v*`).

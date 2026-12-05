@@ -1,0 +1,52 @@
+# Raptor — installazione con Docker Compose.
+#
+#   ./installa.sh            (crea .env con i segreti e avvia tutto)
+#   oppure: cp .env.example .env, compila, docker compose up -d --build
+#
+# Tutta la configurazione sta in .env: questo file non va modificato.
+
+services:
+  raptor:
+    build: ./backend
+    image: raptor:local
+    container_name: raptor
+    restart: unless-stopped
+    ports:
+      - "${RAPTOR_HTTP_PORT:-8080}:3000"
+      - "${RAPTOR_HTTPS_PORT:-8443}:3443"
+    dns: ${DNS_SERVER:-}
+    volumes:
+      - raptor_data:/app/data
+      # Certificato HTTPS: server.crt + server.key. Se mancano, self-signed.
+      - ./certs:/app/certs
+      # Backup notturni del DB: copiali anche fuori dal server.
+      - ${BACKUP_PATH:-./backups}:/app/backups
+      # Facoltativo: CA aziendale del provider SSO (*.crt / *.pem).
+      - ./ca:/app/ca:ro
+    environment:
+      DB_PATH: /app/data/raptor.db
+      TZ: ${TZ:-Europe/Rome}
+      SESSION_SECRET: "${SESSION_SECRET:?manca SESSION_SECRET nel file .env, esegui ./installa.sh}"
+      SERVER_IP: ${SERVER_IP:-127.0.0.1}
+      SERVER_NAME: ${SERVER_NAME:-}
+      ORG_NAME: ${ORG_NAME:-}
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      PUBLIC_HTTPS_PORT: ${RAPTOR_HTTPS_PORT:-8443}
+      ALLOW_HTTP: ${ALLOW_HTTP:-false}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+      CLIENT_ORIGINS: ${CLIENT_ORIGINS:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      BACKUP_CRON: "${BACKUP_CRON:-0 2 * * *}"
+      BACKUP_KEEP: ${BACKUP_KEEP:-30}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_INTERNAL_URL: ${OIDC_INTERNAL_URL:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-}
+      OIDC_SCOPE: ${OIDC_SCOPE:-openid profile email}
+      OIDC_LABEL: ${OIDC_LABEL:-Accedi con SSO}
+      OIDC_AUTO_CREATE: ${OIDC_AUTO_CREATE:-true}
+      OIDC_TLS_REJECT_UNAUTHORIZED: ${OIDC_TLS_REJECT_UNAUTHORIZED:-true}
+
+volumes:
+  raptor_data:   # DB con task, utenti e impostazioni: è il dato da proteggere

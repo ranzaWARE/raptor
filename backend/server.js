@@ -1,0 +1,294 @@
+const express = require('express');
+const rateLimit = require('express-rate-limit');
+const session = require('express-session');
+const SQLiteStore = require('./session-store')(session);
+const path = require('path');
+const https = require('https');
+const http = require('http');
+const fs = require('fs');
+const crypto = require('crypto');
+const db = require('./db');
+const auth = require('./auth');
+const push = require('./push');
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+const HTTPS_PORT = process.env.HTTPS_PORT || 3443;
+const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
+const ALLOW_HTTP = process.env.ALLOW_HTTP === 'true';
+const DB_DIR = path.dirname(process.env.DB_PATH || path.join(__dirname, 'data', 'raptor.db'));
+const CERT_PATH = process.env.CERT_PATH || '/app/certs/server.crt';
+const KEY_PATH = process.env.KEY_PATH || '/app/certs/server.key';
+const HAS_CERTS = fs.existsSync(CERT_PATH) && fs.existsSync(KEY_PATH);
+
+const TRUST_PROXY = Number(process.env.TRUST_PROXY ?? 0);
+if (TRUST_PROXY > 0) app.set('trust proxy', TRUST_PROXY);
+
+let SESSION_SECRET = process.env.SESSION_SECRET;
+if (!SESSION_SECRET || SESSION_SECRET.length < 16) {
+  SESSION_SECRET = crypto.randomBytes(48).toString('hex');
+  console.warn('[raptor] SESSION_SECRET assente o corto: segreto temporaneo, le sessioni non sopravvivono al riavvio');
+}
+
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'SAMEORIGIN',
+    'Referrer-Policy': 'same-origin',
+    'Content-Security-Policy': "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
+  });
+  if (req.secure) res.set('Strict-Transport-Security', 'max-age=15552000');
+  next();
+});
+
+app.get('/healthz', (req, res) => res.json({ ok: true }));
+
+// Porta HTTP: solo redirect verso HTTPS (salvo ALLOW_HTTP=true).
+app.use((req, res, next) => {
+  if (req.secure || ALLOW_HTTP || !HAS_CERTS) return next();
+  const host = (req.headers.host || 'localhost').replace(/:\d+$/, '');
+  const base = PUBLIC_URL || `https://${host}:${process.env.PUBLIC_HTTPS_PORT || HTTPS_PORT}`;
+  res.redirect(308, base + req.originalUrl);
+});
+
+// ── App Android ──────────────────────────────────────────────
+// L'interfaccia è dentro l'app (origine appassets) e chiama il server con il
+// token del dispositivo: CORS solo per quell'origine, mai cookie.
+const CLIENT_ORIGINS = new Set(['https://appassets.androidplatform.net',
+  ...(process.env.CLIENT_ORIGINS || '').split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean)]);
+app.use('/api/', (req, res, next) => {
+  const origin = req.headers.origin;
+  if (!origin || !CLIENT_ORIGINS.has(origin)) return next();
+  delete req.headers.cookie;
+  res.set({ 'Access-Control-Allow-Origin': origin, Vary: 'Origin' });
+  if (req.method !== 'OPTIONS') return next();
+  res.set({ 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Max-Age': '600' });
+  res.sendStatus(204);
+});
+app.use('/api/', (req, res, next) => {
+  const h = req.headers.authorization || '';
+  if (!h.startsWith('Bearer ')) return next();
+  const d = db.deviceByToken(h.slice(7).trim());
+  const u = d && db.getUser(d.user_id);
+  if (!u || !u.is_active) return res.status(401).json({ error: 'Dispositivo non collegato o collegamento revocato' });
+  req.device = d;
+  req.session = { userId: u.id, regenerate(cb) { cb(); }, destroy(cb) { if (cb) cb(); }, save(cb) { if (cb) cb(); } };
+  next();
+});
+
+app.use(express.json({ limit: '20mb' }));
+app.use(session({
+  store: new SQLiteStore({ db: 'sessions.db', dir: DB_DIR }),
+  secret: SESSION_SECRET,
+  name: 'raptor.sid',
+  resave: false, saveUninitialized: false, rolling: true,
+  cookie: { secure: 'auto', httpOnly: true, sameSite: 'lax', maxAge: 30 * 24 * 60 * 60 * 1000 },
+}));
+
+const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, message: { error: 'Troppi tentativi, riprova tra 15 minuti' } });
+const apiLimiter = rateLimit({ windowMs: 60 * 1000, max: 600, keyGenerator: (req) => (req.session?.userId ? `u:${req.session.userId}` : req.ip) });
+app.use(['/api/login', '/api/setup', '/api/devices/login'], loginLimiter);
+app.use('/api/', apiLimiter);
+
+// ── Helpers ──────────────────────────────────────────────────
+function currentUser(req) {
+  const id = req.session?.userId;
+  const u = id && db.getUser(id);
+  return u && u.is_active ? u : null;
+}
+function requireAuth(req, res, next) {
+  const u = currentUser(req);
+  if (!u) return res.status(401).json({ error: 'Accesso richiesto' });
+  req.user = u;
+  next();
+}
+function requireAdmin(req, res, next) {
+  if (!req.user?.is_admin) return res.status(403).json({ error: 'Solo amministratori' });
+  next();
+}
+const publicUser = (u) => ({ id: u.id, username: u.username, displayName: u.display_name || u.username, source: u.source, isAdmin: !!u.is_admin });
+function loginSession(req, user, cb) {
+  req.session.regenerate((err) => {
+    if (err) return cb(err);
+    req.session.userId = user.id;
+    req.session.save(cb);
+  });
+}
+function baseUrl(req) {
+  if (PUBLIC_URL) return PUBLIC_URL;
+  return `${req.protocol}://${req.headers.host}`;
+}
+
+// ── Accesso ──────────────────────────────────────────────────
+app.get('/api/auth/config', (req, res) => {
+  const oc = auth.oidcConfig();
+  res.json({ needsSetup: db.countUsers() === 0, oidc: oc.enabled ? { label: oc.label } : null, orgName: process.env.ORG_NAME || '' });
+});
+
+// Primo avvio: si crea l'amministratore. Poi l'endpoint non serve più.
+app.post('/api/setup', (req, res) => {
+  if (db.countUsers() > 0) return res.status(409).json({ error: 'Già configurato' });
+  try {
+    const u = db.createUser({ username: req.body.username, password: req.body.password, displayName: req.body.displayName, isAdmin: 1 });
+    loginSession(req, u, (err) => (err ? res.status(500).json({ error: 'Sessione non creata' }) : res.json({ user: publicUser(u) })));
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+app.post('/api/login', (req, res) => {
+  try {
+    const u = auth.localLogin(req.body.username, req.body.password);
+    loginSession(req, u, (err) => (err ? res.status(500).json({ error: 'Sessione non creata' }) : res.json({ user: publicUser(u) })));
+  } catch (e) { res.status(401).json({ error: e.message }); }
+});
+
+app.post('/api/logout', (req, res) => {
+  if (req.device) return res.json({ ok: true });
+  req.session.destroy(() => res.json({ ok: true }));
+});
+
+app.get('/api/me', requireAuth, (req, res) => res.json({ user: publicUser(req.user), device: req.device ? { id: req.device.id, name: req.device.name } : null }));
+
+app.post('/api/me/password', requireAuth, (req, res) => {
+  if (req.user.source !== 'local') return res.status(400).json({ error: 'La password si cambia sul provider SSO' });
+  if (!db.checkPassword(req.body.current, req.user.password_hash)) return res.status(400).json({ error: 'Password attuale errata' });
+  try { db.setPassword(req.user.id, req.body.password); res.json({ ok: true }); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+app.get('/auth/oidc', async (req, res) => {
+  const cfg = auth.oidcConfig();
+  if (!cfg.enabled) return res.redirect('/login.html?error=sso_off');
+  try {
+    const { url, pending } = await auth.startLogin(cfg, cfg.redirectUri || `${baseUrl(req)}/auth/oidc/callback`);
+    req.session.oidc = pending;
+    req.session.save(() => res.redirect(url));
+  } catch (e) {
+    console.error('[oidc] avvio fallito:', e.message);
+    res.redirect('/login.html?error=sso');
+  }
+});
+
+app.get('/auth/oidc/callback', async (req, res) => {
+  const cfg = auth.oidcConfig();
+  const pending = req.session.oidc;
+  delete req.session.oidc;
+  if (!cfg.enabled || !pending || !req.query.code || req.query.state !== pending.state) return res.redirect('/login.html?error=sso');
+  try {
+    const info = await auth.finishLogin(cfg, pending, String(req.query.code));
+    const u = auth.syncOidcUser(cfg, info.username, info.displayName);
+    loginSession(req, u, () => res.redirect('/'));
+  } catch (e) {
+    console.error('[oidc] callback fallito:', e.message);
+    res.redirect('/login.html?error=sso');
+  }
+});
+
+// ── Dispositivi (app Android) ────────────────────────────────
+// Dall'app: nome utente e password → token. Per chi entra con SSO: il token
+// si crea dal browser (Impostazioni › Collega l'app) e si incolla nell'app.
+app.post('/api/devices/login', (req, res) => {
+  try {
+    const u = auth.localLogin(req.body.username, req.body.password);
+    res.json({ token: db.createDevice(u.id, req.body.name || 'Android'), user: publicUser(u) });
+  } catch (e) { res.status(401).json({ error: e.message }); }
+});
+app.post('/api/devices', requireAuth, (req, res) => {
+  res.json({ token: db.createDevice(req.user.id, req.body.name || 'Android') });
+});
+app.get('/api/devices', requireAuth, (req, res) => res.json({ devices: db.listDevices(req.user.id), current: req.device?.id || null }));
+app.delete('/api/devices/:id', requireAuth, (req, res) => {
+  res.json({ ok: db.deleteDevice(req.user.id, Number(req.params.id)) });
+});
+
+// ── Sincronizzazione ─────────────────────────────────────────
+// GET: tutto ciò che è cambiato dopo "since". POST: le modifiche del client,
+// poi le modifiche del server dopo "since" (una sola andata e ritorno).
+app.get('/api/sync', requireAuth, (req, res) => {
+  res.json(db.changesSince(req.user.id, Number(req.query.since) || 0));
+});
+app.post('/api/sync', requireAuth, (req, res) => {
+  const since = Number(req.body.since) || 0;
+  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [] });
+  res.json({ applied, ...db.changesSince(req.user.id, since) });
+});
+
+// Azioni dalle notifiche (service worker): fatto e posticipa.
+app.post('/api/tasks/:id/done', requireAuth, (req, res) => {
+  const t = db.getTask(req.user.id, req.params.id);
+  if (!t) return res.status(404).json({ error: 'Task non trovato' });
+  res.json({ task: db.patchTask(req.user.id, t.id, nextAfterDone(t)) });
+});
+app.post('/api/tasks/:id/snooze', requireAuth, (req, res) => {
+  const t = db.getTask(req.user.id, req.params.id);
+  if (!t) return res.status(404).json({ error: 'Task non trovato' });
+  const min = Math.max(1, Math.min(24 * 60, Number(req.body?.minutes) || 10));
+  res.json({ task: db.patchTask(req.user.id, t.id, { remind_at: Date.now() + min * 60000, reminded_at: null }) });
+});
+
+// Stessa regola del client (public/js/model.js): un task ricorrente fatto
+// passa alla prossima scadenza invece di chiudersi.
+const { nextAfterDone } = require('./public/js/model.js');
+
+// ── Notifiche push ───────────────────────────────────────────
+app.get('/api/push/key', requireAuth, (req, res) => res.json({ key: push.publicKey() }));
+app.post('/api/push/subscribe', requireAuth, (req, res) => {
+  const s = req.body?.subscription;
+  if (!s?.endpoint || !/^https:\/\//.test(s.endpoint) || !s.keys?.p256dh || !s.keys?.auth) return res.status(400).json({ error: 'Iscrizione non valida' });
+  db.savePushSub(req.user.id, s, req.body.label || req.headers['user-agent']);
+  res.json({ ok: true });
+});
+app.post('/api/push/unsubscribe', requireAuth, (req, res) => {
+  if (req.body?.endpoint) db.deletePushSub(req.body.endpoint, req.user.id);
+  res.json({ ok: true });
+});
+app.post('/api/push/test', requireAuth, async (req, res) => {
+  const n = await push.sendToUser(req.user.id, { title: 'Raptor', body: 'Le notifiche funzionano.', tag: 'test', alarm: !!req.body?.alarm });
+  res.json({ sent: n });
+});
+
+// ── Amministrazione utenti ───────────────────────────────────
+app.get('/api/admin/users', requireAuth, requireAdmin, (req, res) => res.json({ users: db.listUsers() }));
+app.post('/api/admin/users', requireAuth, requireAdmin, (req, res) => {
+  try {
+    const u = db.createUser({ username: req.body.username, password: req.body.password, displayName: req.body.displayName, isAdmin: !!req.body.isAdmin });
+    res.json({ user: publicUser(u) });
+  } catch (e) { res.status(400).json({ error: e.message.includes('UNIQUE') ? 'Nome utente già usato' : e.message }); }
+});
+app.post('/api/admin/users/:id/active', requireAuth, requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  if (id === req.user.id) return res.status(400).json({ error: 'Non puoi disattivare te stesso' });
+  db.setUserActive(id, !!req.body.active);
+  res.json({ ok: true });
+});
+app.post('/api/admin/users/:id/password', requireAuth, requireAdmin, (req, res) => {
+  const u = db.getUser(Number(req.params.id));
+  if (!u || u.source !== 'local') return res.status(400).json({ error: 'Solo per account locali' });
+  try { db.setPassword(u.id, req.body.password); res.json({ ok: true }); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+app.use('/api/', (req, res) => res.status(404).json({ error: 'Non trovato' }));
+
+// ── Pagine ───────────────────────────────────────────────────
+// index.html senza sessione → login. Il resto è statico.
+app.get(['/', '/index.html'], (req, res, next) => {
+  if (!currentUser(req)) return res.redirect('/login.html');
+  next();
+});
+app.use(express.static(path.join(__dirname, 'public'), {
+  setHeaders(res, p) { if (p.endsWith('sw.js') || p.endsWith('.html')) res.set('Cache-Control', 'no-cache'); },
+}));
+
+// ── Avvio ────────────────────────────────────────────────────
+function start() {
+  push.init();
+  push.startScheduler();
+  http.createServer(app).listen(PORT, () => console.log(`[raptor] HTTP su :${PORT}`));
+  if (HAS_CERTS) {
+    https.createServer({ cert: fs.readFileSync(CERT_PATH), key: fs.readFileSync(KEY_PATH) }, app)
+      .listen(HTTPS_PORT, () => console.log(`[raptor] HTTPS su :${HTTPS_PORT}`));
+  }
+}
+
+if (require.main === module) start();
+module.exports = { app, start };

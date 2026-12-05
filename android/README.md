@@ -1,0 +1,18 @@
+# Raptor per Android
+
+L'interfaccia è `backend/public`, copiata nell'APK in fase di build: l'app funziona senza rete e senza server, con i task nel WebView (localStorage). I promemoria sono nativi:
+
+- `Reminders.kt` programma i promemoria con AlarmManager (esatti; la sveglia con `setAlarmClock`) e li riprogramma dopo un riavvio
+- notifica normale sul canale "Promemoria", sveglia sul canale "Sveglie" (volume sveglia, ripetuta finché non la spegni) con `AlarmActivity` a schermo intero
+- i pulsanti Fatto / Posticipa funzionano ad app chiusa: l'azione viene applicata ai task alla prossima apertura
+
+## Firma della release
+
+Senza segreti la CI pubblica solo l'APK debug. Per l'APK firmato:
+
+```bash
+keytool -genkeypair -v -keystore raptor.jks -alias raptor -keyalg RSA -keysize 4096 -validity 36500
+base64 -w0 raptor.jks
+```
+
+e nei segreti del repository (Settings › Secrets › Actions): `RAPTOR_KEYSTORE_BASE64`, `RAPTOR_KEYSTORE_PASSWORD`, `RAPTOR_KEY_ALIAS`, `RAPTOR_KEY_PASSWORD`. Conserva il keystore: senza, gli aggiornamenti non si installano sopra la versione precedente.

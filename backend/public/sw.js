@@ -1,0 +1,65 @@
+// Service worker di Raptor: notifiche push dei promemoria e copia
+// dell'interfaccia per aprire l'app anche senza rete.
+const CACHE = 'raptor-v1';
+const SHELL = ['/', '/index.html', '/css/tokens.css', '/css/app.css', '/js/model.js', '/js/store.js', '/js/app.js', '/manifest.json', '/icons/icon.svg'];
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+});
+
+// Rete prima, copia in cache se offline. Le API non passano dalla cache.
+self.addEventListener('fetch', (e) => {
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/')) return;
+  e.respondWith(fetch(e.request).then((res) => {
+    if (res.ok && !res.redirected) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
+    return res;
+  }).catch(() => caches.match(e.request).then((r) => r || caches.match('/index.html'))));
+});
+
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data.json(); } catch { d = { title: 'Raptor', body: e.data && e.data.text() }; }
+  const alarm = !!d.alarm;
+  const opts = {
+    body: d.body || '',
+    tag: d.tag || 'raptor',
+    renotify: true,
+    requireInteraction: alarm,
+    icon: '/icons/icon-192.png',
+    badge: '/icons/badge.png',
+    vibrate: alarm ? [600, 300, 600, 300, 600, 300, 600, 300, 600] : [200, 100, 200],
+    data: { taskId: d.taskId || null, alarm },
+    actions: d.taskId ? [{ action: 'done', title: 'Fatto' }, { action: 'snooze', title: 'Tra 10 min' }] : [],
+  };
+  e.waitUntil((async () => {
+    await self.registration.showNotification(d.title || 'Raptor', opts);
+    if (alarm) {
+      const cs = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const c of cs) c.postMessage({ type: 'alarm', taskId: d.taskId, title: d.title });
+    }
+  })());
+});
+
+self.addEventListener('notificationclick', (e) => {
+  const n = e.notification;
+  const id = n.data && n.data.taskId;
+  n.close();
+  e.waitUntil((async () => {
+    if (id && (e.action === 'done' || e.action === 'snooze')) {
+      await fetch(`/api/tasks/${encodeURIComponent(id)}/${e.action}`, {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(e.action === 'snooze' ? { minutes: 10 } : {}),
+      }).catch(() => {});
+      const cs = await self.clients.matchAll({ type: 'window' });
+      for (const c of cs) c.postMessage({ type: 'sync' });
+      return;
+    }
+    const cs = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (cs.length) return cs[0].focus();
+    return self.clients.openWindow('/');
+  })());
+});

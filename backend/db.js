@@ -1,0 +1,269 @@
+// Database di Raptor (better-sqlite3, un solo file).
+//
+// Task e progetti hanno id generati dal client (UUID): l'app Android li crea
+// senza rete e li sincronizza dopo. Ogni riga ha updated_at (ms) e deleted:
+// vince la modifica più recente, le cancellazioni restano come "tombstone"
+// perché gli altri dispositivi le ricevano.
+const Database = require('better-sqlite3');
+const crypto = require('crypto');
+const path = require('path');
+const fs = require('fs');
+
+const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'data', 'raptor.db');
+fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+const db = new Database(DB_PATH);
+db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS users (
+  id            INTEGER PRIMARY KEY,
+  username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  display_name  TEXT,
+  password_hash TEXT,
+  source        TEXT NOT NULL DEFAULT 'local',
+  is_admin      INTEGER NOT NULL DEFAULT 0,
+  is_active     INTEGER NOT NULL DEFAULT 1,
+  created_at    INTEGER NOT NULL,
+  last_login    INTEGER
+);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS projects (
+  id         TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL DEFAULT '',
+  color      TEXT NOT NULL DEFAULT '#2f6f9f',
+  position   REAL NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  rev        INTEGER NOT NULL DEFAULT 0,
+  deleted    INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS tasks (
+  id            TEXT PRIMARY KEY,
+  user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  project_id    TEXT,
+  title         TEXT NOT NULL DEFAULT '',
+  notes         TEXT NOT NULL DEFAULT '',
+  status        TEXT NOT NULL DEFAULT 'todo',
+  position      REAL NOT NULL DEFAULT 0,
+  due_date      TEXT,
+  due_time      TEXT,
+  repeat        TEXT NOT NULL DEFAULT 'none',
+  remind        TEXT NOT NULL DEFAULT 'none',
+  remind_offset INTEGER NOT NULL DEFAULT 0,
+  remind_at     INTEGER,
+  reminded_at   INTEGER,
+  completed_at  INTEGER,
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL,
+  rev           INTEGER NOT NULL DEFAULT 0,
+  deleted       INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS tasks_user_rev ON tasks(user_id, rev);
+CREATE INDEX IF NOT EXISTS tasks_remind ON tasks(remind_at) WHERE remind_at IS NOT NULL AND reminded_at IS NULL;
+CREATE INDEX IF NOT EXISTS projects_user_rev ON projects(user_id, rev);
+CREATE TABLE IF NOT EXISTS push_subs (
+  id         INTEGER PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  endpoint   TEXT NOT NULL UNIQUE,
+  p256dh     TEXT NOT NULL,
+  auth       TEXT NOT NULL,
+  label      TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS devices (
+  id         INTEGER PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL,
+  last_seen  INTEGER
+);
+`);
+
+// ── Impostazioni ─────────────────────────────────────────────
+const getSetting = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
+const setSetting = (k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
+
+// ── Utenti e password (scrypt, nessuna dipendenza nativa in più) ─
+function hashPassword(pw) {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(String(pw), salt, 64);
+  return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
+}
+function checkPassword(pw, stored) {
+  if (!stored || !stored.startsWith('scrypt$')) return false;
+  const [, saltHex, hashHex] = stored.split('$');
+  const want = Buffer.from(hashHex, 'hex');
+  const got = crypto.scryptSync(String(pw), Buffer.from(saltHex, 'hex'), want.length);
+  return crypto.timingSafeEqual(want, got);
+}
+
+const countUsers = () => db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
+const getUser = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+const getUserByUsername = (u) => db.prepare('SELECT * FROM users WHERE username = ?').get(String(u || ''));
+const listUsers = () => db.prepare('SELECT id, username, display_name, source, is_admin, is_active, created_at, last_login FROM users ORDER BY username').all();
+
+function createUser({ username, password = null, displayName = null, source = 'local', isAdmin = 0 }) {
+  username = String(username || '').trim();
+  if (!/^[\w.@-]{2,64}$/.test(username)) throw new Error('Nome utente non valido (2-64 caratteri: lettere, numeri, . _ - @)');
+  if (source === 'local' && (!password || String(password).length < 8)) throw new Error('La password deve avere almeno 8 caratteri');
+  const info = db.prepare('INSERT INTO users (username, display_name, password_hash, source, is_admin, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(username, displayName || username, password ? hashPassword(password) : null, source, isAdmin ? 1 : 0, Date.now());
+  return getUser(info.lastInsertRowid);
+}
+function setPassword(id, password) {
+  if (!password || String(password).length < 8) throw new Error('La password deve avere almeno 8 caratteri');
+  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(password), id);
+}
+const setUserActive = (id, on) => db.prepare('UPDATE users SET is_active = ? WHERE id = ?').run(on ? 1 : 0, id);
+const touchLogin = (id) => db.prepare('UPDATE users SET last_login = ? WHERE id = ?').run(Date.now(), id);
+
+// ── Dispositivi (app Android collegate con un token) ─────────
+const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+function createDevice(userId, name) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  db.prepare('INSERT INTO devices (user_id, name, token_hash, created_at) VALUES (?, ?, ?, ?)')
+    .run(userId, String(name || 'Dispositivo').slice(0, 80), sha256(token), Date.now());
+  return token;
+}
+function deviceByToken(token) {
+  if (!token) return null;
+  const d = db.prepare('SELECT * FROM devices WHERE token_hash = ?').get(sha256(token));
+  if (d) db.prepare('UPDATE devices SET last_seen = ? WHERE id = ?').run(Date.now(), d.id);
+  return d || null;
+}
+const listDevices = (userId) => db.prepare('SELECT id, name, created_at, last_seen FROM devices WHERE user_id = ? ORDER BY created_at DESC').all(userId);
+const deleteDevice = (userId, id) => db.prepare('DELETE FROM devices WHERE user_id = ? AND id = ?').run(userId, id).changes > 0;
+
+// ── Task e progetti ──────────────────────────────────────────
+const STATUS = new Set(['todo', 'doing', 'done']);
+const REMIND = new Set(['none', 'notify', 'alarm']);
+const REPEAT = new Set(['none', 'daily', 'weekdays', 'weekly', 'monthly', 'yearly']);
+const isId = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(v);
+const str = (v, max) => (v == null ? '' : String(v)).slice(0, max);
+const intOrNull = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));
+const date = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+const time = (v) => (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null);
+
+function cleanTask(t) {
+  const remind = REMIND.has(t.remind) ? t.remind : 'none';
+  return {
+    id: t.id,
+    project_id: isId(t.project_id) ? t.project_id : null,
+    title: str(t.title, 500),
+    notes: str(t.notes, 20000),
+    status: STATUS.has(t.status) ? t.status : 'todo',
+    position: Number.isFinite(Number(t.position)) ? Number(t.position) : 0,
+    due_date: date(t.due_date),
+    due_time: time(t.due_time),
+    repeat: REPEAT.has(t.repeat) ? t.repeat : 'none',
+    remind,
+    remind_offset: Math.max(0, Math.min(60 * 24 * 30, intOrNull(t.remind_offset) || 0)),
+    remind_at: remind === 'none' ? null : intOrNull(t.remind_at),
+    reminded_at: intOrNull(t.reminded_at),
+    completed_at: intOrNull(t.completed_at),
+    created_at: intOrNull(t.created_at) || Date.now(),
+    updated_at: intOrNull(t.updated_at) || Date.now(),
+    deleted: t.deleted ? 1 : 0,
+  };
+}
+function cleanProject(p) {
+  return {
+    id: p.id,
+    name: str(p.name, 120),
+    color: /^#[0-9a-fA-F]{6}$/.test(p.color || '') ? p.color : '#2f6f9f',
+    position: Number.isFinite(Number(p.position)) ? Number(p.position) : 0,
+    updated_at: intOrNull(p.updated_at) || Date.now(),
+    deleted: p.deleted ? 1 : 0,
+  };
+}
+
+// rev: numero crescente assegnato dal server a ogni scrittura. I client
+// chiedono "cosa è cambiato dopo rev N": così una modifica fatta offline ore
+// prima (updated_at vecchio) arriva comunque agli altri dispositivi.
+let lastRev = Math.max(
+  db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM tasks').get().r,
+  db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM projects').get().r);
+const nextRev = () => (lastRev = Math.max(Date.now(), lastRev + 1));
+const currentRev = () => lastRev;
+
+const TASK_COLS = ['project_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'repeat', 'remind',
+  'remind_offset', 'remind_at', 'reminded_at', 'completed_at', 'created_at', 'updated_at', 'deleted'];
+const PROJECT_COLS = ['name', 'color', 'position', 'updated_at', 'deleted'];
+
+// Upsert "vince il più recente": una riga arrivata con updated_at più vecchio
+// di quella salvata viene ignorata (e il client riceve quella del server al
+// prossimo pull). Un id che appartiene a un altro utente non si tocca.
+function upsert(table, cols, userId, row) {
+  const cur = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(row.id);
+  if (cur && cur.user_id !== userId) return false;
+  if (cur && cur.updated_at >= row.updated_at) return false;
+  if (table === 'tasks' && cur) {
+    // Promemoria spostato: va inviato di nuovo. Se il client non sa che è già
+    // partito (reminded_at vuoto), non lo si fa ripartire.
+    if (row.remind_at !== cur.remind_at) row.reminded_at = null;
+    else if (!row.reminded_at) row.reminded_at = cur.reminded_at;
+  }
+  const all = ['id', 'user_id', 'rev', ...cols];
+  db.prepare(`INSERT INTO ${table} (${all.join(',')}) VALUES (${all.map(() => '?').join(',')})
+    ON CONFLICT(id) DO UPDATE SET rev = excluded.rev, ${cols.map((c) => `${c} = excluded.${c}`).join(', ')}`)
+    .run(row.id, userId, nextRev(), ...cols.map((c) => row[c]));
+  return true;
+}
+
+const applyChanges = db.transaction((userId, { tasks = [], projects = [] }) => {
+  let applied = 0;
+  for (const p of projects.slice(0, 5000)) if (isId(p?.id) && upsert('projects', PROJECT_COLS, userId, cleanProject(p))) applied++;
+  for (const t of tasks.slice(0, 20000)) if (isId(t?.id) && upsert('tasks', TASK_COLS, userId, cleanTask(t))) applied++;
+  return applied;
+});
+
+function changesSince(userId, since = 0) {
+  return {
+    tasks: db.prepare('SELECT * FROM tasks WHERE user_id = ? AND rev > ? ORDER BY rev').all(userId, since).map(stripUser),
+    projects: db.prepare('SELECT * FROM projects WHERE user_id = ? AND rev > ? ORDER BY rev').all(userId, since).map(stripUser),
+    rev: lastRev,
+  };
+}
+function stripUser(r) { const { user_id, rev, ...rest } = r; return rest; }
+
+const getTask = (userId, id) => {
+  const t = db.prepare('SELECT * FROM tasks WHERE id = ? AND user_id = ? AND deleted = 0').get(id, userId);
+  return t ? stripUser(t) : null;
+};
+function patchTask(userId, id, fields) {
+  const t = getTask(userId, id);
+  if (!t) return null;
+  const next = cleanTask({ ...t, ...fields, id, updated_at: Math.max(Date.now(), t.updated_at + 1) });
+  upsert('tasks', TASK_COLS, userId, next);
+  return getTask(userId, id);
+}
+
+// Promemoria da inviare: scaduti, non ancora inviati, task non fatto.
+// Quelli più vecchi di un giorno (server spento a lungo) si segnano come
+// inviati senza notificare.
+const dueReminders = (now) => db.prepare(`SELECT * FROM tasks WHERE remind_at IS NOT NULL AND reminded_at IS NULL
+  AND remind_at <= ? AND deleted = 0 AND status != 'done' AND remind != 'none' ORDER BY remind_at LIMIT 200`).all(now);
+// reminded_at non cambia updated_at: è uno stato del server, e i client
+// non devono ricevere il task come "modificato".
+const markReminded = (id, at) => db.prepare('UPDATE tasks SET reminded_at = ? WHERE id = ?').run(at, id);
+
+// ── Web push ─────────────────────────────────────────────────
+function savePushSub(userId, sub, label) {
+  db.prepare(`INSERT INTO push_subs (user_id, endpoint, p256dh, auth, label, created_at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, label = excluded.label`)
+    .run(userId, sub.endpoint, sub.keys.p256dh, sub.keys.auth, str(label, 120) || null, Date.now());
+}
+const pushSubsFor = (userId) => db.prepare('SELECT * FROM push_subs WHERE user_id = ?').all(userId);
+const deletePushSub = (endpoint, userId = null) => userId == null
+  ? db.prepare('DELETE FROM push_subs WHERE endpoint = ?').run(endpoint)
+  : db.prepare('DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?').run(endpoint, userId);
+
+module.exports = {
+  raw: db, getSetting, setSetting,
+  hashPassword, checkPassword, countUsers, getUser, getUserByUsername, listUsers, createUser, setPassword, setUserActive, touchLogin,
+  createDevice, deviceByToken, listDevices, deleteDevice,
+  cleanTask, applyChanges, changesSince, currentRev, getTask, patchTask, dueReminders, markReminded,
+  savePushSub, pushSubsFor, deletePushSub,
+};

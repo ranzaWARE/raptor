@@ -1,0 +1,228 @@
+// Dati sul dispositivo (localStorage) e sincronizzazione con il server.
+//
+// Nel browser il server è quello che serve la pagina (cookie di sessione).
+// Nell'app Android l'interfaccia è dentro l'app: i task stanno sul telefono
+// e, se colleghi un server dalle impostazioni, si sincronizzano con il token
+// del dispositivo. Senza server l'app funziona lo stesso.
+(function () {
+  const M = window.RaptorModel;
+  const KEY = 'raptor.data.v1';
+  const SERVER_KEY = 'raptor.server';
+  const native = window.RaptorNative || null;
+  const isApp = !!native;
+
+  let data = load();
+  const listeners = new Set();
+  let syncTimer = null, syncing = null;
+  let status = { online: navigator.onLine, lastSync: data.lastSync || 0, error: null };
+
+  function load() {
+    try {
+      const d = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (d && d.tasks && d.projects) return d;
+    } catch {}
+    return { tasks: {}, projects: {}, since: 0, dirty: { tasks: {}, projects: {} }, lastSync: 0 };
+  }
+  function persist() { localStorage.setItem(KEY, JSON.stringify(data)); }
+
+  function server() {
+    if (!isApp) return { url: '', token: null };
+    try { return JSON.parse(localStorage.getItem(SERVER_KEY) || 'null'); } catch { return null; }
+  }
+  function setServer(cfg) {
+    if (cfg) localStorage.setItem(SERVER_KEY, JSON.stringify(cfg));
+    else localStorage.removeItem(SERVER_KEY);
+    // Cambiando server si riparte da zero col pull, tenendo i task locali
+    // come modifiche da inviare.
+    data.since = 0;
+    for (const id in data.tasks) data.dirty.tasks[id] = 1;
+    for (const id in data.projects) data.dirty.projects[id] = 1;
+    persist();
+    emit();
+  }
+  const hasServer = () => !!server();
+
+  async function api(path, opts = {}) {
+    const s = server();
+    if (!s) throw new Error('Nessun server collegato');
+    const headers = { ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) };
+    if (s.token) headers.Authorization = 'Bearer ' + s.token;
+    const res = await fetch(s.url + path, {
+      method: opts.method || (opts.body ? 'POST' : 'GET'),
+      headers, body: opts.body ? JSON.stringify(opts.body) : undefined,
+      credentials: s.token ? 'omit' : 'same-origin',
+    });
+    const json = await res.json().catch(() => ({}));
+    if (res.status === 401 && !isApp && !path.startsWith('/api/login')) { location.href = '/login.html'; throw new Error('Sessione scaduta'); }
+    if (!res.ok) throw Object.assign(new Error(json.error || `Errore ${res.status}`), { status: res.status });
+    return json;
+  }
+
+  // ── Lettura ─────────────────────────────────────────────────
+  const tasks = () => Object.values(data.tasks).filter((t) => !t.deleted);
+  const projects = () => Object.values(data.projects).filter((p) => !p.deleted).sort((a, b) => a.position - b.position || a.name.localeCompare(b.name));
+  const task = (id) => data.tasks[id] || null;
+  const project = (id) => (id && data.projects[id] && !data.projects[id].deleted ? data.projects[id] : null);
+
+  // ── Scrittura ───────────────────────────────────────────────
+  function touch(kind, row) {
+    const prev = data[kind][row.id];
+    row.updated_at = Math.max(Date.now(), (prev?.updated_at || 0) + 1);
+    data[kind][row.id] = row;
+    data.dirty[kind][row.id] = 1;
+    changed();
+    return row;
+  }
+  function saveTask(fields) {
+    const prev = fields.id ? data.tasks[fields.id] : null;
+    const t = {
+      id: M.uuid(), title: '', notes: '', status: 'todo', project_id: null, position: Date.now(),
+      due_date: null, due_time: null, repeat: 'none', remind: 'none', remind_offset: 0, created_at: Date.now(), deleted: 0,
+      ...(prev || {}), ...fields,
+    };
+    if (t.status === 'done' && !t.completed_at) t.completed_at = Date.now();
+    if (t.status !== 'done') t.completed_at = null;
+    const at = M.computeRemindAt(t);
+    if (at !== t.remind_at) { t.remind_at = at; t.reminded_at = null; }
+    return touch('tasks', t);
+  }
+  function toggleDone(id) {
+    const t = data.tasks[id];
+    if (!t) return;
+    if (t.status === 'done') return saveTask({ id, status: 'todo' });
+    return touch('tasks', { ...t, ...M.nextAfterDone(t) });
+  }
+  // Posticipa solo il promemoria: la scadenza del task non cambia.
+  function snooze(id, minutes) {
+    const t = data.tasks[id];
+    if (t) touch('tasks', { ...t, remind_at: Date.now() + minutes * 60000, reminded_at: null });
+  }
+  function deleteTask(id) {
+    const t = data.tasks[id];
+    if (t) touch('tasks', { ...t, deleted: 1 });
+  }
+  function saveProject(fields) {
+    const prev = fields.id ? data.projects[fields.id] : null;
+    const pos = projects().reduce((m, p) => Math.max(m, p.position), 0) + 1;
+    return touch('projects', { id: M.uuid(), name: '', color: '#2f6f9f', position: pos, deleted: 0, ...(prev || {}), ...fields });
+  }
+  function deleteProject(id) {
+    const p = data.projects[id];
+    if (!p) return;
+    for (const t of tasks()) if (t.project_id === id) touch('tasks', { ...t, project_id: null });
+    touch('projects', { ...p, deleted: 1 });
+  }
+
+  function changed() {
+    persist();
+    emit();
+    scheduleNative();
+    if (hasServer()) { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 700); }
+  }
+  function emit() { for (const fn of listeners) try { fn(); } catch (e) { console.error(e); } }
+
+  // ── Sincronizzazione ────────────────────────────────────────
+  async function sync() {
+    if (!hasServer()) return;
+    if (syncing) return syncing;
+    syncing = (async () => {
+      const sent = { tasks: {}, projects: {} };
+      const body = { since: data.since || 0, tasks: [], projects: [] };
+      for (const kind of ['tasks', 'projects']) {
+        for (const id of Object.keys(data.dirty[kind])) {
+          const row = data[kind][id];
+          if (!row) { delete data.dirty[kind][id]; continue; }
+          body[kind].push(row);
+          sent[kind][id] = row.updated_at;
+        }
+      }
+      try {
+        const res = await api('/api/sync', { body });
+        for (const kind of ['tasks', 'projects']) {
+          // Inviato e non più modificato nel frattempo: non è più "sporco"
+          for (const id in sent[kind]) if (data[kind][id]?.updated_at === sent[kind][id]) delete data.dirty[kind][id];
+          for (const row of res[kind] || []) {
+            const local = data[kind][row.id];
+            if (local && data.dirty[kind][row.id] && local.updated_at > row.updated_at) continue;
+            data[kind][row.id] = row;
+          }
+        }
+        data.since = res.rev || data.since;
+        data.lastSync = Date.now();
+        status = { ...status, lastSync: data.lastSync, error: null, online: true };
+        persist();
+        emit();
+        scheduleNative();
+      } catch (e) {
+        status = { ...status, error: e.message, online: navigator.onLine };
+        emit();
+      } finally {
+        syncing = null;
+      }
+    })();
+    return syncing;
+  }
+
+  // ── Promemoria sull'app Android (AlarmManager) ──────────────
+  // Si passa all'app l'elenco completo dei prossimi promemoria: l'app
+  // cancella i vecchi e programma questi, anche dopo un riavvio.
+  function scheduleNative() {
+    if (!native?.setReminders) return;
+    const now = Date.now();
+    const list = tasks()
+      .filter((t) => t.remind_at && t.remind !== 'none' && t.status !== 'done' && t.remind_at > now - 60000)
+      .sort((a, b) => a.remind_at - b.remind_at)
+      .slice(0, 400)
+      .map((t) => ({ id: t.id, at: t.remind_at, title: t.title || 'Task', body: describe(t), alarm: t.remind === 'alarm' }));
+    try { native.setReminders(JSON.stringify(list)); } catch (e) { console.warn('setReminders', e); }
+  }
+
+  // Azioni fatte dalla notifica o dalla sveglia dell'app mentre l'interfaccia
+  // era chiusa (Fatto, Posticipa).
+  function takeNativeActions() {
+    if (!native?.takeActions) return;
+    let actions = [];
+    try { actions = JSON.parse(native.takeActions() || '[]'); } catch {}
+    for (const a of actions) {
+      const t = data.tasks[a.id];
+      if (!t) continue;
+      if (a.type === 'done' && t.status !== 'done') toggleDone(a.id);
+      if (a.type === 'snooze' && a.at) touch('tasks', { ...t, remind_at: a.at, reminded_at: null });
+    }
+  }
+
+  const MESI = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
+  function describe(t) {
+    const parts = [];
+    if (t.due_date) {
+      const d = M.parseYmd(t.due_date);
+      const rel = t.due_date === M.today() ? 'Oggi' : t.due_date === M.addDays(M.today(), 1) ? 'Domani' : `${d.getDate()} ${MESI[d.getMonth()]}`;
+      parts.push(rel + (t.due_time ? ' alle ' + t.due_time : ''));
+    }
+    const p = project(t.project_id);
+    if (p) parts.push(p.name);
+    return parts.join(' · ') || 'Promemoria';
+  }
+
+  function start() {
+    takeNativeActions();
+    scheduleNative();
+    if (hasServer()) sync();
+    setInterval(() => { if (hasServer() && !document.hidden) sync(); }, 60000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) return;
+      takeNativeActions();
+      if (hasServer()) sync();
+    });
+    window.addEventListener('online', () => { status.online = true; sync(); });
+    window.addEventListener('offline', () => { status.online = false; emit(); });
+  }
+
+  window.RaptorStore = {
+    isApp, native, api, server, setServer, hasServer, sync, start, status: () => status,
+    tasks, projects, task, project, saveTask, toggleDone, snooze, deleteTask, saveProject, deleteProject, describe,
+    takeNativeActions, scheduleNative,
+    onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    resetLocal() { localStorage.removeItem(KEY); data = load(); emit(); },
+  };
+})();

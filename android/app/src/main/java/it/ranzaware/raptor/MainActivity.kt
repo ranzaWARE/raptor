@@ -1,0 +1,243 @@
+package it.ranzaware.raptor
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.AlertDialog
+import android.app.NotificationManager
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.net.Uri
+import android.net.http.SslError
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.webkit.JavascriptInterface
+import android.webkit.SslErrorHandler
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebViewAssetLoader
+import org.json.JSONObject
+import java.lang.ref.WeakReference
+import java.security.MessageDigest
+
+/**
+ * L'interfaccia di Raptor è dentro l'app (assets/web, copiata da
+ * backend/public) e i task stanno sul telefono: si usa senza rete e senza
+ * server. Collegando un server dalle impostazioni, si sincronizzano.
+ */
+class MainActivity : ComponentActivity() {
+
+    companion object {
+        const val ORIGIN = "https://appassets.androidplatform.net"
+        private var current: WeakReference<MainActivity>? = null
+
+        /** Un'azione dalla notifica: se l'app è aperta la applica subito. */
+        fun notifyActions() {
+            current?.get()?.let { a -> a.runOnUiThread { a.js("window.RaptorStore && RaptorStore.takeNativeActions()") } }
+        }
+    }
+
+    lateinit var web: WebView
+    private val pendingSsl = HashMap<String, MutableList<SslErrorHandler>>()
+
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refreshUi() }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        current = WeakReference(this)
+        Reminders.ensureChannels(this)
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+
+        web = WebView(this)
+        web.setBackgroundColor(Color.TRANSPARENT)
+        val root = FrameLayout(this)
+        root.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        setContentView(root)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
+            v.setPadding(b.left, b.top, b.right, b.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+
+        val assets = WebViewAssetLoader.AssetsPathHandler(this)
+        val loader = WebViewAssetLoader.Builder()
+            .addPathHandler("/") { path -> assets.handle("web/" + path.ifEmpty { "index.html" }) }
+            .build()
+
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+        }
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                loader.shouldInterceptRequest(request.url)
+
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (request.url.host == "appassets.androidplatform.net") return false
+                try { startActivity(Intent(Intent.ACTION_VIEW, request.url)) } catch (e: ActivityNotFoundException) {}
+                return true
+            }
+
+            override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+                trustOnFirstUse(handler, error)
+            }
+        }
+        web.addJavascriptInterface(Bridge(this), "RaptorNative")
+
+        if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) web.loadUrl("$ORIGIN/index.html")
+
+        onBackPressedDispatcher.addCallback(this) {
+            web.evaluateJavascript("window.raptorBack ? raptorBack() : false") { r ->
+                if (r != "true") {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    isEnabled = true
+                }
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        web.saveState(outState)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        current = WeakReference(this)
+        refreshUi()
+    }
+
+    override fun onDestroy() {
+        if (current?.get() === this) current = null
+        super.onDestroy()
+    }
+
+    fun js(code: String) = web.evaluateJavascript(code, null)
+
+    /** I permessi possono cambiare nelle impostazioni di sistema. */
+    fun refreshUi() = js("window.RaptorStore && (RaptorStore.takeNativeActions(), RaptorStore.scheduleNative(), window.raptorRender && raptorRender())")
+
+    fun requestNotifications() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else openSettings("notifications")
+    }
+
+    fun openSettings(which: String) {
+        val pkg = Uri.parse("package:$packageName")
+        val intent = when {
+            which == "exact" && Build.VERSION.SDK_INT >= 31 -> Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg)
+            which == "fullscreen" && Build.VERSION.SDK_INT >= 34 -> Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkg)
+            else -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        }
+        try { startActivity(intent) } catch (e: ActivityNotFoundException) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg))
+        }
+    }
+
+    fun permissionStatus(): JSONObject {
+        val nm = getSystemService(NotificationManager::class.java)
+        val notif = nm.areNotificationsEnabled()
+        val full = Build.VERSION.SDK_INT < 34 || nm.canUseFullScreenIntent()
+        return JSONObject().put("notifications", notif).put("exactAlarms", Reminders.canExact(this)).put("fullScreen", full)
+    }
+
+    fun applyTheme(theme: String) {
+        val dark = theme == "dark"
+        window.decorView.setBackgroundColor(Color.parseColor(if (dark) "#15191F" else "#F3F5F7"))
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
+
+    // ── Certificati self-signed: si accetta l'impronta la prima volta ──
+    private fun trustOnFirstUse(handler: SslErrorHandler, error: SslError) {
+        val cert = error.certificate.x509Certificate
+        if (cert == null) { handler.cancel(); return }
+        val fp = MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString("") { "%02X".format(it) }
+        val u = Uri.parse(error.url)
+        val host = "${u.host}:${if (u.port == -1) 443 else u.port}"
+        val prefs = getSharedPreferences("certs", Context.MODE_PRIVATE)
+        val known = prefs.getString(host, null)
+        if (known == fp) { handler.proceed(); return }
+        pendingSsl[host]?.let { it.add(handler); return }
+        pendingSsl[host] = mutableListOf(handler)
+        if (isFinishing) { resolveSsl(host, false); return }
+        val title = if (known != null) "Il certificato del server è cambiato" else "Certificato non verificato"
+        val msg = (if (known != null) "Attenzione: il server $host presenta un certificato diverso da quello accettato in precedenza.\n\n" else "Il server $host usa un certificato che il telefono non conosce.\n\n") +
+            "Impronta SHA-256:\n${fp.chunked(2).joinToString(":")}\n\n" +
+            "Accetta solo se corrisponde a quella del tuo server:\ndocker exec raptor openssl x509 -in /app/certs/server.crt -noout -fingerprint -sha256"
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(msg)
+            .setCancelable(false)
+            .setPositiveButton("Accetta") { _, _ -> prefs.edit().putString(host, fp).apply(); resolveSsl(host, true) }
+            .setNegativeButton("Annulla") { _, _ -> resolveSsl(host, false) }
+            .show()
+    }
+
+    private fun resolveSsl(host: String, ok: Boolean) {
+        pendingSsl.remove(host)?.forEach { if (ok) it.proceed() else it.cancel() }
+    }
+}
+
+/** Ponte con la pagina: window.RaptorNative. Gira su un thread del WebView. */
+class Bridge(activity: MainActivity) {
+    private val ref = WeakReference(activity)
+    private val ctx: Context = activity.applicationContext
+
+    private fun ui(block: (MainActivity) -> Unit) { ref.get()?.let { a -> a.runOnUiThread { block(a) } } }
+
+    @JavascriptInterface
+    fun setReminders(json: String) {
+        try { Reminders.setAll(ctx, Reminders.parse(json)) } catch (e: Exception) { android.util.Log.w("Raptor", "setReminders", e) }
+    }
+
+    @JavascriptInterface
+    fun takeActions(): String = Reminders.takeActions(ctx)
+
+    @JavascriptInterface
+    fun status(): String = ref.get()?.permissionStatus()?.toString() ?: "{}"
+
+    @JavascriptInterface
+    fun requestNotifications() = ui { it.requestNotifications() }
+
+    @JavascriptInterface
+    fun openSettings(which: String) = ui { it.openSettings(which) }
+
+    @JavascriptInterface
+    fun test(alarm: Boolean) {
+        Reminders.add(ctx, Reminders.Item("test-" + (if (alarm) "alarm" else "notify"), System.currentTimeMillis() + 10_000,
+            if (alarm) "Prova sveglia" else "Prova notifica", "Raptor funziona", alarm))
+    }
+
+    @JavascriptInterface
+    fun appVersion(): String = BuildConfig.VERSION_NAME
+
+    @JavascriptInterface
+    fun deviceName(): String = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+
+    @JavascriptInterface
+    fun setTheme(theme: String) = ui { it.applyTheme(theme) }
+}

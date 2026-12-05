@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Accedi · Raptor</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/app.css">
+<script>
+  document.documentElement.dataset.theme = (function () {
+    var t = localStorage.getItem('raptor.theme') || 'auto';
+    return t === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t;
+  })();
+</script>
+</head>
+<body>
+<div class="loginWrap">
+  <form class="loginBox" id="f">
+    <h1><span class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></span>Raptor</h1>
+    <p id="intro" style="margin:0;color:var(--text-muted)"></p>
+    <a class="btn primary" id="sso" href="/auth/oidc" hidden></a>
+    <div class="sep" id="sep" hidden>oppure</div>
+    <label class="field" id="nameField" hidden><span>Nome</span><input class="inp" name="displayName" autocomplete="name"></label>
+    <label class="field"><span>Utente</span><input class="inp" name="username" autocomplete="username" required></label>
+    <label class="field"><span>Password</span><input class="inp" name="password" type="password" autocomplete="current-password" required></label>
+    <p class="err" id="err" role="alert"></p>
+    <button class="btn primary" type="submit" id="go">Accedi</button>
+  </form>
+</div>
+<script>
+(async function () {
+  const f = document.getElementById('f');
+  const err = document.getElementById('err');
+  const q = new URLSearchParams(location.search);
+  if (q.get('error') === 'sso') err.textContent = 'Accesso SSO non riuscito. Riprova o contatta l\'amministratore.';
+  const cfg = await fetch('/api/auth/config').then((r) => r.json()).catch(() => ({}));
+  const setup = !!cfg.needsSetup;
+  document.getElementById('intro').textContent = setup
+    ? 'Primo avvio: crea l\'account amministratore.'
+    : (cfg.orgName ? cfg.orgName + ' · ' : '') + 'I tuoi task, sul tuo server.';
+  if (setup) {
+    document.getElementById('nameField').hidden = false;
+    f.password.autocomplete = 'new-password';
+    f.password.minLength = 8;
+    document.getElementById('go').textContent = 'Crea account';
+  } else if (cfg.oidc) {
+    const sso = document.getElementById('sso');
+    sso.textContent = cfg.oidc.label;
+    sso.hidden = false;
+    document.getElementById('sep').hidden = false;
+  }
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    err.textContent = '';
+    const body = { username: f.username.value.trim(), password: f.password.value, displayName: f.displayName.value.trim() };
+    const r = await fetch(setup ? '/api/setup' : '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { err.textContent = j.error || 'Accesso non riuscito'; return; }
+    location.href = '/';
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,84 @@
+// Notifiche push (Web Push con chiavi VAPID generate al primo avvio e salvate
+// nel DB): nessun servizio esterno da configurare. I browser consegnano la
+// notifica tramite il proprio servizio push (Google, Mozilla, Apple).
+//
+// Lo scheduler controlla ogni 15 secondi i promemoria scaduti e li invia a
+// tutti i browser iscritti dell'utente. L'app Android non ne ha bisogno: i
+// suoi promemoria e le sveglie partono dal telefono, anche senza rete.
+const webpush = require('web-push');
+const db = require('./db');
+
+let keys = null;
+const MESI = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
+
+function init() {
+  const stored = db.getSetting('vapid_keys');
+  keys = stored ? JSON.parse(stored) : null;
+  if (!keys) {
+    keys = webpush.generateVAPIDKeys();
+    db.setSetting('vapid_keys', JSON.stringify(keys));
+  }
+  const pub = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
+  const subject = process.env.VAPID_SUBJECT || (pub.startsWith('https://') ? pub : 'mailto:raptor@localhost');
+  webpush.setVapidDetails(subject, keys.publicKey, keys.privateKey);
+}
+
+const publicKey = () => keys?.publicKey;
+
+async function sendToUser(userId, payload) {
+  let sent = 0;
+  for (const s of db.pushSubsFor(userId)) {
+    try {
+      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+        JSON.stringify(payload), { TTL: 6 * 60 * 60, urgency: payload.alarm ? 'high' : 'normal' });
+      sent++;
+    } catch (e) {
+      // 404/410: iscrizione scaduta o revocata dal browser
+      if (e.statusCode === 404 || e.statusCode === 410) db.deletePushSub(s.endpoint);
+      else console.warn('[push] invio fallito:', e.statusCode || '', e.message);
+    }
+  }
+  return sent;
+}
+
+function describe(t) {
+  const parts = [];
+  if (t.due_date) {
+    const [y, m, d] = t.due_date.split('-').map(Number);
+    parts.push(`${d} ${MESI[m - 1]}${t.due_time ? ' alle ' + t.due_time : ''}`);
+  }
+  if (t.project_id) {
+    const p = db.raw.prepare('SELECT name FROM projects WHERE id = ? AND deleted = 0').get(t.project_id);
+    if (p?.name) parts.push(p.name);
+  }
+  return parts.join(' · ') || 'Promemoria';
+}
+
+let running = false;
+async function tick() {
+  if (running) return;
+  running = true;
+  try {
+    const now = Date.now();
+    for (const t of db.dueReminders(now)) {
+      db.markReminded(t.id, now);
+      if (now - t.remind_at > 24 * 60 * 60 * 1000) continue; // troppo vecchio
+      await sendToUser(t.user_id, {
+        title: t.title || 'Task', body: describe(t), tag: `task-${t.id}`, taskId: t.id, alarm: t.remind === 'alarm',
+      });
+    }
+  } catch (e) {
+    console.error('[push] scheduler:', e.message);
+  } finally {
+    running = false;
+  }
+}
+
+function startScheduler(ms = 15000) {
+  const timer = setInterval(tick, ms);
+  timer.unref?.();
+  tick();
+  return timer;
+}
+
+module.exports = { init, publicKey, sendToUser, startScheduler, tick, describe };

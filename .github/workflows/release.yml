@@ -1,0 +1,57 @@
+# Release del server: tag v<versione> e release su GitHub a ogni modifica del
+# server su main (patch successiva). Per una minore o una maggiore si alza
+# `version` in backend/package.json. Prima rifà i test.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: ['backend/**', '!backend/tests/**', 'docker-compose.yml', 'installa.sh', '.env.example']
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      versione:
+        description: 'Versione da pubblicare (vuoto = la successiva, se il server è cambiato)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-server
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Versione e note
+        env:
+          VERSIONE: ${{ inputs.versione || (startsWith(github.ref, 'refs/tags/v') && github.ref_name || '') }}
+          NOTE_EXTRA: "Aggiornare: `git pull` e `./installa.sh`. App Android: [release android-v*](https://github.com/${{ github.repository }}/releases?q=android-v&expanded=true)."
+        run: |
+          .github/scripts/prossima-versione.sh v "$(node -p "require('./backend/package.json').version")" \
+            backend ':(exclude)backend/tests' ':(exclude)*.md' docker-compose.yml installa.sh .env.example
+      - name: Test
+        if: env.PUBBLICA == 'si'
+        working-directory: backend
+        run: npm ci && npm test
+        env:
+          TZ: Europe/Rome
+      - uses: softprops/action-gh-release@v2
+        if: env.PUBBLICA == 'si'
+        with:
+          tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          name: Raptor ${{ env.V }}
+          body_path: ${{ runner.temp }}/note.md
+          make_latest: true
