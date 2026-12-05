@@ -17,6 +17,7 @@ Ogni task può avere un **promemoria**: una notifica sul telefono e nel browser,
 
 <table>
   <tr><td width="30%">🗂️ <b>Tre viste, stessi task</b></td><td>Elenco per scadenza (in ritardo, oggi, domani, prossimi giorni), Kanban con Da fare / In corso / Fatto e calendario mensile. Si trascinano le schede tra le colonne e i task da un giorno all'altro (col dito: pressione lunga).</td></tr>
+  <tr><td>✍️ <b>Scrivi come parli</b></td><td>«domani alle 9 chiama Mario #lavoro avvisami 30 min prima» diventa il task «Chiama Mario» con data, ora, progetto e notifica già impostati. Capisce oggi/domani/dopodomani, i giorni della settimana, «15/12», «3 gennaio», «tra 2 ore», «settimana prossima», «stasera», «ogni lunedì», «giorni feriali», <code>#progetto</code> (se non c'è lo crea), «avvisami», «sveglia», <code>!</code> e <code>!!</code>. Tocca un pezzo riconosciuto per lasciarlo nel titolo; il testo tra virgolette non si tocca.</td></tr>
   <tr><td>⏰ <b>Notifica o sveglia</b></td><td>All'ora, 10 o 30 minuti prima, un'ora o un giorno prima. Dalla notifica: Fatto o Tra 10 minuti. La sveglia sull'app Android è a schermo intero, anche a telefono bloccato.</td></tr>
   <tr><td>🔁 <b>Ricorrenze</b></td><td>Ogni giorno, giorni feriali, ogni settimana, mese o anno: segnando fatto il task passa alla prossima data.</td></tr>
   <tr><td>🎨 <b>Progetti</b></td><td>Raggruppano e colorano i task; filtro rapido in alto. Ricerca su titolo e note.</td></tr>

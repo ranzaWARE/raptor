@@ -1,7 +1,7 @@
 // Service worker di Raptor: notifiche push dei promemoria e copia
 // dell'interfaccia per aprire l'app anche senza rete.
-const CACHE = 'raptor-v1';
-const SHELL = ['/', '/index.html', '/css/tokens.css', '/css/app.css', '/js/model.js', '/js/store.js', '/js/app.js', '/manifest.json', '/icons/icon.svg'];
+const CACHE = 'raptor-v2';
+const SHELL = ['/', '/index.html', '/css/tokens.css', '/css/app.css', '/js/model.js', '/js/store.js', '/js/parse.js', '/js/app.js', '/manifest.json', '/icons/icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));

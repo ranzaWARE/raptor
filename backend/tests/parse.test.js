@@ -1,0 +1,107 @@
+// Inserimento rapido: frasi in italiano → titolo, data, ora, progetto,
+// ripetizione e promemoria. Riferimento: sabato 5 dicembre 2026, ore 22:00.
+const { test } = require('node:test');
+const assert = require('node:assert');
+const { parse } = require('../public/js/parse.js');
+
+const now = new Date(2026, 11, 5, 22, 0);
+const projects = [{ id: 'L', name: 'Lavoro' }, { id: 'C', name: 'Casa' }, { id: 'P', name: 'Personale' }];
+const p = (text, extra = {}) => parse(text, { now, projects, newProjects: true, ...extra });
+
+function check(text, want, extra) {
+  const r = p(text, extra);
+  for (const [k, v] of Object.entries(want)) assert.deepStrictEqual(r[k], v, `«${text}»: ${k} = ${JSON.stringify(r[k])}, atteso ${JSON.stringify(v)}`);
+  return r;
+}
+
+test('la data esce dal titolo', () => {
+  check('domani faccio questo', { title: 'Faccio questo', due_date: '2026-12-06', due_time: null });
+  check('faccio questo domani', { title: 'Faccio questo', due_date: '2026-12-06' });
+  check('preparare report per domani e inviarlo', { title: 'Preparare report e inviarlo', due_date: '2026-12-06' });
+  check('dopodomani alle 18 palestra', { title: 'Palestra', due_date: '2026-12-07', due_time: '18:00' });
+  check('domani: preparare slide, alle 9', { title: 'Preparare slide', due_date: '2026-12-06', due_time: '09:00' });
+});
+
+test('parti del giorno', () => {
+  check('stasera palestra', { title: 'Palestra', due_date: '2026-12-05', due_time: '20:00' });
+  check('domani sera alle 9 cena', { title: 'Cena', due_date: '2026-12-06', due_time: '21:00' });
+  check('giovedì mattina call', { title: 'Call', due_date: '2026-12-10', due_time: '09:00' });
+  check('domattina banca', { title: 'Banca', due_date: '2026-12-06', due_time: '09:00' });
+});
+
+test('giorni della settimana', () => {
+  check('sabato cinema', { due_date: '2026-12-12' });
+  check('questo sabato cinema', { due_date: '2026-12-05' });
+  check('mercoledi riunione', { title: 'Riunione', due_date: '2026-12-09' });
+  check('entro venerdì consegna', { title: 'Consegna', due_date: '2026-12-11' });
+  check('chiamare Mario lunedì alle 3', { title: 'Chiamare Mario', due_date: '2026-12-07', due_time: '15:00' });
+  check('lunedì 9:30 standup', { title: 'Standup', due_date: '2026-12-07', due_time: '09:30' });
+});
+
+test('date scritte', () => {
+  check('dentista 15/12 alle 16', { title: 'Dentista', due_date: '2026-12-15', due_time: '16:00' });
+  check('compleanno mamma 3 gennaio', { title: 'Compleanno mamma', due_date: '2027-01-03' });
+  check("l'8 dicembre festa", { title: 'Festa', due_date: '2026-12-08' });
+  check('il 20 bonifico', { title: 'Bonifico', due_date: '2026-12-20' });
+  check('1/1 auguri', { due_date: '2027-01-01' });
+  check('15.12.2026 scadenza', { title: 'Scadenza', due_date: '2026-12-15' });
+  check('natale regali', { title: 'Regali', due_date: '2026-12-25' });
+  check('pagare bolletta entro fine mese', { title: 'Pagare bolletta', due_date: '2026-12-31' });
+  check('settimana prossima ferie', { title: 'Ferie', due_date: '2026-12-07' });
+});
+
+test('tra quanto', () => {
+  check('tra 2 ore richiamare cliente', { title: 'Richiamare cliente', due_date: '2026-12-06', due_time: '00:00' });
+  check("tra mezz'ora pausa", { title: 'Pausa', due_date: '2026-12-05', due_time: '22:30' });
+  check('fra tre giorni scadenza', { title: 'Scadenza', due_date: '2026-12-08' });
+  check('tra una settimana check', { due_date: '2026-12-12' });
+  check('tra 1 mese rinnovo', { due_date: '2027-01-05' });
+});
+
+test('ore', () => {
+  check('alle 9 chiama fornitore', { title: 'Chiama fornitore', due_date: '2026-12-06', due_time: '09:00' });
+  check('alle 3 e mezza dentista', { due_time: '15:30' });
+  check("all'una pranzo", { title: 'Pranzo', due_time: '13:00' });
+  check('a mezzogiorno pranzo', { title: 'Pranzo', due_time: '12:00' });
+  check('alle 23 controllo', { due_date: '2026-12-05', due_time: '23:00' });
+});
+
+test('ripetizioni', () => {
+  check('ogni lunedì riunione alle 9:30', { title: 'Riunione', repeat: 'weekly', due_date: '2026-12-07', due_time: '09:30' });
+  check('report mensile ogni mese', { title: 'Report mensile', repeat: 'monthly', due_date: '2026-12-05' });
+  check('backup giorni feriali alle 8', { title: 'Backup', repeat: 'weekdays', due_time: '08:00' });
+  check('pillola tutti i giorni alle 21', { title: 'Pillola', repeat: 'daily', due_time: '21:00' });
+});
+
+test('promemoria e sveglia', () => {
+  check('domani alle 21 verifica backup NAS #lavoro sveglia 30 min prima', { title: 'Verifica backup NAS', due_date: '2026-12-06', due_time: '21:00', project_id: 'L', remind: 'alarm', remind_offset: 30 });
+  check("ricordami di pagare l'affitto il 10", { title: "Pagare l'affitto", due_date: '2026-12-10', remind: 'notify', remind_offset: 0 });
+  check('venerdì cena avvisami 1 ora prima', { title: 'Cena', remind: 'notify', remind_offset: 60 });
+  check('30 min prima riunione domani alle 10', { title: 'Riunione', remind: 'notify', remind_offset: 30 });
+  check('!! 10 min prima treno domani alle 7', { title: 'Treno', remind: 'alarm', remind_offset: 10, due_time: '07:00' });
+  check('pagare bolletta domani !', { title: 'Pagare bolletta', remind: 'notify' });
+  check('svegliami alle 6', { title: 'Sveglia', remind: 'alarm', due_date: '2026-12-06', due_time: '06:00' });
+  check('metti la sveglia domani alle 6 treno', { title: 'Treno', remind: 'alarm', due_time: '06:00' });
+  check('domani alle 9 avvisami il giorno prima', { remind: 'notify', remind_offset: 1440 });
+});
+
+test('progetti', () => {
+  check('#Lav report', { title: 'Report', project_id: 'L', project_name: 'Lavoro' });
+  check('cena #amici venerdì', { title: 'Cena', project_id: null, project_name: 'amici' });
+  check('cena #amici', { title: 'cena #amici', project_name: null }, { newProjects: false });
+});
+
+test('niente falsi positivi', () => {
+  check('riunione tra Mario e Luca', { title: 'riunione tra Mario e Luca', due_date: null, remind: 'none' });
+  check('aggiornare firmware 1.20', { title: 'aggiornare firmware 1.20', due_time: null });
+  check('comprare sveglia', { title: 'comprare sveglia', remind: 'none' });
+  check('sistemare notifica email', { title: 'sistemare notifica email', remind: 'none' });
+  check('il 31 febbraio test', { due_date: null });
+});
+
+test('virgolette e parti da tenere come testo', () => {
+  check('comprare "domani" il libro', { title: 'comprare "domani" il libro', due_date: null });
+  const r = check('domani alle 9 chiama Mario', { due_date: '2026-12-06', due_time: '09:00' });
+  assert.deepStrictEqual(r.tokens.map((t) => t.kind), ['date', 'time']);
+  check('domani alle 9 chiama Mario', { title: 'Domani chiama Mario', due_date: '2026-12-06', due_time: '09:00' }, { ignore: ['domani'] });
+});

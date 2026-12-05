@@ -345,6 +345,9 @@
   const form = $('#taskForm');
   let editing = null;
   let fRemind = 'none', fOffset = 0, fStatus = 'todo';
+  // Inserimento a parole: cosa ha riconosciuto, cosa resta testo, cosa è stato cambiato a mano.
+  const P = window.RaptorParse;
+  let parsed = null, keepText = [], byHand = new Set(), base = {};
 
   for (const [v, label] of Object.entries(M.REPEAT_LABEL)) $('#fRepeat').insertAdjacentHTML('beforeend', `<option value="${v}">${label}</option>`);
 
@@ -353,7 +356,8 @@
     setSeg($('#fRemind'), fRemind);
     const offs = $('#fOffsets');
     offs.hidden = fRemind === 'none';
-    offs.innerHTML = M.OFFSETS.map(([v, l]) => `<button type="button" class="chip" data-off="${v}" aria-pressed="${v === fOffset}">${l}</button>`).join('');
+    const list = M.OFFSETS.some(([v]) => v === fOffset) || !P ? M.OFFSETS : [...M.OFFSETS, [fOffset, P.OFFSET_LABEL(fOffset).replace(/^./, (c) => c.toUpperCase())]].sort((x, y) => x[0] - y[0]);
+    offs.innerHTML = list.map(([v, l]) => `<button type="button" class="chip" data-off="${v}" aria-pressed="${v === fOffset}">${l}</button>`).join('');
     const hint = $('#fHint');
     hint.classList.remove('warn');
     hint.hidden = fRemind === 'none';
@@ -388,9 +392,49 @@
     fRemind = v.remind || 'none'; fOffset = v.remind_offset || 0;
     paintRemind();
     $('#fDelete').hidden = !t;
+    parsed = null; keepText = []; byHand = new Set();
+    base = { date: $('#fDate').value, time: $('#fTime').value, project: $('#fProject').value, repeat: $('#fRepeat').value, remind: fRemind, offset: fOffset };
+    $('#fParsed').hidden = true;
+    $('#fParsed').innerHTML = '';
     sheet.showModal();
     if (!t) setTimeout(() => $('#fTitle').focus(), 50);
   }
+
+  // Mentre si scrive un task nuovo: data, ora, #progetto, ripetizione e
+  // promemoria escono dal titolo e riempiono i campi (non quelli cambiati a mano).
+  function liveParse() {
+    if (editing || !P) return;
+    const r = P.parse($('#fTitle').value, { projects: S.projects(), ignore: keepText, newProjects: true });
+    parsed = r.tokens.length ? r : null;
+    const box = $('#fParsed');
+    box.hidden = !parsed;
+    box.innerHTML = parsed
+      ? r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}" data-keep="${esc(t.text)}" aria-label="${esc(t.label)}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('') +
+        `<p class="ptitle">Titolo: <b>${esc(r.title)}</b></p>`
+      : '';
+    const set = (k, el, v) => { if (!byHand.has(k)) el.value = v; };
+    set('date', $('#fDate'), r.due_date || base.date);
+    set('time', $('#fTime'), r.due_time || base.time);
+    set('project', $('#fProject'), r.project_id || base.project);
+    set('repeat', $('#fRepeat'), r.repeat !== 'none' ? r.repeat : base.repeat);
+    if (!byHand.has('remind')) {
+      fRemind = r.remind !== 'none' ? r.remind : base.remind;
+      if (!byHand.has('offset')) fOffset = r.remind !== 'none' ? r.remind_offset : base.offset;
+    }
+    paintRemind();
+  }
+  $('#fTitle').addEventListener('input', liveParse);
+  $('#fParsed').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-keep]');
+    if (!b) return;
+    keepText.push(b.dataset.keep);
+    liveParse();
+    $('#fTitle').focus();
+  });
+  for (const [id, k] of [['#fDate', 'date'], ['#fTime', 'time'], ['#fProject', 'project'], ['#fRepeat', 'repeat']]) $(id).addEventListener('change', () => byHand.add(k));
+  $('#fRemind').addEventListener('click', (e) => { if (e.target.closest('button')) byHand.add('remind'); });
+  $('#fOffsets').addEventListener('click', (e) => { if (e.target.closest('[data-off]')) byHand.add('offset'); });
+  $('#quickDates').addEventListener('click', (e) => { if (e.target.closest('[data-quick]')) { byHand.add('date'); byHand.add('time'); } });
 
   $('#fStatus').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { fStatus = b.dataset.v; setSeg($('#fStatus'), fStatus); } });
   $('#fRemind').addEventListener('click', (e) => {
@@ -420,15 +464,23 @@
     sheet.close();
     toast('Task eliminato', 'Annulla', () => { const t = S.task(id); if (t) S.saveTask({ ...t, deleted: 0 }); });
   });
+  // «#spesa» senza un progetto con quel nome: lo crea.
+  function newProjectFromText() {
+    if (editing || !parsed || parsed.project_id || !parsed.project_name || byHand.has('project')) return null;
+    const name = parsed.project_name.charAt(0).toUpperCase() + parsed.project_name.slice(1);
+    const used = S.projects().map((p) => p.color);
+    return S.saveProject({ name, color: SWATCHES.find((c) => !used.includes(c)) || SWATCHES[0] }).id;
+  }
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    const title = $('#fTitle').value.trim();
-    if (!title) return $('#fTitle').focus();
+    const typed = $('#fTitle').value.trim();
+    if (!typed) return $('#fTitle').focus();
+    const title = (!editing && parsed && parsed.title) || typed;
     let due = $('#fDate').value || null;
     if (fRemind !== 'none' && !due) due = M.today();
     const fields = {
       title, notes: $('#fNotes').value, due_date: due, due_time: due ? $('#fTime').value || null : null,
-      project_id: $('#fProject').value || null, repeat: $('#fRepeat').value, status: fStatus,
+      project_id: $('#fProject').value || newProjectFromText(), repeat: $('#fRepeat').value, status: fStatus,
       remind: fRemind, remind_offset: fRemind === 'none' ? 0 : fOffset,
     };
     if (editing) fields.id = editing.id;

@@ -55,7 +55,8 @@
       <button type="button" class="iconBtn" data-close aria-label="Chiudi"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <label class="sr" for="fTitle">Titolo</label>
-    <input class="inp title" id="fTitle" name="title" placeholder="Cosa devi fare?" required maxlength="500" autocomplete="off">
+    <input class="inp title" id="fTitle" name="title" placeholder="Es. domani alle 9 chiama Mario #lavoro" required maxlength="500" autocomplete="off" enterkeyhint="done">
+    <div class="parsed" id="fParsed" aria-live="polite" hidden></div>
     <div class="field">
       <span>Quando</span>
       <div class="offs" id="quickDates">
@@ -106,6 +107,7 @@
 
 <script src="js/model.js"></script>
 <script src="js/store.js"></script>
+<script src="js/parse.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
