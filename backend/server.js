@@ -213,6 +213,13 @@ app.post('/api/sync', requireAuth, (req, res) => {
   res.json({ applied, ...db.changesSince(req.user.id, since) });
 });
 
+// ── Calendario ICS (Outlook, Google) ─────────────────────────
+const ics = require('./ics');
+const calUrl = (req, token) => `${baseUrl(req)}/cal/${token}.ics`;
+app.get('/api/calendar', requireAuth, (req, res) => res.json({ active: db.hasCalendarToken(req.user.id) }));
+app.post('/api/calendar', requireAuth, (req, res) => res.json({ url: calUrl(req, db.createCalendarToken(req.user.id)) }));
+app.delete('/api/calendar', requireAuth, (req, res) => { db.deleteCalendarToken(req.user.id); res.json({ ok: true }); });
+
 // Azioni dalle notifiche (service worker): fatto e posticipa.
 app.post('/api/tasks/:id/done', requireAuth, (req, res) => {
   const t = db.getTask(req.user.id, req.params.id);
@@ -270,6 +277,16 @@ app.post('/api/admin/users/:id/password', requireAuth, requireAdmin, (req, res) 
 });
 
 app.use('/api/', (req, res) => res.status(404).json({ error: 'Non trovato' }));
+
+// Il link del calendario non usa la sessione: il codice nell'indirizzo basta.
+const calLimiter = rateLimit({ windowMs: 60 * 1000, max: 30 });
+app.get('/cal/:token.ics', calLimiter, (req, res) => {
+  const u = db.userByCalendarToken(req.params.token);
+  if (!u) return res.status(404).type('text/plain').send('Calendario non trovato');
+  const { tasks, projects } = db.liveRows(u.id);
+  res.set({ 'Content-Type': 'text/calendar; charset=utf-8', 'Cache-Control': 'no-cache' })
+    .send(ics.build(tasks, projects, { name: 'Raptor · ' + (u.display_name || u.username) }));
+});
 
 // ── Pagine ───────────────────────────────────────────────────
 // index.html senza sessione → login. Il resto è statico.

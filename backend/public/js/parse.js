@@ -63,6 +63,12 @@
   // vince la prima data, la prima ora, e così via.
   const RULES = [
     // ── Ripetizioni ──
+    { kind: 'repeat', re: rx(`ogni\\s+${NUM}\\s+(giorni|settimane|mesi|anni)`), get: (m) => {
+      const n = num(m[1]);
+      const unit = { g: 'day', s: 'week', m: 'month', a: 'year' }[fold(m[2])[0]];
+      if (!n || n > 999) return null;
+      return { repeat: n === 1 ? { day: 'daily', week: 'weekly', month: 'monthly', year: 'yearly' }[unit] : `every:${n}:${unit}` };
+    } },
     { kind: 'repeat', re: rx(`(?:ogni|tutti\\s+i|tutte\\s+le)\\s+(${GIORNI_PL.join('|')}|${GIORNI.join('|')})${PARTE}?`), get: (m) => ({ repeat: 'weekly', weekday: dayIndex(m[1]), allowToday: true, part: m[2] }) },
     { kind: 'repeat', re: rx('(?:nei\\s+|tutti\\s+i\\s+)?giorni\\s+feriali|ogni\\s+giorno\\s+feriale|dal\\s+luned[iì]\\s+al\\s+venerd[iì]'), get: () => ({ repeat: 'weekdays' }) },
     { kind: 'repeat', re: rx('ogni\\s+giorno|tutti\\s+i\\s+giorni|giornalmente|quotidianamente|ogni\\s+mattina|ogni\\s+sera'), get: (m) => ({ repeat: 'daily', part: /mattina/i.test(m[0]) ? 'mattina' : /sera/i.test(m[0]) ? 'sera' : null }) },
@@ -78,15 +84,21 @@
     { kind: 'remind', re: new RegExp(`(?<![^\\s])(!!?)(?:\\s*${OFFSET})?(?![^\\s])`, 'giu'), get: (m) => ({ remind: m[1] === '!!' ? 'alarm' : 'notify', offset: m[2] || m[4] || m[5] ? offsetMin(m, 2) : null }) },
     { kind: 'offset', re: rx(OFFSET), get: (m) => ({ offset: offsetMin(m, 1) }) },
 
+    // ── Priorità ──
+    { kind: 'priority', re: new RegExp('(?<![^\\s])(?:!([123])|[pP]([123]))(?![^\\s])', 'gu'), get: (m) => ({ priority: Number(m[1] || m[2]) }) },
+    { kind: 'priority', re: rx('(?:con\\s+)?priorit[aà]\\s+(alta|media|bassa)|urgente'), get: (m) => ({ priority: m[1] ? { alta: 1, media: 2, bassa: 3 }[fold(m[1])] : 1 }) },
+
     // ── Progetto ──
     { kind: 'project', re: /(?<![\p{L}\p{N}])#([\p{L}\p{N}_\-.]*[\p{L}\p{N}])/gu, get: (m) => ({ project: m[1] }) },
 
     // ── Date ──
-    { kind: 'date', re: rx(`${CONN}(stamattina|stamani|stasera|stanotte|oggi|domattina|dopodomani|dopo\\s+domani|domani)${PARTE}?`), get: (m) => {
+    { kind: 'date', re: rx(`${CONN}(stamattina|stamani|stasera|stanotte|oggi|domattina|dopodomani|dopo\\s+domani|domani)${PARTE}?(?:\\s+(\\d{1,2})(?:[:.](\\d{2}))?(?![\\d/.:\\-]|\\s*${UNITA}(?![${W}])))?`), get: (m) => {
       const w = fold(m[1]).replace(/\s+/g, '');
       const days = w === 'dopodomani' ? 2 : /^dom/.test(w) ? 1 : 0;
       const part = { stamattina: 'mattina', stamani: 'mattina', stasera: 'sera', stanotte: 'notte', domattina: 'mattina' }[w] || m[2];
-      return { days, part };
+      // «domani 9»: l'ora scritta subito dopo il giorno
+      const hour = m[3] !== undefined && Number(m[3]) < 24 && (!m[4] || Number(m[4]) < 60) ? { h: Number(m[3]), min: Number(m[4] || 0), loose: !m[4] && !/^0/.test(m[3]) } : null;
+      return { days, part, hour };
     } },
     { kind: 'date', re: rx(`${CONN}(?:(prossim[oa]|quest[oa])\\s+)?${GIORNO}(?:\\s+(\\d{1,2})(?![:.]\\d)(?:°|º)?(?:\\s+${MESE}(?:\\s+(\\d{4}))?)?)?(?:\\s+(prossim[oa]))?${PARTE}?`), get: (m) => {
       if (m[3]) return { day: Number(m[3]), month: m[4] ? monthIndex(m[4]) : null, year: m[5] ? Number(m[5]) : null, part: m[7] };
@@ -182,7 +194,7 @@
       taken.push(f);
     }
 
-    const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, repeat: 'none', remind: 'none', remind_offset: 0, tokens: [] };
+    const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, repeat: 'none', priority: 0, remind: 'none', remind_offset: 0, tokens: [] };
     let date = null; let time = null; let part = null;
     const today = at(now, 0);
 
@@ -232,14 +244,14 @@
       if (R.part && !part) part = R.part;
     }
 
-    const T = first.time?.v;
+    const T = first.time?.v || first.date?.v.hour;
     if (T && !time) {
       let h = T.h;
       const p = T.part || part;
       if (p === 'pomeriggio' || p === 'sera') { if (h < 12) h += 12; }
       else if (p === 'notte') { if (h >= 7 && h < 12) h += 12; }
       else if (!p && T.loose && h >= 1 && h <= 6 && first.remind?.v.remind !== 'alarm') h += 12; // «alle 3» = 15:00, ma «svegliami alle 6» = 06:00
-      if (h > 23 || T.min > 59) delete first.time;
+      if (h > 23 || T.min > 59) { if (first.time) delete first.time; }
       else time = [h, T.min];
     }
     if (!time && part) time = PARTE_ORA[fold(part)];
@@ -250,6 +262,8 @@
       date = cand.getTime() > now.getTime() ? at(now, 0) : at(now, 1);
     }
     if (!date && out.repeat !== 'none') date = today;
+
+    if (first.priority) out.priority = first.priority.v.priority;
 
     const Q = first.remind?.v;
     const O = first.offset?.v;
@@ -274,14 +288,16 @@
       return diff === 0 ? 'Oggi' : diff === 1 ? 'Domani' : `${GG[d.getDay()]} ${d.getDate()} ${MM[d.getMonth()]}${d.getFullYear() !== now.getFullYear() ? ' ' + d.getFullYear() : ''}`;
     };
     const label = {
-      date: () => relDay(date) + (first.date.v.rel && out.due_time ? ' ' + out.due_time : ''),
+      date: () => relDay(date) + ((first.date.v.rel || (first.date.v.hour && !first.time)) && out.due_time ? ' ' + out.due_time : ''),
       time: () => (first.date ? '' : relDay(date) + ' ') + out.due_time,
-      repeat: () => ({ daily: 'Ogni giorno', weekdays: 'Giorni feriali', weekly: 'Ogni settimana', monthly: 'Ogni mese', yearly: 'Ogni anno' })[out.repeat],
+      repeat: () => ({ daily: 'Ogni giorno', weekdays: 'Giorni feriali', weekly: 'Ogni settimana', monthly: 'Ogni mese', yearly: 'Ogni anno' })[out.repeat] ||
+        out.repeat.replace(/^every:(\d+):(\w+)$/, (x, n, u) => `Ogni ${n} ${{ day: 'giorni', week: 'settimane', month: 'mesi', year: 'anni' }[u]}`),
+      priority: () => 'Priorità ' + ['', 'alta', 'media', 'bassa'][out.priority],
       remind: () => (out.remind === 'alarm' ? 'Sveglia' : 'Notifica') + ' ' + OFFSET_LABEL(out.remind_offset),
       offset: () => (first.remind ? OFFSET_LABEL(out.remind_offset) : 'Notifica ' + OFFSET_LABEL(out.remind_offset)),
       project: () => (out.project_id ? out.project_name : `Nuovo progetto «${out.project_name.charAt(0).toUpperCase() + out.project_name.slice(1)}»`),
     };
-    for (const k of ['date', 'time', 'repeat', 'remind', 'offset', 'project']) {
+    for (const k of ['date', 'time', 'repeat', 'priority', 'remind', 'offset', 'project']) {
       const f = first[k];
       if (f) out.tokens.push({ kind: k, start: f.start, end: f.end, text: text.slice(f.start, f.end), label: label[k]() });
     }

@@ -105,3 +105,15 @@ test('virgolette e parti da tenere come testo', () => {
   assert.deepStrictEqual(r.tokens.map((t) => t.kind), ['date', 'time']);
   check('domani alle 9 chiama Mario', { title: 'Domani chiama Mario', due_date: '2026-12-06', due_time: '09:00' }, { ignore: ['domani'] });
 });
+
+test('priorità, ora dopo il giorno, ogni N', () => {
+  check('domani 9 chiama fornitore #lavoro !1', { title: 'Chiama fornitore', due_date: '2026-12-06', due_time: '09:00', project_id: 'L', priority: 1 });
+  check('p2 rivedere offerta', { title: 'Rivedere offerta', priority: 2 });
+  check('urgente chiama Mario', { title: 'Chiama Mario', priority: 1 });
+  check('priorità bassa leggere report', { title: 'Leggere report', priority: 3 });
+  check('oggi 15:30 call', { title: 'Call', due_date: '2026-12-05', due_time: '15:30' });
+  check('ogni 2 settimane riunione', { title: 'Riunione', repeat: 'every:2:week' });
+  check('pulizia filtri ogni tre mesi', { title: 'Pulizia filtri', repeat: 'every:3:month' });
+  check('ogni 1 mesi affitto', { title: 'Affitto', repeat: 'monthly' });
+  check('domani 2 ore di lavoro', { due_time: null });
+});

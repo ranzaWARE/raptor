@@ -187,6 +187,11 @@
       .sort((a, b) => a.remind_at - b.remind_at)
       .slice(0, 400)
       .map((t) => ({ id: t.id, at: t.remind_at, title: t.title || 'Task', body: describe(t), alarm: t.remind === 'alarm' }));
+    // Pomodoro in corso: la fine arriva come notifica anche ad app chiusa.
+    try {
+      const p = JSON.parse(localStorage.getItem('raptor.pomo') || 'null');
+      if (p && p.paused == null && p.end > now) list.push({ id: 'pomodoro', at: p.end, title: p.phase === 'work' ? 'Pomodoro finito' : 'Pausa finita', body: p.phase === 'work' ? `25 min su «${p.title}». Pausa di 5 minuti.` : 'Pronto per un altro pomodoro?', alarm: false });
+    } catch {}
     try { native.setReminders(JSON.stringify(list)); } catch (e) { console.warn('setReminders', e); }
   }
 

@@ -24,17 +24,19 @@
     <div class="topRow">
       <div class="kick" id="kick"></div>
       <div class="actions">
+        <button class="iconBtn" id="btnStats" aria-label="La tua settimana"><svg class="i" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></button>
         <button class="iconBtn" id="btnSearch" aria-label="Cerca" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
         <button class="iconBtn" id="btnSettings" aria-label="Impostazioni"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span class="dot" id="settingsDot" hidden></span></button>
       </div>
     </div>
-    <div class="search" id="searchBox"><label class="sr" for="q">Cerca nei task</label><input id="q" type="search" placeholder="Cerca nei task" autocomplete="off"></div>
+    <div class="search" id="searchBox"><label class="sr" for="q">Cerca nei task</label><input id="q" type="search" placeholder="Cerca: parole, #progetto, !1, ritardo, oggi…" autocomplete="off"><div class="filters" id="filters" role="group" aria-label="Filtri"></div></div>
     <div id="headMain"></div>
   </header>
 
   <main class="main" id="main"></main>
 
   <div class="dock">
+    <div class="pomoBar" id="pomoBar" hidden role="timer" aria-live="off"></div>
     <button class="composer" id="composer"><span class="hint" id="composerHint">Scrivi un task: domani alle 9 chiama Mario</span><span class="plus" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span></button>
   </div>
   <nav class="tabs" aria-label="Sezioni">
@@ -61,6 +63,7 @@
       <button type="button" data-more="remind" aria-expanded="false">Promemoria</button>
       <button type="button" data-more="repeat" aria-expanded="false">Ripeti</button>
       <button type="button" data-more="project" aria-expanded="false">Progetto</button>
+      <button type="button" data-more="priority" aria-expanded="false">Priorità</button>
     </div>
     <div class="field" id="fSnoozeBox">
       <span class="lbl">Rimanda</span>
@@ -91,6 +94,19 @@
     <div class="grid2 more-project more-repeat">
       <label class="field more-project"><span>Progetto</span><select class="inp" id="fProject"></select></label>
       <label class="field more-repeat"><span>Ripeti</span><select class="inp" id="fRepeat"></select></label>
+    </div>
+    <div class="field more-priority">
+      <span class="lbl" id="lblPriority">Priorità</span>
+      <div class="seg" role="group" aria-labelledby="lblPriority" id="fPriority">
+        <button type="button" data-v="0">Nessuna</button>
+        <button type="button" data-v="1"><i class="flag p1"></i>Alta</button>
+        <button type="button" data-v="2"><i class="flag p2"></i>Media</button>
+        <button type="button" data-v="3"><i class="flag p3"></i>Bassa</button>
+      </div>
+    </div>
+    <div class="field" id="fPomoBox" hidden>
+      <span class="lbl">Pomodoro</span>
+      <div class="pomoRow"><span id="fSpent" class="hint"></span><button type="button" class="btn sm" id="fPomo">Avvia 25 min</button></div>
     </div>
     <div class="field more-status">
       <span class="lbl" id="lblStatus">Stato</span>

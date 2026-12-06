@@ -315,3 +315,49 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 [data-theme="dark"] .pchip.k-project{ background: rgba(106,166,214,.2); color: #a9cdec; }
 [data-theme="dark"] .pchip.k-remind, [data-theme="dark"] .pchip.k-offset{ background: rgba(224,144,111,.22); color: #f0b199; }
 [data-theme="eink"] .pchip{ background: #fff; color: #000; border-color: #000; }
+
+/* ── Priorità ──────────────────────────────────────────── */
+.flag{ width: 9px; height: 9px; border-radius: 2px; display: inline-block; flex: none; }
+.flag.p1{ background: #d64545; } .flag.p2{ background: #d98c00; } .flag.p3{ background: #2f6f9f; }
+.meta .prio{ font-weight: 700; }
+.meta .prio.p1{ color: #d64545; } .meta .prio.p2{ color: #d98c00; } .meta .prio.p3{ color: #2f6f9f; }
+.sheet.isNew:not(.show-priority) .more-priority{ display: none; }
+
+/* ── Pomodoro ──────────────────────────────────────────── */
+.pomoRow{ display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+.pomoRow .hint{ flex: 1; }
+.pomoBar{ pointer-events: auto; max-width: 760px; margin: 0 auto 8px; display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 14px; border-radius: 12px; background: var(--text); color: var(--surface-raised); box-shadow: var(--shadow-md); }
+.pomoBar .clock{ font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pomoBar .what{ flex: 1; min-width: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
+.pomoBar.break{ background: var(--auror-fern); }
+.pomoBar button{ min-height: 36px; border: 0; border-radius: 9px; padding: 0 12px; background: rgba(255,255,255,.16); color: inherit; font-weight: 600; font-size: 13px; }
+
+/* ── Ricerca: filtri e ricerche salvate ────────────────── */
+.filters{ display: flex; gap: 6px; overflow-x: auto; padding: 10px 0 2px; scrollbar-width: none; }
+.filters .chip{ min-height: 32px; padding: 0 10px; font-size: 13px; }
+.filters .chip.saved{ border-style: dashed; }
+.filters .chip .x{ opacity: .6; margin-left: 2px; }
+
+/* ── Statistiche ───────────────────────────────────────── */
+.stats{ display: flex; flex-direction: column; gap: 16px; }
+.statHero{ display: flex; align-items: center; gap: 14px; }
+.statHero img{ width: 126px; height: 76px; flex: none; }
+.statHero .big{ font-size: 40px; font-weight: 300; letter-spacing: -.03em; line-height: 1; font-variant-numeric: tabular-nums; }
+.statHero small{ display: block; color: var(--text-muted); font-size: 13px; margin-top: 4px; }
+.bars{ display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; align-items: end; height: 120px; }
+.bars .b{ display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; height: 100%; font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.bars .b i{ width: 100%; max-width: 36px; border-radius: 4px 4px 2px 2px; background: var(--accent); min-height: 3px; }
+.bars .b.today i{ background: var(--text); }
+.statGrid{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.statGrid div{ background: var(--surface-sunken); border-radius: var(--auror-r); padding: 10px 12px; }
+.statGrid b{ display: block; font-size: 22px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.statGrid small{ color: var(--text-muted); font-size: 12px; }
+.projStat{ display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.projStat .pdot{ width: 9px; height: 9px; border-radius: 2px; flex: none; }
+.projStat .grow{ flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── Scorciatoie ───────────────────────────────────────── */
+.keys{ display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; align-items: center; font-size: 14px; }
+kbd{ font: inherit; font-size: 12px; font-weight: 600; min-width: 26px; text-align: center; padding: 3px 7px; border-radius: 6px; border: 1px solid var(--border); border-bottom-width: 2px; background: var(--surface-raised); display: inline-block; }
+.token.cal{ word-break: break-all; }
+.pomoOn .main{ padding-bottom: calc(230px + env(safe-area-inset-bottom)); }

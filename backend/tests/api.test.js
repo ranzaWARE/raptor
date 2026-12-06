@@ -194,3 +194,40 @@ test('pagine: senza sessione la home porta al login', async () => {
   assert.equal(r.status, 302);
   assert.match(r.res.headers.get('location'), /login\.html/);
 });
+
+test('model: ogni N e priorità salvata', () => {
+  assert.equal(M.nextDue('2026-01-01', 'every:2:week'), '2026-01-15');
+  assert.equal(M.nextDue('2026-01-31', 'every:3:month'), '2026-04-30');
+  assert.equal(M.repeatLabel('every:2:week'), 'Ogni 2 settimane');
+  assert.equal(M.nextAfterDone({ repeat: 'every:3:day', due_date: M.today() }).due_date, M.addDays(M.today(), 3));
+  const t = db.cleanTask({ id: 'abcdefgh1', repeat: 'every:2:week', priority: 1, time_spent: 1500 });
+  assert.equal(t.repeat, 'every:2:week');
+  assert.equal(t.priority, 1);
+  assert.equal(t.time_spent, 1500);
+  assert.equal(db.cleanTask({ id: 'abcdefgh1', repeat: 'every:0:week', priority: 7 }).repeat, 'none');
+});
+
+test('calendario ICS: link segreto, solo task aperti con data', async () => {
+  const c = client();
+  await c('/api/login', { body: { username: 'marco', password: 'password-lunga' } });
+  await c('/api/sync', { body: { since: 0, tasks: [
+    { id: 'ics-task-1', title: 'Riunione, con virgola', due_date: '2026-12-10', due_time: '09:30', repeat: 'every:2:week', priority: 1, updated_at: Date.now() },
+    { id: 'ics-task-2', title: 'Senza data', updated_at: Date.now() },
+    { id: 'ics-task-3', title: 'Già fatto', due_date: '2026-12-10', status: 'done', updated_at: Date.now() },
+  ] } });
+  let r = await c('/api/calendar');
+  assert.equal(r.json.active, false);
+  r = await c('/api/calendar', { body: {} });
+  const url = new URL(r.json.url);
+  assert.match(url.pathname, /^\/cal\/[\w-]+\.ics$/);
+  const res = await fetch(base + url.pathname);
+  assert.equal(res.status, 200);
+  const txt = await res.text();
+  assert.match(txt, /BEGIN:VCALENDAR/);
+  assert.match(txt, /SUMMARY:!1 Riunione\\, con virgola/);
+  assert.match(txt, /RRULE:FREQ=WEEKLY;INTERVAL=2/);
+  assert.doesNotMatch(txt, /Senza data|Già fatto/);
+  await c('/api/calendar', { method: 'DELETE' });
+  assert.equal((await fetch(base + url.pathname)).status, 404);
+  assert.equal((await fetch(base + '/cal/nonesiste-nonesiste.ics')).status, 404);
+});
