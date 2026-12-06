@@ -88,7 +88,8 @@ if (!db.prepare('PRAGMA table_info(tasks)').all().some((c) => c.name === 'parent
 }
 // Priorità (0 nessuna, 1 alta, 2 media, 3 bassa) e tempo lavorato col
 // Pomodoro (secondi): colonne aggiunte dopo, come parent_id.
-for (const [col, def] of [['priority', 'INTEGER NOT NULL DEFAULT 0'], ['time_spent', 'INTEGER NOT NULL DEFAULT 0']]) {
+// place: luogo del promemoria per luogo (JSON: name, lat, lng, radius, on).
+for (const [col, def] of [['priority', 'INTEGER NOT NULL DEFAULT 0'], ['time_spent', 'INTEGER NOT NULL DEFAULT 0'], ['place', 'TEXT']]) {
   if (!db.prepare('PRAGMA table_info(tasks)').all().some((c) => c.name === col)) db.exec(`ALTER TABLE tasks ADD COLUMN ${col} ${def}`);
 }
 db.exec('CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(user_id, parent_id) WHERE parent_id IS NOT NULL');
@@ -211,6 +212,14 @@ const intOrNull = (v) => (v === null || v === undefined || v === '' || !Number.i
 const date = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
 const time = (v) => (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null);
 
+function cleanPlace(v) {
+  let p = v;
+  if (typeof p === 'string') { try { p = JSON.parse(p); } catch { return null; } }
+  if (!p || typeof p !== 'object') return null;
+  const lat = Number(p.lat), lng = Number(p.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  return JSON.stringify({ name: str(p.name, 80) || 'Luogo', lat, lng, radius: Math.max(50, Math.min(5000, Math.round(Number(p.radius) || 200))), on: p.on === 'leave' ? 'leave' : 'arrive' });
+}
 function cleanTask(t) {
   const remind = REMIND.has(t.remind) ? t.remind : 'none';
   return {
@@ -225,6 +234,7 @@ function cleanTask(t) {
     due_time: time(t.due_time),
     repeat: isRepeatValue(t.repeat) ? t.repeat : 'none',
     priority: [0, 1, 2, 3].includes(Number(t.priority)) ? Number(t.priority) : 0,
+    place: cleanPlace(t.place),
     time_spent: Math.max(0, Math.min(10 ** 8, intOrNull(t.time_spent) || 0)),
     remind,
     remind_offset: Math.max(0, Math.min(60 * 24 * 30, intOrNull(t.remind_offset) || 0)),
@@ -256,7 +266,7 @@ let lastRev = Math.max(
 const nextRev = () => (lastRev = Math.max(Date.now(), lastRev + 1));
 const currentRev = () => lastRev;
 
-const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'repeat', 'priority', 'time_spent', 'remind',
+const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'repeat', 'priority', 'time_spent', 'place', 'remind',
   'remind_offset', 'remind_at', 'reminded_at', 'completed_at', 'created_at', 'updated_at', 'deleted'];
 const PROJECT_COLS = ['name', 'color', 'position', 'updated_at', 'deleted'];
 
@@ -359,7 +369,11 @@ const unshareProject = db.transaction((pid, memberId) => {
 const projectOwner = (pid) => db.prepare('SELECT user_id FROM projects WHERE id = ? AND deleted = 0').get(pid)?.user_id ?? null;
 const projectMembers = (pid) => db.prepare(`SELECT u.id, u.username, u.display_name FROM project_members m JOIN users u ON u.id = m.user_id
   WHERE m.project_id = ? ORDER BY u.username`).all(pid);
-function stripUser(r) { const { user_id, rev, ...rest } = r; return rest; }
+function stripUser(r) {
+  const { user_id, rev, ...rest } = r;
+  if (typeof rest.place === 'string') { try { rest.place = JSON.parse(rest.place); } catch { rest.place = null; } }
+  return rest;
+}
 
 const getTask = (userId, id) => {
   const t = db.prepare('SELECT * FROM tasks WHERE id = ? AND user_id = ? AND deleted = 0').get(id, userId);

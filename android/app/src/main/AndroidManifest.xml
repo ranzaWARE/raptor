@@ -14,6 +14,16 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Aggiornamenti dell'app dalle release di GitHub (Updater.kt) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Promemoria per luogo (avvisi di prossimità, anche ad app chiusa) -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <!-- Dettatura: si chiede all'app di riconoscimento vocale di sistema -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+    </queries>
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <application
@@ -50,6 +60,13 @@
         <receiver android:name=".ReminderReceiver" android:exported="false" />
         <receiver android:name=".ActionReceiver" android:exported="false" />
         <receiver android:name=".UpdateReceiver" android:exported="false" />
+        <receiver android:name=".PlaceReceiver" android:exported="false" />
+        <receiver android:name=".TodayWidget" android:exported="false" android:label="Raptor · Oggi">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_today_info" />
+        </receiver>
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

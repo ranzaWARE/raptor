@@ -334,3 +334,13 @@ test('task via email: mittente registrato, oggetto letto come la barra', async (
   assert.equal(r.files, 1);
   assert.equal(db.listAttachments(r.task.id)[0].name, 'offerta.pdf');
 });
+
+test('luogo del task: validato e restituito come oggetto', async () => {
+  const t = db.cleanTask({ id: 'place-task-1', place: { name: 'Casa', lat: 45.4, lng: 11.1, radius: 10, on: 'leave' } });
+  assert.deepEqual(JSON.parse(t.place), { name: 'Casa', lat: 45.4, lng: 11.1, radius: 50, on: 'leave' });
+  assert.equal(db.cleanTask({ id: 'place-task-1', place: { name: 'x', lat: 200, lng: 0 } }).place, null);
+  const c = client();
+  await c('/api/login', { body: { username: 'marco', password: 'password-lunga' } });
+  const r = await c('/api/sync', { body: { since: 0, tasks: [{ id: 'place-task-1', title: 'Latte', place: { name: 'Casa', lat: 45.4, lng: 11.1 }, updated_at: Date.now() }] } });
+  assert.equal(r.json.tasks.find((x) => x.id === 'place-task-1').place.name, 'Casa');
+});

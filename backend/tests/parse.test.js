@@ -117,3 +117,11 @@ test('priorità, ora dopo il giorno, ogni N', () => {
   check('ogni 1 mesi affitto', { title: 'Affitto', repeat: 'monthly' });
   check('domani 2 ore di lavoro', { due_time: null });
 });
+
+test('luogo: quando arrivo / quando esco', () => {
+  const places = [{ name: 'Casa', lat: 45.4, lng: 11.1 }];
+  const r = check('quando arrivo a casa compra latte', { title: 'Compra latte' }, { places });
+  assert.deepEqual([r.place.name, r.place.on, r.place.lat], ['Casa', 'arrive', 45.4]);
+  const u = check("chiama Mario quando esco dall'ufficio", { title: 'Chiama Mario' }, { places });
+  assert.deepEqual([u.place.name, u.place.on, u.place.lat], ['Ufficio', 'leave', undefined]);
+});

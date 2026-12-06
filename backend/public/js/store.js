@@ -204,6 +204,21 @@
       if (p && p.paused == null && p.end > now) list.push({ id: 'pomodoro', at: p.end, title: p.phase === 'work' ? 'Pomodoro finito' : 'Pausa finita', body: p.phase === 'work' ? `25 min su «${p.title}». Pausa di 5 minuti.` : 'Pronto per un altro pomodoro?', alarm: false });
     } catch {}
     try { native.setReminders(JSON.stringify(list)); } catch (e) { console.warn('setReminders', e); }
+    // Promemoria per luogo: i task aperti con un luogo
+    if (native.setPlaces) {
+      const places = tasks().filter((t) => t.place && t.status !== 'done' && Number.isFinite(t.place.lat))
+        .map((t) => ({ id: t.id, title: t.title || 'Task', name: t.place.name || '', lat: t.place.lat, lng: t.place.lng, radius: t.place.radius || 200, arrive: t.place.on !== 'leave' }));
+      try { native.setPlaces(JSON.stringify(places)); } catch (e) { console.warn('setPlaces', e); }
+    }
+    // Widget «Oggi»: ritardi e task di oggi, già in ordine
+    if (native.setWidget) {
+      const t0 = M.today();
+      const hm = new Date().toTimeString().slice(0, 5);
+      const late = (t) => t.due_date < t0 || (t.due_date === t0 && t.due_time && t.due_time < hm);
+      const items = tasks().filter((t) => t.status !== 'done' && t.due_date && t.due_date <= t0 && (!t.parent_id || t.due_date))
+        .sort((a, b) => (late(b) - late(a)) || (a.due_time || '99').localeCompare(b.due_time || '99') || (a.priority || 9) - (b.priority || 9));
+      try { native.setWidget(JSON.stringify({ date: t0, count: items.length, items: items.slice(0, 5).map((t) => ({ title: t.title || 'Senza titolo', time: t.due_date < t0 ? '' : t.due_time || '', late: late(t) })) })); } catch (e) { console.warn('setWidget', e); }
+    }
   }
 
   // Azioni fatte dalla notifica o dalla sveglia dell'app mentre l'interfaccia

@@ -381,3 +381,12 @@ kbd{ font: inherit; font-size: 12px; font-weight: 600; min-width: 26px; text-ali
 .projRow .grow{ flex: 1; }
 .iconBtn .badge{ position: absolute; top: 4px; right: 4px; min-width: 16px; height: 16px; border-radius: 8px; background: var(--accent); color: var(--text-on-accent); font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; padding: 0 4px; }
 .pshared{ font-size: 12px; color: var(--text-muted); }
+
+/* ── Voce e luogo ──────────────────────────────────────── */
+.titleRow{ display: flex; align-items: center; gap: 8px; }
+.titleRow .inp.title{ flex: 1; min-width: 0; }
+.mic.on{ background: var(--accent); color: var(--text-on-accent); border-color: var(--accent); animation: pulse 1s infinite; }
+@keyframes pulse{ 50%{ opacity: .6; } }
+.quick{ grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.sheet.isNew:not(.show-place) .more-place{ display: none; }
+.sync.off, .syncState.off{ color: var(--warn); }
