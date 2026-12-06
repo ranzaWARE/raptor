@@ -217,7 +217,9 @@ app.post('/api/sync', requireAuth, (req, res) => {
 app.post('/api/tasks/:id/done', requireAuth, (req, res) => {
   const t = db.getTask(req.user.id, req.params.id);
   if (!t) return res.status(404).json({ error: 'Task non trovato' });
-  res.json({ task: db.patchTask(req.user.id, t.id, nextAfterDone(t)) });
+  const task = db.patchTask(req.user.id, t.id, nextAfterDone(t));
+  for (const c of childrenAfterDone(t, db.childrenOf(req.user.id, t.id))) db.patchTask(req.user.id, c.id, c);
+  res.json({ task });
 });
 app.post('/api/tasks/:id/snooze', requireAuth, (req, res) => {
   const t = db.getTask(req.user.id, req.params.id);
@@ -228,7 +230,7 @@ app.post('/api/tasks/:id/snooze', requireAuth, (req, res) => {
 
 // Stessa regola del client (public/js/model.js): un task ricorrente fatto
 // passa alla prossima scadenza invece di chiudersi.
-const { nextAfterDone } = require('./public/js/model.js');
+const { nextAfterDone, childrenAfterDone } = require('./public/js/model.js');
 
 // ── Notifiche push ───────────────────────────────────────────
 app.get('/api/push/key', requireAuth, (req, res) => res.json({ key: push.publicKey() }));

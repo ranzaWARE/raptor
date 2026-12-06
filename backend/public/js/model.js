@@ -60,9 +60,18 @@
     return { due_date: due, status: 'todo', completed_at: null, remind_at: computeRemindAt(next), reminded_at: null };
   }
 
+  // Sottotask quando si segna fatto il task padre: se si chiude, si chiudono
+  // anche loro; se è ricorrente e passa alla prossima volta, ripartono da fare.
+  function childrenAfterDone(parent, children, now = Date.now()) {
+    const again = !!parent.repeat && parent.repeat !== 'none';
+    return children
+      .filter((c) => (again ? c.status === 'done' : c.status !== 'done'))
+      .map((c) => (again ? { id: c.id, status: 'todo', completed_at: null } : { id: c.id, status: 'done', completed_at: now }));
+  }
+
   const REMIND_LABEL = { none: 'Nessuno', notify: 'Notifica', alarm: 'Sveglia' };
   const REPEAT_LABEL = { none: 'Non si ripete', daily: 'Ogni giorno', weekdays: 'Giorni feriali', weekly: 'Ogni settimana', monthly: 'Ogni mese', yearly: 'Ogni anno' };
   const OFFSETS = [[0, "All'ora"], [10, '10 min prima'], [30, '30 min prima'], [60, '1 ora prima'], [1440, '1 giorno prima']];
 
-  return { DEFAULT_TIME, uuid, ymd, parseYmd, addDays, today, computeRemindAt, nextDue, nextAfterDone, REMIND_LABEL, REPEAT_LABEL, OFFSETS };
+  return { DEFAULT_TIME, uuid, ymd, parseYmd, addDays, today, computeRemindAt, nextDue, nextAfterDone, childrenAfterDone, REMIND_LABEL, REPEAT_LABEL, OFFSETS };
 });

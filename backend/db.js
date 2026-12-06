@@ -81,6 +81,13 @@ CREATE TABLE IF NOT EXISTS devices (
 );
 `);
 
+// Sottotask: un task con parent_id è dentro un altro task (un livello solo).
+// I database creati prima non hanno la colonna: si aggiunge.
+if (!db.prepare('PRAGMA table_info(tasks)').all().some((c) => c.name === 'parent_id')) {
+  db.exec('ALTER TABLE tasks ADD COLUMN parent_id TEXT');
+}
+db.exec('CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(user_id, parent_id) WHERE parent_id IS NOT NULL');
+
 // ── Impostazioni ─────────────────────────────────────────────
 const getSetting = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
 const setSetting = (k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
@@ -151,6 +158,7 @@ function cleanTask(t) {
   return {
     id: t.id,
     project_id: isId(t.project_id) ? t.project_id : null,
+    parent_id: isId(t.parent_id) && t.parent_id !== t.id ? t.parent_id : null,
     title: str(t.title, 500),
     notes: str(t.notes, 20000),
     status: STATUS.has(t.status) ? t.status : 'todo',
@@ -188,7 +196,7 @@ let lastRev = Math.max(
 const nextRev = () => (lastRev = Math.max(Date.now(), lastRev + 1));
 const currentRev = () => lastRev;
 
-const TASK_COLS = ['project_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'repeat', 'remind',
+const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'repeat', 'remind',
   'remind_offset', 'remind_at', 'reminded_at', 'completed_at', 'created_at', 'updated_at', 'deleted'];
 const PROJECT_COLS = ['name', 'color', 'position', 'updated_at', 'deleted'];
 
@@ -232,6 +240,8 @@ const getTask = (userId, id) => {
   const t = db.prepare('SELECT * FROM tasks WHERE id = ? AND user_id = ? AND deleted = 0').get(id, userId);
   return t ? stripUser(t) : null;
 };
+const childrenOf = (userId, id) => db.prepare('SELECT * FROM tasks WHERE user_id = ? AND parent_id = ? AND deleted = 0')
+  .all(userId, id).map(stripUser);
 function patchTask(userId, id, fields) {
   const t = getTask(userId, id);
   if (!t) return null;
@@ -264,6 +274,6 @@ module.exports = {
   raw: db, getSetting, setSetting,
   hashPassword, checkPassword, countUsers, getUser, getUserByUsername, listUsers, createUser, setPassword, setUserActive, touchLogin,
   createDevice, deviceByToken, listDevices, deleteDevice,
-  cleanTask, applyChanges, changesSince, currentRev, getTask, patchTask, dueReminders, markReminded,
+  cleanTask, applyChanges, changesSince, currentRev, getTask, childrenOf, patchTask, dueReminders, markReminded,
   savePushSub, pushSubsFor, deletePushSub,
 };

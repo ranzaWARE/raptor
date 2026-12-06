@@ -141,6 +141,34 @@ test('fatto dalla notifica: un task ricorrente passa alla prossima scadenza', as
   assert.equal(r2.json.task.status, 'done');
 });
 
+test('sottotask: parent_id va e torna; fatto dalla notifica chiude anche i sottotask', async () => {
+  const c = client();
+  await c('/api/login', { body: { username: 'marco', password: 'password-lunga' } });
+  const parent = uid(), a = uid(), b = uid(), now = Date.now();
+  let r = await c('/api/sync', { body: { since: 0, tasks: [
+    { id: parent, title: 'Trasloco ufficio', updated_at: now },
+    { id: a, parent_id: parent, title: 'Staccare i PC', updated_at: now },
+    { id: b, parent_id: parent, title: 'Etichette cavi', status: 'done', completed_at: now, updated_at: now },
+    { id: uid(), parent_id: 'non valido!', title: 'Padre sbagliato', updated_at: now },
+  ] } });
+  const got = Object.fromEntries(r.json.tasks.map((t) => [t.id, t]));
+  assert.equal(got[a].parent_id, parent);
+  assert.equal(got[parent].parent_id, null);
+  assert.equal(r.json.tasks.find((t) => t.title === 'Padre sbagliato').parent_id, null);
+  r = await c(`/api/tasks/${parent}/done`, { body: {} });
+  assert.equal(r.json.task.status, 'done');
+  r = await c('/api/sync');
+  const after = Object.fromEntries(r.json.tasks.map((t) => [t.id, t]));
+  assert.equal(after[a].status, 'done');
+  assert.equal(after[b].completed_at, now);
+});
+
+test('model: sottotask quando il padre è fatto', () => {
+  const kids = [{ id: 'k1', status: 'todo' }, { id: 'k2', status: 'done' }];
+  assert.deepEqual(M.childrenAfterDone({ repeat: 'none' }, kids, 5), [{ id: 'k1', status: 'done', completed_at: 5 }]);
+  assert.deepEqual(M.childrenAfterDone({ repeat: 'weekly' }, kids, 5), [{ id: 'k2', status: 'todo', completed_at: null }]);
+});
+
 test('push: iscrizione accettata solo con endpoint https', async () => {
   const c = client();
   await c('/api/login', { body: { username: 'marco', password: 'password-lunga' } });

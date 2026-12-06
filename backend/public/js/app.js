@@ -24,6 +24,8 @@
     left: '<path d="m15 6-6 6 6 6"/>', right: '<path d="m9 6 6 6-6 6"/>',
     chev: '<path d="m6 9 6 6 6-6"/>', plus: '<path d="M12 5v14M5 12h14"/>',
     close: '<path d="M6 6l12 12M18 6 6 18"/>', notes: '<path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6"/>',
+    sub: '<path d="M6 4v7a4 4 0 0 0 4 4h9"/><path d="m15 11 4 4-4 4"/>',
+    subs: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="m3.5 6 1.2 1.2L7 5M3.5 12l1.2 1.2L7 11M3.5 18l1.2 1.2L7 17"/>',
   };
   const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`;
   const checkSvg = '<span><svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg></span>';
@@ -72,7 +74,19 @@
   const dayLabel = (s) => (s === M.addDays(M.today(), 1) ? 'Domani · ' : '') + cap(longDate(s));
 
   // ── Filtri e ordinamento ────────────────────────────────────
-  const open = () => S.tasks().filter((t) => t.status !== 'done');
+  // Sottotask: nelle viste per data compaiono solo se hanno una data loro;
+  // nei progetti stanno dentro il task padre.
+  const isSub = (t) => !!S.parent(t);
+  const listed = (t) => !t.parent_id || !!t.due_date || !isSub(t);
+  const open = () => S.tasks().filter((t) => t.status !== 'done' && listed(t));
+  let kidIndex = null;
+  function kidsOf(id) {
+    if (!kidIndex) {
+      kidIndex = new Map();
+      for (const t of S.tasks()) if (t.parent_id) { const a = kidIndex.get(t.parent_id) || []; a.push(t); kidIndex.set(t.parent_id, a); }
+    }
+    return kidIndex.get(id) || [];
+  }
   const byDue = (a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') ||
     (a.due_time || '99').localeCompare(b.due_time || '99') || a.position - b.position;
   const color = (t) => S.project(t.project_id)?.color || NO_PROJECT;
@@ -87,7 +101,7 @@
     const todayAll = o.filter((t) => t.due_date === t0 && !isLate(t)).sort(byDue);
     const next = todayAll.find((t) => t.due_time) || null;
     const rest = todayAll.filter((t) => t !== next);
-    const done = S.tasks().filter((t) => t.status === 'done' && t.completed_at && M.ymd(new Date(t.completed_at)) === t0)
+    const done = S.tasks().filter((t) => t.status === 'done' && listed(t) && t.completed_at && M.ymd(new Date(t.completed_at)) === t0)
       .sort((a, b) => b.completed_at - a.completed_at);
     return { late, todayAll, next, rest, done, total: late.length + todayAll.length + done.length };
   }
@@ -99,7 +113,14 @@
     const parts = [];
     if (date && t.due_date) parts.push(`<span class="${late ? 'late' : ''}">${esc(relDate(t.due_date))}${t.due_time ? ' ' + esc(t.due_time) : ''}</span>`);
     else if (!date && time && t.due_time) parts.push(`<span class="tm ${late ? 'late' : ''}">${esc(t.due_time)}</span>`);
-    if (project && p) parts.push(`<span><i class="pdot" style="background:${esc(p.color)}"></i>${esc(p.name)}</span>`);
+    const par = project ? S.parent(t) : null;
+    if (par) parts.push(`<span class="par">${ic('sub')}${esc(par.title || 'Senza titolo')}</span>`);
+    else if (project && p) parts.push(`<span><i class="pdot" style="background:${esc(p.color)}"></i>${esc(p.name)}</span>`);
+    const kids = kidsOf(t.id);
+    if (kids.length) {
+      const d = kids.filter((k) => k.status === 'done').length;
+      parts.push(`<span class="kids ${d === kids.length ? 'all' : ''}">${ic('subs')}${d}/${kids.length}<span class="sr"> sottotask fatti</span></span>`);
+    }
     if (t.repeat && t.repeat !== 'none') parts.push(`<span title="${esc(M.REPEAT_LABEL[t.repeat])}">${ic('repeat')}<span class="sr">${esc(M.REPEAT_LABEL[t.repeat])}</span></span>`);
     if (t.status !== 'done' && t.remind === 'alarm') parts.push(`<span class="al">${ic('alarm')}<span class="sr">Sveglia</span></span>`);
     if (t.status !== 'done' && t.remind === 'notify') parts.push(`<span class="nt">${ic('bell')}<span class="sr">Notifica</span></span>`);
@@ -216,7 +237,7 @@
   }
   function renderProgetti() {
     const cards = projectList().map((p) => {
-      const mine = open().filter((t) => inProject(t, p.id));
+      const mine = open().filter((t) => inProject(t, p.id) && !isSub(t));
       const doing = mine.filter((t) => t.status === 'doing').length;
       const late = mine.filter(isLate).sort(byDue)[0];
       const nx = mine.filter((t) => t.due_date && !isLate(t)).sort(byDue)[0];
@@ -235,7 +256,7 @@
   }
   function renderProgetto() {
     const p = currentProject();
-    const mine = S.tasks().filter((t) => inProject(t, p.id));
+    const mine = S.tasks().filter((t) => inProject(t, p.id) && !isSub(t));
     if (ui.projView === 'kanban') {
       const cols = [
         ['todo', mine.filter((t) => t.status === 'todo').sort(byDue)],
@@ -306,7 +327,9 @@
 
   // ── Render ──────────────────────────────────────────────────
   function render() {
+    kidIndex = null;
     if (ui.tab === 'progetto' && !currentProject()) ui.tab = 'progetti';
+    if (sheet.open && editing) paintSubs();
     $('#kick').innerHTML = kickHtml();
     $('#headMain').innerHTML = ui.q ? '' : headHtml();
     const main = $('#main');
@@ -359,8 +382,9 @@
   function toggle(id) {
     const before = S.task(id);
     if (before && before.status !== 'done') roar();
+    const kids = S.children(id).map((k) => ({ id: k.id, status: k.status }));
     const r = S.toggleDone(id);
-    maybeUndo(r);
+    maybeUndo(r, kids, before && before.status);
   }
 
   // ── Eventi principali ───────────────────────────────────────
@@ -393,9 +417,10 @@
     }
   });
 
-  function maybeUndo(t) {
+  function maybeUndo(t, kids = [], was = 'todo') {
     if (!t) return;
-    if (t.status === 'done') toast(`Fatto: ${t.title}`, 'Annulla', () => S.saveTask({ id: t.id, status: 'todo' }));
+    const undoKids = () => { for (const k of kids) if (S.task(k.id) && S.task(k.id).status !== k.status) S.saveTask(k); };
+    if (t.status === 'done') toast(`Fatto: ${t.title}`, 'Annulla', () => { S.saveTask({ id: t.id, status: was === 'doing' ? 'doing' : 'todo' }); undoKids(); });
     else if (t.repeat !== 'none' && t.due_date) toast(`Prossima volta: ${relDate(t.due_date)}`);
   }
 
@@ -590,10 +615,15 @@
   function openTask(t, defaults = {}) {
     editing = t;
     const v = t || { title: '', notes: '', due_date: defaults.due_date ?? null, due_time: null, project_id: defaults.project_id ?? (ui.tab === 'progetto' && ui.project !== 'none' ? ui.project : null), status: defaults.status || 'todo', repeat: 'none', remind: 'none', remind_offset: 0 };
-    sheet.className = 'sheet task ' + (t ? 'isEdit' : 'isNew');
+    const par = t && S.parent(t);
+    sheet.className = 'sheet task ' + (t ? 'isEdit' : 'isNew') + (par ? ' isSub' : '');
     for (const b of $$('[data-more]', sheet)) b.setAttribute('aria-expanded', 'false');
     const p = t && S.project(t.project_id);
-    $('#taskSheetTitle').innerHTML = t ? `<span class="kicker"><i style="background:${esc(p ? p.color : NO_PROJECT)}"></i>${esc(p ? p.name : 'Senza progetto')}</span>` : 'Nuovo task';
+    $('#taskSheetTitle').innerHTML = !t ? 'Nuovo task'
+      : par ? `<button type="button" class="kicker parentLink" data-parent-open="${esc(par.id)}">${ic('left')}<span>${esc(par.title || 'Senza titolo')}</span></button>`
+      : `<span class="kicker"><i style="background:${esc(p ? p.color : NO_PROJECT)}"></i>${esc(p ? p.name : 'Senza progetto')}</span>`;
+    $('#fSubsBox').hidden = !t || !!par;
+    $('#fSubNew').value = '';
     $('#fDone').hidden = !t;
     $('#fDone').textContent = t && t.status === 'done' ? 'Segna da fare' : 'Segna come fatto';
     $('#fSnoozeBox').hidden = !t || t.status === 'done';
@@ -614,9 +644,60 @@
     $('#fParsed').hidden = true;
     $('#fParsed').innerHTML = '';
     saveLabel();
-    sheet.showModal();
+    paintSubs();
+    if (!sheet.open) sheet.showModal();
+    sheet.scrollTop = 0;
     if (!t) setTimeout(() => $('#fTitle').focus(), 50);
   }
+
+  // ── Sottotask, dentro il pannello del task padre ────────────
+  function paintSubs() {
+    if (!editing || $('#fSubsBox').hidden) return;
+    const kids = S.children(editing.id);
+    const d = kids.filter((k) => k.status === 'done').length;
+    $('#lblSubs').textContent = kids.length ? `Sottotask · ${d}/${kids.length}` : 'Sottotask';
+    $('#fSubs').innerHTML = kids.map((k) => {
+      const done = k.status === 'done';
+      return `<div class="row ${done ? 'done' : ''}" style="--c:${esc(color(k))}">
+        <button type="button" class="check" data-sub-toggle="${k.id}" aria-pressed="${done}" aria-label="${done ? 'Segna da fare' : 'Segna come fatto'}: ${esc(k.title)}">${checkSvg}</button>
+        <button type="button" class="open" data-sub-open="${k.id}"><span class="ttl">${esc(k.title || 'Senza titolo')}</span>${metaHtml(k, { project: false })}</button></div>`;
+    }).join('');
+  }
+  // Prima di passare dal padre a un sottotask (o indietro) si tengono le modifiche.
+  function keepForm() {
+    if (!editing) return;
+    const f = formFields();
+    const cur = S.task(editing.id);
+    if (f && cur && Object.keys(f).some((k) => (f[k] ?? null) !== (cur[k] ?? null))) S.saveTask(f);
+  }
+  function addSub() {
+    const inp = $('#fSubNew');
+    const text = inp.value.trim();
+    if (!text || !editing) return;
+    // «domani alle 9», «avvisami» funzionano anche qui; il progetto è quello del padre.
+    const r = P ? P.parse(text, { projects: [], newProjects: false }) : null;
+    const f = { parent_id: editing.id, title: (r && r.title) || text, status: 'todo', position: Date.now() };
+    if (r && r.tokens.length) {
+      Object.assign(f, { due_date: r.due_date, due_time: r.due_time, repeat: r.repeat, remind: r.remind, remind_offset: r.remind_offset });
+      if (f.remind !== 'none' && !f.due_date) f.due_date = M.today();
+    }
+    S.saveTask(f);
+    inp.value = '';
+    paintSubs();
+    inp.focus();
+  }
+  $('#fSubNew').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addSub(); } });
+  $('#fSubAdd').addEventListener('click', addSub);
+  $('#fSubs').addEventListener('click', (e) => {
+    const tg = e.target.closest('[data-sub-toggle]');
+    if (tg) { S.toggleDone(tg.dataset.subToggle); return paintSubs(); }
+    const op = e.target.closest('[data-sub-open]');
+    if (op) { keepForm(); openTask(S.task(op.dataset.subOpen)); }
+  });
+  $('#taskSheetTitle').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-parent-open]');
+    if (b) { keepForm(); openTask(S.task(b.dataset.parentOpen)); }
+  });
 
   // Mentre si scrive un task nuovo: data, ora, #progetto, ripetizione e
   // promemoria escono dal titolo e riempiono i campi (non quelli cambiati a mano).
@@ -720,9 +801,12 @@
   $('#fDelete').addEventListener('click', () => {
     if (!editing) return;
     const id = editing.id;
+    const kids = S.children(id).map((k) => k.id);
     S.deleteTask(id);
     sheet.close();
-    toast('Task eliminato', 'Annulla', () => { const t = S.task(id); if (t) S.saveTask({ ...t, deleted: 0 }); });
+    toast(kids.length ? `Task eliminato con ${kids.length} sottotask` : 'Task eliminato', 'Annulla', () => {
+      for (const x of [id, ...kids]) { const t = S.task(x); if (t) S.saveTask({ ...t, deleted: 0 }); }
+    });
   });
   // «#spesa» senza un progetto con quel nome: lo crea.
   function newProjectFromText() {
@@ -731,10 +815,9 @@
     const used = S.projects().map((p) => p.color);
     return S.saveProject({ name, color: SWATCHES.find((c) => !used.includes(c)) || SWATCHES[0] }).id;
   }
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
+  function formFields() {
     const typed = $('#fTitle').value.trim();
-    if (!typed) return $('#fTitle').focus();
+    if (!typed) return null;
     const title = (!editing && parsed && parsed.title) || typed;
     let due = $('#fDate').value || null;
     if (fRemind !== 'none' && !due) due = M.today();
@@ -744,6 +827,12 @@
       remind: fRemind, remind_offset: fRemind === 'none' ? 0 : fOffset,
     };
     if (editing) fields.id = editing.id;
+    return fields;
+  }
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const fields = formFields();
+    if (!fields) return $('#fTitle').focus();
     const saved = S.saveTask(fields);
     sheet.close();
     if (saved.remind !== 'none' && saved.remind_at && saved.remind_at < Date.now() && saved.status !== 'done') toast("L'orario del promemoria è già passato");

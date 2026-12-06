@@ -63,6 +63,9 @@
   const projects = () => Object.values(data.projects).filter((p) => !p.deleted).sort((a, b) => a.position - b.position || a.name.localeCompare(b.name));
   const task = (id) => data.tasks[id] || null;
   const project = (id) => (id && data.projects[id] && !data.projects[id].deleted ? data.projects[id] : null);
+  // Sottotask: un livello solo, nell'ordine in cui sono stati aggiunti.
+  const parent = (t) => (t && t.parent_id && data.tasks[t.parent_id] && !data.tasks[t.parent_id].deleted ? data.tasks[t.parent_id] : null);
+  const children = (id) => tasks().filter((t) => t.parent_id === id).sort((a, b) => a.position - b.position);
 
   // ── Scrittura ───────────────────────────────────────────────
   function touch(kind, row) {
@@ -76,21 +79,29 @@
   function saveTask(fields) {
     const prev = fields.id ? data.tasks[fields.id] : null;
     const t = {
-      id: M.uuid(), title: '', notes: '', status: 'todo', project_id: null, position: Date.now(),
+      id: M.uuid(), title: '', notes: '', status: 'todo', project_id: null, parent_id: null, position: Date.now(),
       due_date: null, due_time: null, repeat: 'none', remind: 'none', remind_offset: 0, created_at: Date.now(), deleted: 0,
       ...(prev || {}), ...fields,
     };
     if (t.status === 'done' && !t.completed_at) t.completed_at = Date.now();
     if (t.status !== 'done') t.completed_at = null;
+    // Il sottotask sta nel progetto del padre; se il padre cambia progetto, lo seguono.
+    const p = parent(t);
+    if (p) t.project_id = p.project_id;
     const at = M.computeRemindAt(t);
     if (at !== t.remind_at) { t.remind_at = at; t.reminded_at = null; }
-    return touch('tasks', t);
+    const saved = touch('tasks', t);
+    if (prev && prev.project_id !== t.project_id) for (const c of children(t.id)) touch('tasks', { ...c, project_id: t.project_id });
+    return saved;
   }
   function toggleDone(id) {
     const t = data.tasks[id];
     if (!t) return;
     if (t.status === 'done') return saveTask({ id, status: 'todo' });
-    return touch('tasks', { ...t, ...M.nextAfterDone(t) });
+    const kids = children(id);
+    const saved = touch('tasks', { ...t, ...M.nextAfterDone(t) });
+    for (const c of M.childrenAfterDone(t, kids)) touch('tasks', { ...data.tasks[c.id], ...c });
+    return saved;
   }
   // Posticipa solo il promemoria: la scadenza del task non cambia.
   function snooze(id, minutes) {
@@ -99,7 +110,9 @@
   }
   function deleteTask(id) {
     const t = data.tasks[id];
-    if (t) touch('tasks', { ...t, deleted: 1 });
+    if (!t) return;
+    for (const c of children(id)) touch('tasks', { ...c, deleted: 1 });
+    touch('tasks', { ...t, deleted: 1 });
   }
   function saveProject(fields) {
     const prev = fields.id ? data.projects[fields.id] : null;
@@ -220,7 +233,7 @@
 
   window.RaptorStore = {
     isApp, native, api, server, setServer, hasServer, sync, start, status: () => status,
-    tasks, projects, task, project, saveTask, toggleDone, snooze, deleteTask, saveProject, deleteProject, describe,
+    tasks, projects, task, project, parent, children, saveTask, toggleDone, snooze, deleteTask, saveProject, deleteProject, describe,
     takeNativeActions, scheduleNative,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     resetLocal() { localStorage.removeItem(KEY); data = load(); emit(); },

@@ -262,6 +262,27 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 .sheet.isEdit .quick, .sheet.isEdit .help{ display: none; }
 .sheet.isEdit .btns .btn.grow{ flex: 1; }
 
+/* Sottotask: nel pannello del padre, e «2/5» nelle righe */
+.subs{ display: flex; flex-direction: column; gap: 6px; }
+.subs:empty{ display: none; }
+.subs .row{ min-height: 50px; background: var(--surface-sunken); border-color: transparent; }
+.subs .open{ padding: 8px 0; }
+.subs .ttl{ font-size: 15px; }
+.subAdd{ display: flex; gap: 8px; }
+.subAdd .inp{ flex: 1; min-height: 44px; }
+.subAdd .iconBtn{ flex: none; }
+.meta:empty{ display: none; }
+.meta .kids, .meta .par{ display: inline-flex; align-items: center; gap: 4px; }
+.meta .par{ min-width: 0; max-width: 100%; }
+.meta .kids.all{ color: var(--auror-fern); }
+[data-theme="dark"] .meta .kids.all{ color: #8cc58b; }
+.sheetHead h2{ min-width: 0; flex: 1; }
+.sheetHead h2 .kicker.parentLink{ font-size: 14px; }
+.kicker.parentLink{ border: 0; background: transparent; padding: 0; min-height: 36px; margin-left: -4px; gap: 4px; max-width: 100%; text-transform: none; letter-spacing: 0; font-size: 15px; font-weight: 600; }
+.kicker.parentLink span{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet.isSub label.more-project{ display: none; }
+.sheet.isSub .grid2.more-project{ grid-template-columns: minmax(0, 1fr); }
+
 /* ── Allarme in pagina (browser aperto) ────────────────── */
 .alarmOverlay{ position: fixed; inset: 0; z-index: 70; background: #111827; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; text-align: center; }
 .alarmOverlay .t{ font-size: 72px; font-weight: 300; font-variant-numeric: tabular-nums; }
