@@ -1,6 +1,6 @@
 <h1 align="center">Raptor</h1>
 
-<p align="center"><b>I tuoi task sul tuo server.<br>Elenco, Kanban e calendario sugli stessi task, promemoria con notifica o sveglia.</b></p>
+<p align="center"><b>I tuoi task sul tuo server.<br>Oggi, Prossimi e Progetti: cosa fare adesso, cosa arriva, a che punto sei. Promemoria con notifica o sveglia.</b></p>
 
 <p align="center">
   <img alt="Docker Compose" src="https://img.shields.io/badge/installazione-docker%20compose-2496ed?logo=docker&logoColor=white">
@@ -10,17 +10,19 @@
 </p>
 
 Raptor è un gestore di task self-hosted, alternativa a Todoist.
-Un solo insieme di task, che vedi come **elenco**, come **Kanban** o su un **calendario** scegliendo la vista dal selettore in alto.
+Tre schede in basso rispondono a tre domande: **Oggi** (cosa faccio adesso), **Prossimi** (cosa arriva, con settimana o calendario del mese) e **Progetti** (a che punto sono, con il Kanban dentro ogni progetto).
+Si scrive tutto da una sola barra, come si parla. Raptor, la mascotte, ti saluta all'apertura, ruggisce quando chiudi un task e dorme quando hai finito la giornata.
 Ogni task può avere un **promemoria**: una notifica sul telefono e nel browser, oppure una **sveglia** a schermo intero che suona anche con il telefono in silenzioso.
 
 ## ✨ Cosa sa fare
 
 <table>
-  <tr><td width="30%">🗂️ <b>Tre viste, stessi task</b></td><td>Elenco per scadenza (in ritardo, oggi, domani, prossimi giorni), Kanban con Da fare / In corso / Fatto e calendario mensile. Si trascinano le schede tra le colonne e i task da un giorno all'altro (col dito: pressione lunga).</td></tr>
+  <tr><td width="30%">🗂️ <b>Oggi, Prossimi, Progetti</b></td><td>Oggi mette in evidenza il prossimo task con l'ora e quanto manca, poi il resto della giornata e quelli in ritardo (da spostare a oggi con un tocco). Prossimi mostra la settimana o il mese con un puntino per ogni task. Progetti mostra quanto resta in ogni progetto; dentro, Kanban con Da fare / In corso / Fatto oppure elenco. Si trascinano le schede tra le colonne e i task da un giorno all'altro (col dito: pressione lunga).</td></tr>
+  <tr><td>⏭️ <b>Rimanda</b></td><td>Aprendo un task: +1 ora, Stasera, Domani o Lunedì con un tocco, oppure Segna come fatto.</td></tr>
   <tr><td>✍️ <b>Scrivi come parli</b></td><td>«domani alle 9 chiama Mario #lavoro avvisami 30 min prima» diventa il task «Chiama Mario» con data, ora, progetto e notifica già impostati. Capisce oggi/domani/dopodomani, i giorni della settimana, «15/12», «3 gennaio», «tra 2 ore», «settimana prossima», «stasera», «ogni lunedì», «giorni feriali», <code>#progetto</code> (se non c'è lo crea), «avvisami», «sveglia», <code>!</code> e <code>!!</code>. Tocca un pezzo riconosciuto per lasciarlo nel titolo; il testo tra virgolette non si tocca.</td></tr>
   <tr><td>⏰ <b>Notifica o sveglia</b></td><td>All'ora, 10 o 30 minuti prima, un'ora o un giorno prima. Dalla notifica: Fatto o Tra 10 minuti. La sveglia sull'app Android è a schermo intero, anche a telefono bloccato.</td></tr>
   <tr><td>🔁 <b>Ricorrenze</b></td><td>Ogni giorno, giorni feriali, ogni settimana, mese o anno: segnando fatto il task passa alla prossima data.</td></tr>
-  <tr><td>🎨 <b>Progetti</b></td><td>Raggruppano e colorano i task; filtro rapido in alto. Ricerca su titolo e note.</td></tr>
+  <tr><td>🎨 <b>Progetti</b></td><td>Raggruppano e colorano i task. Ricerca su titolo e note dalla lente in alto.</td></tr>
   <tr><td>📱 <b>App Android offline</b></td><td>Funziona anche senza rete e senza server: i task stanno sul telefono e i promemoria partono dal telefono. Se colleghi il server si sincronizzano con il browser e gli altri dispositivi.</td></tr>
   <tr><td>🔐 <b>Accesso</b></td><td>Account locali e SSO con qualsiasi provider OIDC (Keycloak, Authentik, Entra ID, Google…), senza installarne uno.</td></tr>
   <tr><td>💾 <b>Backup ogni notte</b></td><td>Copia verificata del database in <code>./backups</code>.</td></tr>

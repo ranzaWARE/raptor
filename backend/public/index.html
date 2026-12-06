@@ -21,31 +21,30 @@
 <body>
 <div class="app">
   <header class="top">
-    <div>
-      <div class="date" id="today"></div>
-      <h1 id="title">I miei task</h1>
-    </div>
-    <div class="actions">
-      <button class="iconBtn" id="btnSearch" aria-label="Cerca" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
-      <button class="iconBtn" id="btnSettings" aria-label="Impostazioni"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span class="dot" id="settingsDot" hidden></span></button>
-    </div>
-  </header>
-
-  <div class="bar">
-    <div class="seg views" role="group" aria-label="Vista">
-      <button data-view="list" aria-pressed="true"><svg class="i" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></svg>Elenco</button>
-      <button data-view="kanban" aria-pressed="false"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/></svg>Kanban</button>
-      <button data-view="cal" aria-pressed="false"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Calendario</button>
+    <div class="topRow">
+      <div class="kick" id="kick"></div>
+      <div class="actions">
+        <button class="iconBtn" id="btnSearch" aria-label="Cerca" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
+        <button class="iconBtn" id="btnSettings" aria-label="Impostazioni"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span class="dot" id="settingsDot" hidden></span></button>
+      </div>
     </div>
     <div class="search" id="searchBox"><label class="sr" for="q">Cerca nei task</label><input id="q" type="search" placeholder="Cerca nei task" autocomplete="off"></div>
-  </div>
-
-  <nav class="chips" id="chips" aria-label="Progetti"></nav>
+    <div id="headMain"></div>
+  </header>
 
   <main class="main" id="main"></main>
+
+  <div class="dock">
+    <button class="composer" id="composer"><span class="hint" id="composerHint">Scrivi un task: domani alle 9 chiama Mario</span><span class="plus" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span></button>
+  </div>
+  <nav class="tabs" aria-label="Sezioni">
+    <button data-tab="oggi"><span class="bar"></span><span class="lbl">Oggi</span><span class="n" id="nOggi"></span></button>
+    <button data-tab="prossimi"><span class="bar"></span><span class="lbl">Prossimi</span><span class="n" id="nProssimi"></span></button>
+    <button data-tab="progetti"><span class="bar"></span><span class="lbl">Progetti</span><span class="n" id="nProgetti"></span></button>
+  </nav>
 </div>
 
-<button class="fab" id="fab" aria-label="Nuovo task"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+<div class="intro" id="intro" hidden></div>
 
 <dialog class="sheet" id="taskSheet" aria-labelledby="taskSheetTitle">
   <form class="sheetIn" id="taskForm" method="dialog">
@@ -57,7 +56,17 @@
     <label class="sr" for="fTitle">Titolo</label>
     <input class="inp title" id="fTitle" name="title" placeholder="Es. domani alle 9 chiama Mario #lavoro" required maxlength="500" autocomplete="off" enterkeyhint="done">
     <div class="parsed" id="fParsed" aria-live="polite" hidden></div>
-    <div class="field">
+    <div class="quick" id="fQuick" role="group" aria-label="Cambia">
+      <button type="button" data-more="when" aria-expanded="false">Data</button>
+      <button type="button" data-more="remind" aria-expanded="false">Promemoria</button>
+      <button type="button" data-more="repeat" aria-expanded="false">Ripeti</button>
+      <button type="button" data-more="project" aria-expanded="false">Progetto</button>
+    </div>
+    <div class="field" id="fSnoozeBox">
+      <span class="lbl">Rimanda</span>
+      <div class="snooze" id="fSnooze"></div>
+    </div>
+    <div class="field more-when">
       <span>Quando</span>
       <div class="offs" id="quickDates">
         <button type="button" class="chip" data-quick="today">Oggi</button>
@@ -70,11 +79,11 @@
         <label class="field"><span class="sr">Ora</span><input class="inp" type="time" id="fTime" aria-label="Ora"></label>
       </div>
     </div>
-    <div class="grid2">
-      <label class="field"><span>Progetto</span><select class="inp" id="fProject"></select></label>
-      <label class="field"><span>Ripeti</span><select class="inp" id="fRepeat"></select></label>
+    <div class="grid2 more-project more-repeat">
+      <label class="field more-project"><span>Progetto</span><select class="inp" id="fProject"></select></label>
+      <label class="field more-repeat"><span>Ripeti</span><select class="inp" id="fRepeat"></select></label>
     </div>
-    <div class="field">
+    <div class="field more-status">
       <span class="lbl" id="lblStatus">Stato</span>
       <div class="seg" role="group" aria-labelledby="lblStatus" id="fStatus">
         <button type="button" data-v="todo">Da fare</button>
@@ -82,7 +91,7 @@
         <button type="button" data-v="done">Fatto</button>
       </div>
     </div>
-    <div class="field">
+    <div class="field more-remind">
       <span class="lbl" id="lblRemind">Promemoria</span>
       <div class="seg" role="group" aria-labelledby="lblRemind" id="fRemind">
         <button type="button" data-v="none">Nessuno</button>
@@ -92,12 +101,13 @@
       <div class="offs" id="fOffsets"></div>
       <p class="hint" id="fHint" hidden></p>
     </div>
-    <label class="field"><span>Note</span><textarea class="inp" id="fNotes" maxlength="20000"></textarea></label>
+    <label class="field more-notes"><span>Note</span><textarea class="inp" id="fNotes" maxlength="20000"></textarea></label>
+    <button type="button" class="btn primary" id="fDone" hidden>Segna come fatto</button>
     <div class="btns">
       <button type="button" class="btn danger" id="fDelete" hidden>Elimina</button>
-      <button type="button" class="btn grow" data-close>Annulla</button>
-      <button type="submit" class="btn primary grow" value="save">Salva</button>
+      <button type="submit" class="btn grow" id="fSave" value="save">Salva</button>
     </div>
+    <p class="help" id="fHelp">Scrivi come parli: domani, venerdì alle 9, tra 2 ore, ogni lunedì, #progetto, avvisami. I pulsanti servono solo per cambiare quello che ho capito.</p>
   </form>
 </dialog>
 
