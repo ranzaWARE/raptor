@@ -19,8 +19,19 @@ fi
 mkdir -p certs ca backups
 docker compose up -d --build
 
-set -a; . ./.env; set +a
-host=${SERVER_NAME:-$SERVER_IP}
+# Si leggono solo le voci che servono: .env non è uno script (BACKUP_CRON ha spazi).
+leggi() { sed -n "s/^$1=//p" .env | tail -1 | sed 's/^"\(.*\)"$/\1/'; }
+
+# Aggiornamenti automatici: ogni ora aggiorna.sh guarda se è uscita una release.
+if [ -z "${RAPTOR_DA_AGGIORNA:-}" ]; then
+  if [ "$(leggi AGGIORNAMENTI_AUTOMATICI)" = false ]; then
+    ./aggiorna.sh --disattiva >/dev/null 2>&1 || true
+  else
+    ./aggiorna.sh --attiva || true
+  fi
+fi
+host=$(leggi SERVER_NAME); host=${host:-$(leggi SERVER_IP)}
+porta=$(leggi RAPTOR_HTTPS_PORT)
 echo
-echo "Raptor è avviato: https://${host}:${RAPTOR_HTTPS_PORT:-8443}"
+echo "Raptor è avviato: https://${host}:${porta:-8443}"
 echo "Al primo accesso crei l'account amministratore."

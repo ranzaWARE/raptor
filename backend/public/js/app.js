@@ -632,7 +632,8 @@
     html += `<div class="setRow"><div class="txt"><b>Progetti</b><small>${S.projects().length} progetti</small></div><button class="btn sm" data-s="projects">Gestisci</button></div>`;
 
     if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Utenti</b><small>Amministrazione degli account locali.</small></div><button class="btn sm" data-s="users">Gestisci</button></div>`;
-    html += `<div class="setRow"><div class="txt"><small>Raptor ${esc(S.native?.appVersion?.() || '')}</small></div></div>`;
+    if (S.isApp && S.native?.canUpdate?.()) html += `<div class="setRow"><div class="txt"><b>Raptor ${esc(S.native.appVersion())}</b><small>Si aggiorna da solo quando esce una versione nuova.</small></div><button class="btn sm" data-s="checkUpdate">Controlla</button></div>`;
+    else html += `<div class="setRow"><div class="txt"><small>Raptor ${esc(S.native?.appVersion?.() || '')}</small></div></div>`;
     html += '</div>';
     body.innerHTML = html;
     if (!side.open) side.showModal();
@@ -656,6 +657,7 @@
         if (s === 'pushOff') { await disablePush(); openSettings(); }
         if (s === 'pushTest') { const r = await S.api('/api/push/test', { body: {} }); toast(r.sent ? 'Notifica di prova inviata' : 'Nessun browser iscritto'); }
         if (s.startsWith('perm-')) { const k = s.slice(5); k === 'notifications' ? S.native.requestNotifications() : S.native.openSettings(k); }
+        if (s === 'checkUpdate') { S.native.checkUpdate(); toast('Controllo gli aggiornamenti…'); }
         if (s === 'testNotify' || s === 'testAlarm') { S.native.test(s === 'testAlarm'); toast('Arriva tra 10 secondi'); }
         if (s === 'newDevice') {
           const r = await S.api('/api/devices', { body: { name: 'Android' } });

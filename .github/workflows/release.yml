@@ -6,7 +6,7 @@ name: Release
 on:
   push:
     branches: [main]
-    paths: ['backend/**', '!backend/tests/**', 'docker-compose.yml', 'installa.sh', '.env.example']
+    paths: ['backend/**', '!backend/tests/**', 'docker-compose.yml', 'installa.sh', 'aggiorna.sh', '.env.example']
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -37,10 +37,10 @@ jobs:
       - name: Versione e note
         env:
           VERSIONE: ${{ inputs.versione || (startsWith(github.ref, 'refs/tags/v') && github.ref_name || '') }}
-          NOTE_EXTRA: "Aggiornare: `git pull` e `./installa.sh`. App Android: [release android-v*](https://github.com/${{ github.repository }}/releases?q=android-v&expanded=true)."
+          NOTE_EXTRA: "Il server si aggiorna da solo entro un'ora (`aggiorna.sh`); a mano: `git pull` e `./installa.sh`. App Android: [release android-v*](https://github.com/${{ github.repository }}/releases?q=android-v&expanded=true)."
         run: |
           .github/scripts/prossima-versione.sh v "$(node -p "require('./backend/package.json').version")" \
-            backend ':(exclude)backend/tests' ':(exclude)*.md' docker-compose.yml installa.sh .env.example
+            backend ':(exclude)backend/tests' ':(exclude)*.md' docker-compose.yml installa.sh aggiorna.sh .env.example
       - name: Test
         if: env.PUBBLICA == 'si'
         working-directory: backend

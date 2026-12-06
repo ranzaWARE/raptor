@@ -39,7 +39,7 @@ cd raptor
 Lo script crea `.env` con un segreto casuale, chiede IP e nome del server, avvia il container e stampa l'indirizzo, ad esempio `https://192.168.1.20:8443`.
 Al primo accesso crei l'account amministratore; gli altri utenti si aggiungono da Impostazioni › Utenti oppure entrano con l'SSO.
 
-Aggiornare: `git pull && ./installa.sh`.
+Si aggiorna da solo: ogni ora `aggiorna.sh` controlla le release e, se ne è uscita una nuova, la scarica e riavvia Raptor (timer systemd se installi da root, altrimenti cron). Per aggiornare a mano: `git pull && ./installa.sh`; per spegnere gli aggiornamenti automatici: `AGGIORNAMENTI_AUTOMATICI=false` in `.env` e di nuovo `./installa.sh`.
 
 ### Certificato e notifiche push
 
@@ -57,7 +57,7 @@ Nel file `.env` compila `OIDC_ISSUER`, `OIDC_CLIENT_ID` e `OIDC_CLIENT_SECRET`; 
 
 ## 📱 App Android
 
-Scarica l'APK dalle [release `android-v*`](https://github.com/ranzaWARE/raptor/releases?q=android-v&expanded=true) e installalo.
+Scarica `raptor.apk` dalle [release `android-v*`](https://github.com/ranzaWARE/raptor/releases?q=android-v&expanded=true) e installalo. Poi si aggiorna da solo: all'apertura controlla le release e installa la versione nuova (la prima volta Android chiede il permesso di installare app da Raptor).
 L'app parte subito, senza server. Per sincronizzare: Impostazioni › Server, indirizzo e utente/password (con l'SSO: crea un codice dal browser in Impostazioni › Collega l'app Android e incollalo nell'app).
 
 Al primo promemoria l'app chiede il permesso per le notifiche; da Impostazioni si controllano anche sveglie esatte e sveglia a schermo intero.

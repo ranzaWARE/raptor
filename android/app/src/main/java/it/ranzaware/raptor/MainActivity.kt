@@ -124,6 +124,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         current = WeakReference(this)
         refreshUi()
+        Updater.check(this)
     }
 
     override fun onDestroy() {
@@ -234,6 +235,13 @@ class Bridge(activity: MainActivity) {
 
     @JavascriptInterface
     fun appVersion(): String = BuildConfig.VERSION_NAME
+
+    /** Aggiornamenti automatici: solo nell'APK firmato. */
+    @JavascriptInterface
+    fun canUpdate(): Boolean = Updater.enabled
+
+    @JavascriptInterface
+    fun checkUpdate() = ui { Updater.check(it, force = true) }
 
     @JavascriptInterface
     fun deviceName(): String = "${Build.MANUFACTURER} ${Build.MODEL}".trim()

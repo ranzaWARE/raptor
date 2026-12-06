@@ -59,7 +59,7 @@ jobs:
         working-directory: .
         env:
           VERSIONE: ${{ inputs.versione || (startsWith(github.ref, 'refs/tags/android-v') && github.ref_name || '') }}
-          NOTE_EXTRA: "Scarica l'APK qui sotto e installalo sul telefono: `raptor.apk` è firmato, `raptor-debug.apk` serve per le prove."
+          NOTE_EXTRA: "Scarica `raptor.apk` qui sotto e installalo sul telefono: poi si aggiorna da solo. `raptor-debug.apk` serve per le prove."
         run: |
           BASE=$(sed -n 's/.*RAPTOR_VERSION_NAME") ?: "\([0-9.]*\)".*/\1/p' android/app/build.gradle.kts)
           .github/scripts/prossima-versione.sh android-v "${BASE:-0.1.0}" android backend/public ':(exclude)*.md'
