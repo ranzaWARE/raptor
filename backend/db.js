@@ -93,6 +93,18 @@ for (const [col, def] of [['priority', 'INTEGER NOT NULL DEFAULT 0'], ['time_spe
 }
 db.exec('CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(user_id, parent_id) WHERE parent_id IS NOT NULL');
 
+// Allegati: il file sta su disco (ATTACH_DIR/<id>), qui i dati.
+db.exec(`CREATE TABLE IF NOT EXISTS attachments (
+  id         TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  task_id    TEXT NOT NULL,
+  name       TEXT NOT NULL,
+  mime       TEXT NOT NULL,
+  size       INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS attachments_task ON attachments(task_id);`);
+
 // ── Impostazioni ─────────────────────────────────────────────
 const getSetting = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
 const setSetting = (k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
@@ -269,6 +281,8 @@ const getTask = (userId, id) => {
   const t = db.prepare('SELECT * FROM tasks WHERE id = ? AND user_id = ? AND deleted = 0').get(id, userId);
   return t ? stripUser(t) : null;
 };
+// Chi può vedere un task (e i suoi allegati): chi lo possiede.
+const canAccessTask = (userId, id) => !!db.prepare('SELECT 1 FROM tasks WHERE id = ? AND user_id = ? AND deleted = 0').get(String(id), userId);
 const childrenOf = (userId, id) => db.prepare('SELECT * FROM tasks WHERE user_id = ? AND parent_id = ? AND deleted = 0')
   .all(userId, id).map(stripUser);
 function patchTask(userId, id, fields) {
@@ -288,6 +302,31 @@ const dueReminders = (now) => db.prepare(`SELECT * FROM tasks WHERE remind_at IS
 // non devono ricevere il task come "modificato".
 const markReminded = (id, at) => db.prepare('UPDATE tasks SET reminded_at = ? WHERE id = ?').run(at, id);
 
+// ── Allegati ─────────────────────────────────────────────────
+const ATTACH_DIR = path.join(path.dirname(DB_PATH), 'attachments');
+fs.mkdirSync(ATTACH_DIR, { recursive: true });
+const attachPath = (id) => path.join(ATTACH_DIR, id);
+function addAttachment(userId, taskId, { name, mime, data }) {
+  const id = crypto.randomUUID();
+  fs.writeFileSync(attachPath(id), data);
+  const row = { id, user_id: userId, task_id: taskId, name: str(name, 200) || 'file', mime: str(mime, 120) || 'application/octet-stream', size: data.length, created_at: Date.now() };
+  db.prepare('INSERT INTO attachments (id, user_id, task_id, name, mime, size, created_at) VALUES (@id, @user_id, @task_id, @name, @mime, @size, @created_at)').run(row);
+  return stripUser(row);
+}
+const listAttachments = (taskId) => db.prepare('SELECT * FROM attachments WHERE task_id = ? ORDER BY created_at').all(taskId).map(stripUser);
+const getAttachment = (id) => db.prepare('SELECT * FROM attachments WHERE id = ?').get(String(id)) || null;
+function deleteAttachment(id) {
+  db.prepare('DELETE FROM attachments WHERE id = ?').run(id);
+  fs.rmSync(attachPath(id), { force: true });
+}
+// Task eliminati da più di 30 giorni: via anche i loro allegati.
+function purgeAttachments(now = Date.now()) {
+  const old = db.prepare(`SELECT a.id FROM attachments a LEFT JOIN tasks t ON t.id = a.task_id
+    WHERE t.id IS NULL OR (t.deleted = 1 AND t.updated_at < ?)`).all(now - 30 * 86400000);
+  for (const a of old) deleteAttachment(a.id);
+  return old.length;
+}
+
 // ── Web push ─────────────────────────────────────────────────
 function savePushSub(userId, sub, label) {
   db.prepare(`INSERT INTO push_subs (user_id, endpoint, p256dh, auth, label, created_at) VALUES (?, ?, ?, ?, ?, ?)
@@ -306,4 +345,5 @@ module.exports = {
   createCalendarToken, hasCalendarToken, deleteCalendarToken, userByCalendarToken, liveRows,
   cleanTask, applyChanges, changesSince, currentRev, getTask, childrenOf, patchTask, dueReminders, markReminded,
   savePushSub, pushSubsFor, deletePushSub,
+  canAccessTask, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, attachPath,
 };

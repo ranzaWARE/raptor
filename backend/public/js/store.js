@@ -58,6 +58,17 @@
     return json;
   }
 
+  // Richiesta senza JSON (allegati): stessa autenticazione di api().
+  async function fetchRaw(path, opts = {}) {
+    const s = server();
+    if (!s) throw new Error('Nessun server collegato');
+    const headers = { ...(opts.headers || {}) };
+    if (s.token) headers.Authorization = 'Bearer ' + s.token;
+    const res = await fetch(s.url + path, { method: opts.method || 'GET', headers, body: opts.body, credentials: s.token ? 'omit' : 'same-origin' });
+    if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error || `Errore ${res.status}`); }
+    return res;
+  }
+
   // ── Lettura ─────────────────────────────────────────────────
   const tasks = () => Object.values(data.tasks).filter((t) => !t.deleted);
   const projects = () => Object.values(data.projects).filter((p) => !p.deleted).sort((a, b) => a.position - b.position || a.name.localeCompare(b.name));
@@ -237,7 +248,7 @@
   }
 
   window.RaptorStore = {
-    isApp, native, api, server, setServer, hasServer, sync, start, status: () => status,
+    isApp, native, api, fetchRaw, server, setServer, hasServer, sync, start, status: () => status,
     tasks, projects, task, project, parent, children, saveTask, toggleDone, snooze, deleteTask, saveProject, deleteProject, describe,
     takeNativeActions, scheduleNative,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },

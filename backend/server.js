@@ -220,6 +220,73 @@ app.get('/api/calendar', requireAuth, (req, res) => res.json({ active: db.hasCal
 app.post('/api/calendar', requireAuth, (req, res) => res.json({ url: calUrl(req, db.createCalendarToken(req.user.id)) }));
 app.delete('/api/calendar', requireAuth, (req, res) => { db.deleteCalendarToken(req.user.id); res.json({ ok: true }); });
 
+// ── Allegati ─────────────────────────────────────────────────
+// Il file arriva com'è nel corpo della richiesta, il nome nell'intestazione
+// X-Filename. Solo con il server: i file non stanno nell'app.
+const MAX_ATTACH = Number(process.env.MAX_ATTACHMENT_MB || 25) * 1024 * 1024;
+const canSeeTask = (user, taskId) => db.canAccessTask(user.id, taskId);
+app.get('/api/tasks/:id/attachments', requireAuth, (req, res) => {
+  if (!canSeeTask(req.user, req.params.id)) return res.json({ attachments: [] });
+  res.json({ attachments: db.listAttachments(req.params.id) });
+});
+app.post('/api/tasks/:id/attachments', requireAuth, express.raw({ type: () => true, limit: MAX_ATTACH }), (req, res) => {
+  if (!canSeeTask(req.user, req.params.id)) return res.status(404).json({ error: 'Task non trovato sul server: sincronizza e riprova' });
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'File vuoto' });
+  let name = 'file';
+  try { name = decodeURIComponent(String(req.headers['x-filename'] || 'file')); } catch {}
+  name = name.replace(/[\/\\\0\r\n]/g, '_');
+  res.json({ attachment: db.addAttachment(req.user.id, req.params.id, { name, mime: String(req.headers['x-mime'] || ''), data: req.body }) });
+});
+const INLINE = /^image\/(png|jpe?g|gif|webp)$|^application\/pdf$|^text\/plain$/;
+app.get('/api/attachments/:id', requireAuth, (req, res) => {
+  const a = db.getAttachment(req.params.id);
+  if (!a || !canSeeTask(req.user, a.task_id)) return res.status(404).json({ error: 'Allegato non trovato' });
+  const inline = INLINE.test(a.mime) && req.query.download === undefined;
+  res.set({
+    'Content-Type': INLINE.test(a.mime) ? a.mime : 'application/octet-stream',
+    'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(a.name)}`,
+    'Content-Security-Policy': "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'",
+    'Cache-Control': 'private, max-age=3600',
+  });
+  res.sendFile(db.attachPath(a.id));
+});
+app.delete('/api/attachments/:id', requireAuth, (req, res) => {
+  const a = db.getAttachment(req.params.id);
+  if (!a || !canSeeTask(req.user, a.task_id)) return res.status(404).json({ error: 'Allegato non trovato' });
+  db.deleteAttachment(a.id);
+  res.json({ ok: true });
+});
+
+// ── Import da Todoist (API) ──────────────────────────────────
+// Il server legge progetti e task con il token personale (Todoist ›
+// Impostazioni › Integrazioni › Sviluppatore) e li passa alla pagina, che li
+// converte e salva come fa per il file CSV. Il token non viene salvato.
+async function todoistAll(token, what) {
+  const out = [];
+  let cursor = null;
+  for (let i = 0; i < 50; i++) {
+    const u = new URL(`https://api.todoist.com/api/v1/${what}`);
+    u.searchParams.set('limit', '200');
+    if (cursor) u.searchParams.set('cursor', cursor);
+    const r = await fetch(u, { headers: { Authorization: 'Bearer ' + token } });
+    if (r.status === 401 || r.status === 403) throw Object.assign(new Error('Token Todoist non valido'), { status: 400 });
+    if (!r.ok) throw new Error(`Todoist ha risposto ${r.status}`);
+    const j = await r.json();
+    out.push(...(j.results || []));
+    cursor = j.next_cursor;
+    if (!cursor) break;
+  }
+  return out;
+}
+app.post('/api/import/todoist', requireAuth, async (req, res) => {
+  const token = String(req.body?.token || '').trim();
+  if (!/^[\w-]{20,100}$/.test(token)) return res.status(400).json({ error: 'Incolla il token API di Todoist' });
+  try {
+    const [projects, tasks] = await Promise.all([todoistAll(token, 'projects'), todoistAll(token, 'tasks')]);
+    res.json({ projects, tasks });
+  } catch (e) { res.status(e.status || 502).json({ error: e.message === 'fetch failed' ? 'Todoist non raggiungibile dal server' : e.message }); }
+});
+
 // Azioni dalle notifiche (service worker): fatto e posticipa.
 app.post('/api/tasks/:id/done', requireAuth, (req, res) => {
   const t = db.getTask(req.user.id, req.params.id);
@@ -302,6 +369,7 @@ app.use(express.static(path.join(__dirname, 'public'), {
 function start() {
   push.init();
   push.startScheduler();
+  setInterval(() => db.purgeAttachments(), 6 * 3600000).unref();
   http.createServer(app).listen(PORT, () => console.log(`[raptor] HTTP su :${PORT}`));
   if (HAS_CERTS) {
     https.createServer({ cert: fs.readFileSync(CERT_PATH), key: fs.readFileSync(KEY_PATH) }, app)

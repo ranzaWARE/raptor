@@ -16,6 +16,8 @@ import android.os.Bundle
 import android.provider.Settings
 import android.webkit.JavascriptInterface
 import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -53,6 +55,13 @@ class MainActivity : ComponentActivity() {
 
     lateinit var web: WebView
     private val pendingSsl = HashMap<String, MutableList<SslErrorHandler>>()
+
+    // Scelta di file dalla pagina (allegati, import da Todoist)
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private val pickFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data))
+        fileCallback = null
+    }
 
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refreshUi() }
 
@@ -98,6 +107,19 @@ class MainActivity : ComponentActivity() {
 
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                 trustOnFirstUse(handler, error)
+            }
+        }
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                fileCallback?.onReceiveValue(null)
+                fileCallback = callback
+                return try {
+                    pickFiles.launch(params.createIntent())
+                    true
+                } catch (e: ActivityNotFoundException) {
+                    fileCallback = null
+                    false
+                }
             }
         }
         web.addJavascriptInterface(Bridge(this), "RaptorNative")

@@ -26,6 +26,8 @@ Ogni task può avere un **promemoria**: una notifica sul telefono e nel browser,
   <tr><td>🎨 <b>Progetti</b></td><td>Raggruppano e colorano i task.</td></tr>
   <tr><td>🚩 <b>Priorità</b></td><td><code>!1</code> <code>!2</code> <code>!3</code> (o <code>p1</code>, «urgente», «priorità bassa») nella frase: alta, media, bassa. A parità di ora i task più importanti stanno sopra.</td></tr>
   <tr><td>🔎 <b>Ricerca e filtri</b></td><td>Dalla lente: parole, <code>#progetto</code>, <code>!1</code>, «ritardo», «oggi», «settimana», «senza data», «in corso», «ricorrenti», «fatti», combinabili. Filtri rapidi con un tocco e ricerche salvate.</td></tr>
+  <tr><td>📎 <b>Allegati</b></td><td>Foto e file sui task (fino a 25 MB, <code>MAX_ATTACHMENT_MB</code>), salvati sul server in <code>data/attachments</code>.</td></tr>
+  <tr><td>📥 <b>Import da Todoist</b></td><td>Impostazioni › Importa: file CSV esportati dai progetti oppure tutto l'account con il token API. Priorità, date, ricorrenze, sottotask e note compresi.</td></tr>
   <tr><td>🍅 <b>Pomodoro</b></td><td>Da un task: 25 minuti di lavoro e 5 di pausa, con il conto alla rovescia in basso. Il tempo lavorato resta sul task.</td></tr>
   <tr><td>📊 <b>La tua settimana</b></td><td>Task fatti giorno per giorno, giorni di fila, tempo dei pomodori, progetti. Se fai meglio della settimana scorsa Raptor ruggisce.</td></tr>
   <tr><td>📅 <b>Calendario Outlook e Google</b></td><td>Impostazioni › Calendario: un link segreto <code>.ics</code> da aggiungere come calendario da Internet, con i task aperti che hanno una data (ricorrenze comprese).</td></tr>

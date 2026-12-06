@@ -231,3 +231,40 @@ test('calendario ICS: link segreto, solo task aperti con data', async () => {
   assert.equal((await fetch(base + url.pathname)).status, 404);
   assert.equal((await fetch(base + '/cal/nonesiste-nonesiste.ics')).status, 404);
 });
+
+test('allegati: carica, elenca, scarica, elimina; altri utenti no', async () => {
+  const login = async (u, p) => (await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, password: p }) })).headers.get('set-cookie').split(';')[0];
+  const ck = await login('marco', 'password-lunga');
+  const H = (extra = {}) => ({ Cookie: ck, ...extra });
+  await fetch(base + '/api/sync', { method: 'POST', headers: H({ 'Content-Type': 'application/json' }), body: JSON.stringify({ since: 0, tasks: [{ id: 'att-task-1', title: 'Con file', updated_at: Date.now() }] }) });
+  let r = await fetch(base + '/api/tasks/att-task-1/attachments', { method: 'POST', headers: H({ 'Content-Type': 'application/octet-stream', 'X-Mime': 'text/plain', 'X-Filename': encodeURIComponent('nota è.txt') }), body: 'ciao' });
+  assert.equal(r.status, 200);
+  const att = (await r.json()).attachment;
+  assert.equal(att.name, 'nota è.txt');
+  r = await fetch(base + '/api/tasks/att-task-1/attachments', { headers: H() });
+  assert.equal((await r.json()).attachments.length, 1);
+  r = await fetch(base + '/api/attachments/' + att.id, { headers: H() });
+  assert.equal(await r.text(), 'ciao');
+  assert.match(r.headers.get('content-security-policy'), /sandbox/);
+  // task di un altro utente
+  r = await fetch(base + '/api/tasks/non-mio-123/attachments', { method: 'POST', headers: H({ 'Content-Type': 'application/octet-stream' }), body: 'x' });
+  assert.equal(r.status, 404);
+  r = await fetch(base + '/api/attachments/' + att.id, { method: 'DELETE', headers: H() });
+  assert.equal(r.status, 200);
+  assert.equal((await fetch(base + '/api/attachments/' + att.id, { headers: H() })).status, 404);
+});
+
+test('import Todoist: CSV e ripetizioni', () => {
+  const I = require('../public/js/importer.js');
+  const csv = 'TYPE,CONTENT,DESCRIPTION,PRIORITY,INDENT,AUTHOR,RESPONSIBLE,DATE,DATE_LANG,TIMEZONE\n'
+    + 'task,Chiama fornitore,"desc, con virgola",4,1,,,Dec 15 3pm,en,\ntask,Sotto,,1,2,,,,en,\nnote,una nota,,,,,,,,\ntask,Bolletta,,1,1,,,every 2 months,en,\n';
+  const r = I.fromCsv(csv, 'Lavoro', { now: new Date(2026, 11, 6) });
+  assert.equal(r.tasks.length, 3);
+  assert.deepEqual([r.tasks[0].priority, r.tasks[0].due_date, r.tasks[0].due_time, r.tasks[0].notes], [1, '2026-12-15', '15:00', 'desc, con virgola']);
+  assert.equal(r.tasks[1].parent, r.tasks[0].key);
+  assert.equal(r.tasks[1].notes, 'una nota');
+  assert.equal(r.tasks[2].repeat, 'every:2:month');
+  assert.equal(I.repeatFrom('every weekday'), 'weekdays');
+  const a = I.fromApi({ projects: [{ id: 'p1', name: 'Casa', color: 'red' }], tasks: [{ id: 't1', content: 'X', priority: 3, project_id: 'p1', due: { date: '2026-12-20T09:30:00', is_recurring: true, string: 'every week' } }] });
+  assert.deepEqual([a.projects[0].color, a.tasks[0].priority, a.tasks[0].due_time, a.tasks[0].repeat], ['#db4035', 2, '09:30', 'weekly']);
+});
