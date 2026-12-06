@@ -213,6 +213,44 @@ app.post('/api/sync', requireAuth, (req, res) => {
   res.json({ applied, ...db.changesSince(req.user.id, since) });
 });
 
+// ── Task via email ───────────────────────────────────────────
+const mail = require('./mail');
+app.get('/api/mail', requireAuth, (req, res) => {
+  const st = mail.status();
+  res.json({ enabled: st.enabled, address: st.address, senders: mail.senders(req.user.id), error: req.user.is_admin ? st.lastError : null });
+});
+app.post('/api/mail/senders', requireAuth, (req, res) => {
+  try { mail.addSender(req.user.id, req.body?.address); res.json({ senders: mail.senders(req.user.id) }); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/mail/senders/:addr', requireAuth, (req, res) => {
+  mail.removeSender(req.user.id, req.params.addr);
+  res.json({ senders: mail.senders(req.user.id) });
+});
+
+// ── Progetti condivisi (server e browser) ────────────────────
+app.get('/api/projects/:id/members', requireAuth, (req, res) => {
+  const owner = db.projectOwner(req.params.id);
+  if (!owner || !db.canAccessProject(req.user.id, req.params.id)) return res.status(404).json({ error: 'Progetto non trovato' });
+  const o = db.getUser(owner);
+  res.json({ owner: { id: o.id, username: o.username, display_name: o.display_name }, members: db.projectMembers(req.params.id), mine: owner === req.user.id });
+});
+app.post('/api/projects/:id/members', requireAuth, (req, res) => {
+  if (db.projectOwner(req.params.id) !== req.user.id) return res.status(404).json({ error: 'Progetto non trovato sul server: sincronizza e riprova' });
+  const u = db.getUserByUsername(String(req.body?.username || '').trim());
+  if (!u || !u.is_active) return res.status(404).json({ error: 'Utente non trovato' });
+  try { db.shareProject(req.user.id, req.params.id, u.id); res.json({ members: db.projectMembers(req.params.id) }); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/projects/:id/members/:uid', requireAuth, (req, res) => {
+  const uid = Number(req.params.uid);
+  if (db.projectOwner(req.params.id) !== req.user.id && uid !== req.user.id) return res.status(404).json({ error: 'Progetto non trovato' });
+  db.unshareProject(req.params.id, uid);
+  res.json({ members: db.projectMembers(req.params.id) });
+});
+// Elenco utenti per scegliere con chi condividere (solo nome utente e nome).
+app.get('/api/users', requireAuth, (req, res) => {
+  res.json({ users: db.listUsers().filter((u) => u.is_active && u.id !== req.user.id).map((u) => ({ id: u.id, username: u.username, display_name: u.display_name })) });
+});
+
 // ── Calendario ICS (Outlook, Google) ─────────────────────────
 const ics = require('./ics');
 const calUrl = (req, token) => `${baseUrl(req)}/cal/${token}.ics`;
@@ -369,6 +407,7 @@ app.use(express.static(path.join(__dirname, 'public'), {
 function start() {
   push.init();
   push.startScheduler();
+  mail.start();
   setInterval(() => db.purgeAttachments(), 6 * 3600000).unref();
   http.createServer(app).listen(PORT, () => console.log(`[raptor] HTTP su :${PORT}`));
   if (HAS_CERTS) {

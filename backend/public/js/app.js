@@ -25,6 +25,7 @@
     chev: '<path d="m6 9 6 6 6-6"/>', plus: '<path d="M12 5v14M5 12h14"/>',
     close: '<path d="M6 6l12 12M18 6 6 18"/>', notes: '<path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6"/>',
     sub: '<path d="M6 4v7a4 4 0 0 0 4 4h9"/><path d="m15 11 4 4-4 4"/>',
+    people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/>',
     timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2.5h5"/>',
     chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
     subs: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="m3.5 6 1.2 1.2L7 5M3.5 12l1.2 1.2L7 11M3.5 18l1.2 1.2L7 17"/>',
@@ -254,7 +255,7 @@
       const nx = mine.filter((t) => t.due_date && !isLate(t)).sort(byDue)[0];
       const line = late ? `<span class="late">In ritardo: ${esc(late.title)}</span>` : nx ? `Prossimo: ${esc(relDate(nx.due_date).toLowerCase())}${nx.due_time ? ' ' + esc(nx.due_time) : ''}` : 'Niente in programma';
       return `<button class="pcard" data-proj="${esc(p.id)}" style="--c:${esc(p.color)}">
-        <span class="txt"><b>${esc(p.name)}</b><small>${mine.length - doing} da fare${doing ? ' · ' + doing + ' in corso' : ''}</small><small>${line}</small></span>
+        <span class="txt"><b>${esc(p.name)}</b><small>${mine.length - doing} da fare${doing ? ' · ' + doing + ' in corso' : ''}${S.project(p.id)?.owner ? ' · di ' + esc(S.project(p.id).owner) : S.project(p.id)?.members ? ' · condiviso' : ''}</small><small>${line}</small></span>
         <span class="num">${mine.length}</span>${ic('right')}</button>`;
     }).join('');
     return `<div class="list">${cards || '<div class="empty"><b>Nessun progetto</b>I progetti raggruppano i task: lavoro, casa, un cliente.</div>'}
@@ -934,9 +935,13 @@
     const body = $('#sideBody');
     const draw = () => {
       body.innerHTML = head('Progetti') + `<div class="setList">
-        ${S.projects().map((p) => `<div class="projRow">
+        ${S.projects().map((p) => p.owner ? `<div class="projRow">
+          <i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt grow"><b>${esc(p.name)}</b><small>Condiviso da ${esc(p.owner)}</small></div>
+          <button class="btn sm" data-pshare="${p.id}">Persone</button>
+        </div>` : `<div class="projRow">
           <label class="sr" for="pc-${p.id}">Colore di ${esc(p.name)}</label><input type="color" id="pc-${p.id}" value="${esc(p.color)}" data-pcolor="${p.id}">
           <label class="sr" for="pn-${p.id}">Nome</label><input class="inp" id="pn-${p.id}" value="${esc(p.name)}" data-pname="${p.id}" maxlength="120">
+          ${S.hasServer() ? `<button class="iconBtn" data-pshare="${p.id}" aria-label="Condividi ${esc(p.name)}">${ic('people')}${p.members ? `<span class="badge">${p.members}</span>` : ''}</button>` : ''}
           <button class="iconBtn" data-pdel="${p.id}" aria-label="Elimina ${esc(p.name)}">${ic('close')}</button>
         </div>`).join('') || '<p class="hint">Nessun progetto. I progetti raggruppano i task e li colorano nelle viste.</p>'}
         <form class="projRow" id="newProj"><label class="sr" for="np">Nuovo progetto</label><input class="inp" id="np" placeholder="Nuovo progetto" maxlength="120" required><button class="btn primary sm" type="submit">Aggiungi</button></form>
@@ -957,6 +962,8 @@
       if (el.dataset.pcolor) S.saveProject({ id: el.dataset.pcolor, color: el.value });
     };
     body.onclick = (e) => {
+      const sh = e.target.closest('[data-pshare]');
+      if (sh) return openShare(sh.dataset.pshare);
       const b = e.target.closest('[data-pdel]');
       if (!b) return;
       const p = S.project(b.dataset.pdel);
@@ -964,6 +971,81 @@
     };
     draw();
     if (!side.open) side.showModal();
+  }
+
+  // Condividi un progetto con un collega (stesso server): vede e modifica i
+  // task del progetto. Chi l'ha ricevuto può solo lasciarlo.
+  async function openShare(pid) {
+    const body = $('#sideBody');
+    const p = S.project(pid);
+    if (!p) return;
+    body.onchange = null;
+    const draw = async () => {
+      let info, users = [];
+      try {
+        await S.sync();
+        info = await S.api(`/api/projects/${encodeURIComponent(pid)}/members`);
+        if (info.mine) users = (await S.api('/api/users')).users;
+      } catch (err) { body.innerHTML = head('Condividi') + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      const inside = new Set(info.members.map((m) => m.id));
+      const name = (u) => esc(u.display_name || u.username);
+      body.innerHTML = head(`Condividi «${esc(p.name)}»`) + `<div class="setList">
+        <p class="hint">Chi è nel progetto vede e modifica i suoi task, dal browser e dall'app collegata al server.</p>
+        <div class="setRow"><div class="txt"><b>${name(info.owner)}</b><small>${esc(info.owner.username)} · proprietario</small></div></div>
+        ${info.members.map((m) => `<div class="setRow"><div class="txt"><b>${name(m)}</b><small>${esc(m.username)}</small></div>
+          ${info.mine ? `<button class="btn sm danger" data-unshare="${m.id}">Togli</button>` : m.id === ui.user?.id || !ui.user ? `<button class="btn sm danger" data-unshare="${m.id}">Lascia</button>` : ''}</div>`).join('')}
+        ${info.mine ? `<form class="projRow" id="shareForm"><label class="sr" for="shareUser">Utente</label>
+          <select class="inp" id="shareUser" required><option value="">Scegli un collega…</option>${users.filter((u) => !inside.has(u.id)).map((u) => `<option value="${esc(u.username)}">${name(u)} (${esc(u.username)})</option>`).join('')}</select>
+          <button class="btn primary sm" type="submit">Aggiungi</button></form>` : ''}
+        <button class="btn" data-back="1">Indietro</button></div>`;
+      $('#shareForm', body)?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try { await S.api(`/api/projects/${encodeURIComponent(pid)}/members`, { body: { username: $('#shareUser', body).value } }); toast('Progetto condiviso'); await draw(); } catch (err) { toast(err.message); }
+      });
+    };
+    body.onclick = async (e) => {
+      if (e.target.closest('[data-back]')) return openProjects();
+      const u = e.target.closest('[data-unshare]');
+      if (!u) return;
+      const me = !S.project(pid)?.owner ? false : true;
+      if (me && !confirm(`Lasciare il progetto «${p.name}»? Non vedrai più i suoi task.`)) return;
+      try {
+        await S.api(`/api/projects/${encodeURIComponent(pid)}/members/${u.dataset.unshare}`, { method: 'DELETE' });
+        if (me) { await S.sync(); toast('Hai lasciato il progetto'); return openProjects(); }
+        await draw();
+      } catch (err) { toast(err.message); }
+    };
+    body.innerHTML = head('Condividi') + '<p class="hint">Un attimo…</p>';
+    if (!side.open) side.showModal();
+    await draw();
+  }
+
+  // Task via email: indirizzo di Raptor e mittenti autorizzati.
+  async function openMail() {
+    const body = $('#sideBody');
+    body.onchange = null;
+    const draw = async () => {
+      let st;
+      try { st = await S.api('/api/mail'); } catch (err) { body.innerHTML = head('Task via email') + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      body.innerHTML = head('Task via email') + `<div class="setList">
+        ${st.enabled ? `<p class="hint">Scrivi o inoltra a <b>${esc(st.address)}</b> da uno degli indirizzi qui sotto. L'oggetto si legge come la barra: «domani alle 9 chiama Mario #lavoro !1». Il testo va nelle note, gli allegati restano sul task.</p>`
+          : `<p class="hint warn">Non ancora attivo su questo server. ${ui.user?.isAdmin ? "Compila MAIL_IMAP_HOST, MAIL_IMAP_USER e MAIL_IMAP_PASS nel file .env (vedi .env.example) e riavvia." : "Chiedi all'amministratore di attivarlo."}</p>`}
+        ${st.error ? `<p class="hint warn">Errore IMAP: ${esc(st.error)}</p>` : ''}
+        <b>I tuoi indirizzi</b>
+        ${st.senders.map((a) => `<div class="setRow"><div class="txt"><b>${esc(a)}</b></div><button class="btn sm danger" data-unsend="${esc(a)}">Togli</button></div>`).join('') || '<p class="hint">Nessun indirizzo: le mail non verranno accettate.</p>'}
+        <form class="projRow" id="mailForm"><label class="sr" for="mailAddr">Indirizzo</label><input class="inp" id="mailAddr" type="email" placeholder="nome@azienda.it" required><button class="btn primary sm" type="submit">Aggiungi</button></form>
+      </div>`;
+      $('#mailForm', body).addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try { await S.api('/api/mail/senders', { body: { address: $('#mailAddr', body).value } }); await draw(); } catch (err) { toast(err.message); }
+      });
+    };
+    body.onclick = async (e) => {
+      const u = e.target.closest('[data-unsend]');
+      if (u) { await S.api('/api/mail/senders/' + encodeURIComponent(u.dataset.unsend), { method: 'DELETE' }).catch((err) => toast(err.message)); draw(); }
+    };
+    if (!side.open) side.showModal();
+    await draw();
   }
 
   // ── Notifiche web push ──────────────────────────────────────
@@ -1066,6 +1148,7 @@
     html += `<div class="setRow"><div class="txt"><b>Raptor all'apertura</b><small>Entra correndo, ruggisce e ti saluta.</small></div><div class="seg" role="group" aria-label="Raptor all'apertura" id="introSeg">
       ${[['on', 'Sì'], ['off', 'No']].map(([v, l]) => `<button data-intro-v="${v}" aria-pressed="${(localStorage.getItem('raptor.intro') || 'on') === v}">${l}</button>`).join('')}</div></div>`;
     html += `<div class="setRow"><div class="txt"><b>Progetti</b><small>${S.projects().length} progetti</small></div><button class="btn sm" data-s="projects">Gestisci</button></div>`;
+    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Task via email</b><small>Scrivi o inoltra una mail a Raptor: l'oggetto diventa il task.</small></div><button class="btn sm" data-s="mail">Imposta</button></div>`;
     html += `<div class="setRow"><div class="txt"><b>Importa da Todoist</b><small>Da file CSV${S.hasServer() ? ' o direttamente dal tuo account' : ''}.</small></div><button class="btn sm" data-s="import">Importa</button></div>`;
     html += `<div class="setRow"><div class="txt"><b>La tua settimana</b><small>Task fatti, giorni di fila, pomodori.</small></div><button class="btn sm" data-s="stats">Apri</button></div>`;
     if (!S.isApp || S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Calendario (Outlook, Google)</b><small>Un link da aggiungere come calendario da Internet: mostra i task con una data. Solo lettura, si aggiorna da solo.</small></div><div class="btns" id="calBtns"><button class="btn sm" data-s="calNew">Crea link</button></div></div><div id="calOut"></div>`;
@@ -1110,6 +1193,7 @@
         if (s === 'projects') openProjects();
         if (s === 'stats') openStats();
         if (s === 'import') openImport();
+        if (s === 'mail') openMail();
         if (s === 'keys') openKeys();
         if (s === 'calNew') {
           const r = await S.api('/api/calendar', { body: {} });
