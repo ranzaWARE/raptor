@@ -127,6 +127,11 @@
       <p class="hint" id="fHint" hidden></p>
     </div>
     <label class="field more-notes"><span>Note</span><textarea class="inp" id="fNotes" maxlength="20000"></textarea></label>
+    <div class="field more-notes" id="fFilesBox" hidden>
+      <span class="lbl" id="lblFiles">Allegati</span>
+      <div class="files" id="fFiles"></div>
+      <label class="btn sm fileBtn"><input type="file" id="fFileIn" multiple hidden>+ Aggiungi file o foto</label>
+    </div>
     <button type="button" class="btn primary" id="fDone" hidden>Segna come fatto</button>
     <div class="btns">
       <button type="button" class="btn danger" id="fDelete" hidden>Elimina</button>
@@ -143,6 +148,7 @@
 <script src="js/model.js"></script>
 <script src="js/store.js"></script>
 <script src="js/parse.js"></script>
+<script src="js/importer.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

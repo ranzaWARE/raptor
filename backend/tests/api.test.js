@@ -231,3 +231,106 @@ test('calendario ICS: link segreto, solo task aperti con data', async () => {
   assert.equal((await fetch(base + url.pathname)).status, 404);
   assert.equal((await fetch(base + '/cal/nonesiste-nonesiste.ics')).status, 404);
 });
+
+test('allegati: carica, elenca, scarica, elimina; altri utenti no', async () => {
+  const login = async (u, p) => (await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, password: p }) })).headers.get('set-cookie').split(';')[0];
+  const ck = await login('marco', 'password-lunga');
+  const H = (extra = {}) => ({ Cookie: ck, ...extra });
+  await fetch(base + '/api/sync', { method: 'POST', headers: H({ 'Content-Type': 'application/json' }), body: JSON.stringify({ since: 0, tasks: [{ id: 'att-task-1', title: 'Con file', updated_at: Date.now() }] }) });
+  let r = await fetch(base + '/api/tasks/att-task-1/attachments', { method: 'POST', headers: H({ 'Content-Type': 'application/octet-stream', 'X-Mime': 'text/plain', 'X-Filename': encodeURIComponent('nota è.txt') }), body: 'ciao' });
+  assert.equal(r.status, 200);
+  const att = (await r.json()).attachment;
+  assert.equal(att.name, 'nota è.txt');
+  r = await fetch(base + '/api/tasks/att-task-1/attachments', { headers: H() });
+  assert.equal((await r.json()).attachments.length, 1);
+  r = await fetch(base + '/api/attachments/' + att.id, { headers: H() });
+  assert.equal(await r.text(), 'ciao');
+  assert.match(r.headers.get('content-security-policy'), /sandbox/);
+  // task di un altro utente
+  r = await fetch(base + '/api/tasks/non-mio-123/attachments', { method: 'POST', headers: H({ 'Content-Type': 'application/octet-stream' }), body: 'x' });
+  assert.equal(r.status, 404);
+  r = await fetch(base + '/api/attachments/' + att.id, { method: 'DELETE', headers: H() });
+  assert.equal(r.status, 200);
+  assert.equal((await fetch(base + '/api/attachments/' + att.id, { headers: H() })).status, 404);
+});
+
+test('import Todoist: CSV e ripetizioni', () => {
+  const I = require('../public/js/importer.js');
+  const csv = 'TYPE,CONTENT,DESCRIPTION,PRIORITY,INDENT,AUTHOR,RESPONSIBLE,DATE,DATE_LANG,TIMEZONE\n'
+    + 'task,Chiama fornitore,"desc, con virgola",4,1,,,Dec 15 3pm,en,\ntask,Sotto,,1,2,,,,en,\nnote,una nota,,,,,,,,\ntask,Bolletta,,1,1,,,every 2 months,en,\n';
+  const r = I.fromCsv(csv, 'Lavoro', { now: new Date(2026, 11, 6) });
+  assert.equal(r.tasks.length, 3);
+  assert.deepEqual([r.tasks[0].priority, r.tasks[0].due_date, r.tasks[0].due_time, r.tasks[0].notes], [1, '2026-12-15', '15:00', 'desc, con virgola']);
+  assert.equal(r.tasks[1].parent, r.tasks[0].key);
+  assert.equal(r.tasks[1].notes, 'una nota');
+  assert.equal(r.tasks[2].repeat, 'every:2:month');
+  assert.equal(I.repeatFrom('every weekday'), 'weekdays');
+  const a = I.fromApi({ projects: [{ id: 'p1', name: 'Casa', color: 'red' }], tasks: [{ id: 't1', content: 'X', priority: 3, project_id: 'p1', due: { date: '2026-12-20T09:30:00', is_recurring: true, string: 'every week' } }] });
+  assert.deepEqual([a.projects[0].color, a.tasks[0].priority, a.tasks[0].due_time, a.tasks[0].repeat], ['#db4035', 2, '09:30', 'weekly']);
+});
+
+test('progetto condiviso: il membro vede e modifica, poi lo perde', async () => {
+  db.createUser({ username: 'collega', password: 'password-lunga' });
+  const a = client(), b = client();
+  await a('/api/login', { body: { username: 'marco', password: 'password-lunga' } });
+  await b('/api/login', { body: { username: 'collega', password: 'password-lunga' } });
+  const now = Date.now();
+  await a('/api/sync', { body: { since: 0, projects: [{ id: 'shared-p1', name: 'Cantiere', updated_at: now }],
+    tasks: [{ id: 'shared-t1', title: 'Ordina pezzi', project_id: 'shared-p1', updated_at: now }, { id: 'shared-t2', title: 'Privato', updated_at: now }] } });
+  let r = await b('/api/sync', { body: { since: 0 } });
+  assert.ok(!r.json.tasks.some((t) => t.id === 'shared-t1'));
+  const since0 = r.json.rev;
+  r = await b('/api/projects/shared-p1/members', { body: { username: 'marco' } });
+  assert.equal(r.status, 404); // non è suo
+  r = await a('/api/projects/shared-p1/members', { body: { username: 'collega' } });
+  assert.equal(r.json.members[0].username, 'collega');
+  r = await b('/api/sync', { body: { since: since0 } });
+  assert.ok(r.json.tasks.some((t) => t.id === 'shared-t1'));
+  assert.ok(!r.json.tasks.some((t) => t.id === 'shared-t2'));
+  assert.equal(r.json.projects.find((p) => p.id === 'shared-p1').owner, 'marco');
+  let since = r.json.rev;
+  // il membro modifica e aggiunge
+  await b('/api/sync', { body: { since, tasks: [{ id: 'shared-t1', title: 'Ordina pezzi (fatto)', project_id: 'shared-p1', status: 'done', updated_at: now + 10 },
+    { id: 'shared-t3', title: 'Nuovo dal collega', project_id: 'shared-p1', updated_at: now + 10 }] } });
+  r = await a('/api/sync', { body: { since: 0 } });
+  assert.equal(r.json.tasks.find((t) => t.id === 'shared-t1').status, 'done');
+  assert.ok(r.json.tasks.some((t) => t.id === 'shared-t3'));
+  // non può toccare un task privato del proprietario né rinominare il progetto
+  await b('/api/sync', { body: { since, tasks: [{ id: 'shared-t2', title: 'hack', updated_at: now + 20 }], projects: [{ id: 'shared-p1', name: 'hack', updated_at: now + 20 }] } });
+  assert.equal(db.getTask(1, 'shared-t2').title, 'Privato');
+  // il proprietario sposta un task fuori: il membro lo perde
+  r = await b('/api/sync', { body: { since: 0 } });
+  since = r.json.rev;
+  await a('/api/sync', { body: { since: 0, tasks: [{ id: 'shared-t1', title: 'Ordina pezzi (fatto)', project_id: null, status: 'done', updated_at: now + 30 }] } });
+  r = await b('/api/sync', { body: { since } });
+  assert.equal(r.json.tasks.find((t) => t.id === 'shared-t1').deleted, 1);
+  since = r.json.rev;
+  // tolta la condivisione: progetto e task del proprietario spariscono
+  const collega = db.getUserByUsername('collega');
+  r = await a(`/api/projects/shared-p1/members/${collega.id}`, { method: 'DELETE' });
+  assert.equal(r.json.members.length, 0);
+  r = await b('/api/sync', { body: { since } });
+  assert.equal(r.json.projects.find((p) => p.id === 'shared-p1').deleted, 1);
+  // il task creato dal collega resta suo
+  assert.ok(!r.json.tasks.some((t) => t.id === 'shared-t3' && t.deleted));
+});
+
+test('task via email: mittente registrato, oggetto letto come la barra', async () => {
+  const mail = require('../mail');
+  const u = db.getUserByUsername('marco');
+  assert.throws(() => mail.addSender(u.id, 'non-valido'));
+  mail.addSender(u.id, 'Marco@Azienda.it');
+  assert.deepEqual(mail.senders(u.id), ['marco@azienda.it']);
+  const coll = db.getUserByUsername('collega');
+  assert.throws(() => mail.addSender(coll.id, 'marco@azienda.it'), /altro utente/);
+  const fake = { from: { value: [{ address: 'sconosciuto@x.it' }] }, subject: 'ciao', text: '' };
+  assert.ok(mail.taskFromMail(fake).skipped);
+  const r = mail.taskFromMail({ from: { value: [{ address: 'marco@azienda.it' }] }, subject: 'I: domani alle 9 chiama fornitore !1',
+    text: 'Dettagli qui.\n\n> citato\n-- \nfirma', attachments: [{ filename: 'offerta.pdf', contentType: 'application/pdf', content: Buffer.from('%PDF') }] }, { now: new Date() });
+  assert.equal(r.task.title, 'Chiama fornitore');
+  assert.equal(r.task.due_time, '09:00');
+  assert.equal(r.task.priority, 1);
+  assert.equal(r.task.notes, 'Dettagli qui.');
+  assert.equal(r.files, 1);
+  assert.equal(db.listAttachments(r.task.id)[0].name, 'offerta.pdf');
+});

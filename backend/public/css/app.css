@@ -361,3 +361,23 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 kbd{ font: inherit; font-size: 12px; font-weight: 600; min-width: 26px; text-align: center; padding: 3px 7px; border-radius: 6px; border: 1px solid var(--border); border-bottom-width: 2px; background: var(--surface-raised); display: inline-block; }
 .token.cal{ word-break: break-all; }
 .pomoOn .main{ padding-bottom: calc(230px + env(safe-area-inset-bottom)); }
+
+/* ── Allegati ──────────────────────────────────────────── */
+.files{ display: flex; flex-direction: column; gap: 6px; }
+.file{ display: flex; align-items: center; gap: 10px; padding: 6px; border: 1px solid var(--border-soft); border-radius: var(--auror-r); background: var(--surface-raised); }
+.file .thumb{ width: 44px; height: 44px; border-radius: 8px; object-fit: cover; flex: none; background: var(--surface-sunken); }
+.file .thumb.ext{ display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: var(--text-muted); }
+.file .fname{ flex: 1; min-width: 0; border: 0; background: transparent; text-align: left; padding: 0; display: flex; flex-direction: column; }
+.file .fname b{ font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file .fname small{ color: var(--text-muted); font-size: 12px; }
+.fileBtn{ cursor: pointer; display: inline-flex; align-items: center; justify-content: center; align-self: flex-start; }
+.viewer{ position: fixed; inset: 0; z-index: 80; background: rgba(0,0,0,.88); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 20px; }
+.viewer img{ max-width: 100%; max-height: 80vh; border-radius: 8px; }
+
+/* ── Progetti condivisi ────────────────────────────────── */
+.projRow .pdot.big{ width: 14px; height: 14px; border-radius: 3px; flex: none; }
+.projRow .txt{ display: flex; flex-direction: column; min-width: 0; }
+.projRow .txt small{ color: var(--text-muted); font-size: 12px; }
+.projRow .grow{ flex: 1; }
+.iconBtn .badge{ position: absolute; top: 4px; right: 4px; min-width: 16px; height: 16px; border-radius: 8px; background: var(--accent); color: var(--text-on-accent); font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; padding: 0 4px; }
+.pshared{ font-size: 12px; color: var(--text-muted); }
