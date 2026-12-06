@@ -14,6 +14,8 @@ import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.speech.RecognizerIntent
+import android.location.LocationManager
 import android.webkit.JavascriptInterface
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
@@ -62,6 +64,26 @@ class MainActivity : ComponentActivity() {
         fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data))
         fileCallback = null
     }
+
+    // Dettatura con il riconoscimento vocale di sistema (italiano)
+    private val speech = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val text = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        js("window.raptorVoice && raptorVoice(" + JSONObject.quote(text ?: "") + ")")
+    }
+
+    // Posizione: prima «mentre usi l'app», poi «sempre» per gli avvisi ad app chiusa
+    private val askLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (Places.hasForeground(this) && !Places.hasBackground(this)) askBackground.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        Places.registerAll(this)
+        refreshUi()
+    }
+    private val askBackground = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        Places.registerAll(this)
+        refreshUi()
+    }
+
+    // Aperta dal + del widget: si apre subito il pannello per scrivere
+    @Volatile var pendingCompose = false
 
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refreshUi() }
 
@@ -124,6 +146,7 @@ class MainActivity : ComponentActivity() {
         }
         web.addJavascriptInterface(Bridge(this), "RaptorNative")
 
+        pendingCompose = intent?.action == Widget.ACTION_COMPOSE
         if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) web.loadUrl("$ORIGIN/index.html")
 
         onBackPressedDispatcher.addCallback(this) {
@@ -140,6 +163,41 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         web.saveState(outState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Widget.ACTION_COMPOSE) js("window.raptorCompose ? raptorCompose() : (window.raptorPendingCompose = true)")
+    }
+
+    fun listen() {
+        val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "it-IT")
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, "Di' il task")
+        try { speech.launch(i) } catch (e: ActivityNotFoundException) { js("window.raptorVoice && raptorVoice(null)") }
+    }
+
+    fun requestLocation() {
+        if (!Places.hasForeground(this)) askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+        else if (!Places.hasBackground(this)) askBackground.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        else refreshUi()
+    }
+
+    /** Posizione attuale per «Qui»: risposta a window.raptorLocated(lat, lng) o (null). */
+    @SuppressLint("MissingPermission")
+    fun locate() {
+        if (!Places.hasForeground(this)) { js("window.raptorLocated && raptorLocated(null)"); return }
+        val lm = getSystemService(LocationManager::class.java)
+        val provider = if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) LocationManager.GPS_PROVIDER else LocationManager.NETWORK_PROVIDER
+        val done = { l: android.location.Location? ->
+            val best = l ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) ?: lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            runOnUiThread { js(if (best != null) "window.raptorLocated && raptorLocated(${best.latitude}, ${best.longitude})" else "window.raptorLocated && raptorLocated(null)") }
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 30) lm.getCurrentLocation(provider, null, mainExecutor) { done(it) }
+            else done(lm.getLastKnownLocation(provider))
+        } catch (e: Exception) { done(null) }
     }
 
     override fun onResume() {
@@ -178,7 +236,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    fun permissionStatus(): JSONObject {
+    fun permissionStatus(): JSONObject = permissionStatusBase()
+        .put("location", Places.hasForeground(this)).put("backgroundLocation", Places.hasBackground(this))
+
+    private fun permissionStatusBase(): JSONObject {
         val nm = getSystemService(NotificationManager::class.java)
         val notif = nm.areNotificationsEnabled()
         val full = Build.VERSION.SDK_INT < 34 || nm.canUseFullScreenIntent()
@@ -270,4 +331,22 @@ class Bridge(activity: MainActivity) {
 
     @JavascriptInterface
     fun setTheme(theme: String) = ui { it.applyTheme(theme) }
+
+    @JavascriptInterface
+    fun setWidget(json: String) = Widget.save(ctx, json)
+
+    @JavascriptInterface
+    fun takeCompose(): Boolean = ref.get()?.let { a -> val v = a.pendingCompose; a.pendingCompose = false; v } ?: false
+
+    @JavascriptInterface
+    fun listen() = ui { it.listen() }
+
+    @JavascriptInterface
+    fun setPlaces(json: String) = Places.setAll(ctx, json)
+
+    @JavascriptInterface
+    fun requestLocation() = ui { it.requestLocation() }
+
+    @JavascriptInterface
+    fun locate() = ui { it.locate() }
 }

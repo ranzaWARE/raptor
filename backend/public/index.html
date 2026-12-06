@@ -56,7 +56,10 @@
       <button type="button" class="iconBtn" data-close aria-label="Chiudi"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <label class="sr" for="fTitle">Titolo</label>
-    <input class="inp title" id="fTitle" name="title" placeholder="Es. domani alle 9 chiama Mario #lavoro" required maxlength="500" autocomplete="off" enterkeyhint="done">
+    <div class="titleRow">
+      <input class="inp title" id="fTitle" name="title" placeholder="Es. domani alle 9 chiama Mario #lavoro" required maxlength="500" autocomplete="off" enterkeyhint="done">
+      <button type="button" class="iconBtn mic" id="fMic" aria-label="Detta il task" hidden><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    </div>
     <div class="parsed" id="fParsed" aria-live="polite" hidden></div>
     <div class="quick" id="fQuick" role="group" aria-label="Cambia">
       <button type="button" data-more="when" aria-expanded="false">Data</button>
@@ -64,6 +67,7 @@
       <button type="button" data-more="repeat" aria-expanded="false">Ripeti</button>
       <button type="button" data-more="project" aria-expanded="false">Progetto</button>
       <button type="button" data-more="priority" aria-expanded="false">Priorità</button>
+      <button type="button" data-more="place" aria-expanded="false">Luogo</button>
     </div>
     <div class="field" id="fSnoozeBox">
       <span class="lbl">Rimanda</span>
@@ -103,6 +107,15 @@
         <button type="button" data-v="2"><i class="flag p2"></i>Media</button>
         <button type="button" data-v="3"><i class="flag p3"></i>Bassa</button>
       </div>
+    </div>
+    <div class="field more-place">
+      <span class="lbl" id="lblPlace">Promemoria per luogo</span>
+      <div class="offs" id="fPlaces"></div>
+      <div class="seg" role="group" aria-labelledby="lblPlace" id="fPlaceOn">
+        <button type="button" data-v="arrive">Quando arrivo</button>
+        <button type="button" data-v="leave">Quando esco</button>
+      </div>
+      <p class="hint" id="fPlaceHint" hidden></p>
     </div>
     <div class="field" id="fPomoBox" hidden>
       <span class="lbl">Pomodoro</span>

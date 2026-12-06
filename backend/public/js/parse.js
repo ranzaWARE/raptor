@@ -84,6 +84,9 @@
     { kind: 'remind', re: new RegExp(`(?<![^\\s])(!!?)(?:\\s*${OFFSET})?(?![^\\s])`, 'giu'), get: (m) => ({ remind: m[1] === '!!' ? 'alarm' : 'notify', offset: m[2] || m[4] || m[5] ? offsetMin(m, 2) : null }) },
     { kind: 'offset', re: rx(OFFSET), get: (m) => ({ offset: offsetMin(m, 1) }) },
 
+    // ── Luogo: «quando arrivo a casa», «quando esco dall'ufficio» ──
+    { kind: 'place', re: rx(`(?:avvisami\\s+|ricordamelo\\s+)?quando\\s+(arrivo|sono|torno|entro|esco|lascio|parto)\\s+(?:(?:a|al|alla|allo|in|nel|nella|dal|dalla|dallo|da|ad|il|la|lo)\\s+|(?:all|dall|l)${AP}\\s*)?([\\p{L}\\p{N}]+)`), get: (m) => ({ on: /^(esco|lascio|parto)$/i.test(m[1]) ? 'leave' : 'arrive', name: m[2] }) },
+
     // ── Priorità ──
     { kind: 'priority', re: new RegExp('(?<![^\\s])(?:!([123])|[pP]([123]))(?![^\\s])', 'gu'), get: (m) => ({ priority: Number(m[1] || m[2]) }) },
     { kind: 'priority', re: rx('(?:con\\s+)?priorit[aà]\\s+(alta|media|bassa)|urgente'), get: (m) => ({ priority: m[1] ? { alta: 1, media: 2, bassa: 3 }[fold(m[1])] : 1 }) },
@@ -194,7 +197,7 @@
       taken.push(f);
     }
 
-    const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, repeat: 'none', priority: 0, remind: 'none', remind_offset: 0, tokens: [] };
+    const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, repeat: 'none', priority: 0, place: null, remind: 'none', remind_offset: 0, tokens: [] };
     let date = null; let time = null; let part = null;
     const today = at(now, 0);
 
@@ -264,6 +267,12 @@
     if (!date && out.repeat !== 'none') date = today;
 
     if (first.priority) out.priority = first.priority.v.priority;
+    if (first.place) {
+      const want = fold(first.place.v.name);
+      const known = (opts.places || []).find((p) => fold(p.name) === want) || (opts.places || []).find((p) => want.length >= 3 && fold(p.name).startsWith(want));
+      out.place = known ? { name: known.name, lat: known.lat, lng: known.lng, radius: known.radius || 200, on: first.place.v.on }
+        : { name: first.place.v.name.charAt(0).toUpperCase() + first.place.v.name.slice(1), on: first.place.v.on };
+    }
 
     const Q = first.remind?.v;
     const O = first.offset?.v;
@@ -293,11 +302,12 @@
       repeat: () => ({ daily: 'Ogni giorno', weekdays: 'Giorni feriali', weekly: 'Ogni settimana', monthly: 'Ogni mese', yearly: 'Ogni anno' })[out.repeat] ||
         out.repeat.replace(/^every:(\d+):(\w+)$/, (x, n, u) => `Ogni ${n} ${{ day: 'giorni', week: 'settimane', month: 'mesi', year: 'anni' }[u]}`),
       priority: () => 'Priorità ' + ['', 'alta', 'media', 'bassa'][out.priority],
+      place: () => (out.place.on === 'leave' ? 'Uscendo da ' : 'Arrivando a ') + out.place.name + (out.place.lat == null ? ' (da impostare)' : ''),
       remind: () => (out.remind === 'alarm' ? 'Sveglia' : 'Notifica') + ' ' + OFFSET_LABEL(out.remind_offset),
       offset: () => (first.remind ? OFFSET_LABEL(out.remind_offset) : 'Notifica ' + OFFSET_LABEL(out.remind_offset)),
       project: () => (out.project_id ? out.project_name : `Nuovo progetto «${out.project_name.charAt(0).toUpperCase() + out.project_name.slice(1)}»`),
     };
-    for (const k of ['date', 'time', 'repeat', 'priority', 'remind', 'offset', 'project']) {
+    for (const k of ['date', 'time', 'repeat', 'priority', 'place', 'remind', 'offset', 'project']) {
       const f = first[k];
       if (f) out.tokens.push({ kind: k, start: f.start, end: f.end, text: text.slice(f.start, f.end), label: label[k]() });
     }

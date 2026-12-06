@@ -26,6 +26,7 @@
     close: '<path d="M6 6l12 12M18 6 6 18"/>', notes: '<path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6"/>',
     sub: '<path d="M6 4v7a4 4 0 0 0 4 4h9"/><path d="m15 11 4 4-4 4"/>',
     people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/>',
+    pin: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
     timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2.5h5"/>',
     chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
     subs: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="m3.5 6 1.2 1.2L7 5M3.5 12l1.2 1.2L7 11M3.5 18l1.2 1.2L7 17"/>',
@@ -133,6 +134,7 @@
       parts.push(`<span class="kids ${d === kids.length ? 'all' : ''}">${ic('subs')}${d}/${kids.length}<span class="sr"> sottotask fatti</span></span>`);
     }
     if (M.isRepeat(t.repeat)) parts.push(`<span title="${esc(M.repeatLabel(t.repeat))}">${ic('repeat')}<span class="sr">${esc(M.repeatLabel(t.repeat))}</span></span>`);
+    if (t.place && t.status !== 'done') parts.push(`<span title="${t.place.on === 'leave' ? 'Uscendo da' : 'Arrivando a'} ${esc(t.place.name)}">${ic('pin')}${esc(t.place.name)}</span>`);
     if (t.time_spent >= 60) parts.push(`<span title="Tempo lavorato">${ic('timer')}${esc(spent(t.time_spent))}</span>`);
     if (t.status !== 'done' && t.remind === 'alarm') parts.push(`<span class="al">${ic('alarm')}<span class="sr">Sveglia</span></span>`);
     if (t.status !== 'done' && t.remind === 'notify') parts.push(`<span class="nt">${ic('bell')}<span class="sr">Notifica</span></span>`);
@@ -421,8 +423,9 @@
     $('#settingsDot').hidden = !needsAttention();
   }
   function syncHtml() {
-    if (!S.hasServer() || !S.isApp) return '';
+    if (!S.hasServer()) return '';
     const st = S.status();
+    if (!S.isApp) return !navigator.onLine || st.error ? `<p class="syncState off">Offline: le modifiche restano qui e si sincronizzano appena torna la rete.</p>` : '';
     if (st.error) return `<p class="syncState err">Non sincronizzato: ${esc(st.error)}</p>`;
     return st.lastSync ? `<p class="syncState">Sincronizzato alle ${new Date(st.lastSync).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</p>` : '';
   }
@@ -649,7 +652,7 @@
   const sheet = $('#taskSheet');
   const form = $('#taskForm');
   let editing = null;
-  let fRemind = 'none', fOffset = 0, fStatus = 'todo', fPriority = 0;
+  let fRemind = 'none', fOffset = 0, fStatus = 'todo', fPriority = 0, fPlace = null;
   // Inserimento a parole: cosa ha riconosciuto, cosa resta testo, cosa è stato cambiato a mano.
   const P = window.RaptorParse;
   let parsed = null, keepText = [], byHand = new Set(), base = {};
@@ -716,6 +719,9 @@
     fillRepeat(v.repeat || 'none');
     fStatus = v.status; setSeg($('#fStatus'), fStatus);
     fPriority = v.priority || 0; setSeg($('#fPriority'), String(fPriority));
+    fPlace = v.place ? { ...v.place } : null;
+    paintPlace();
+    $('#fMic').hidden = !!t || !voiceOk();
     $('#fPomoBox').hidden = !t || t.status === 'done';
     paintPomoField();
     $('#fFilesBox').hidden = !t || !S.hasServer();
@@ -724,7 +730,7 @@
     paintRemind();
     $('#fDelete').hidden = !t;
     parsed = null; keepText = []; byHand = new Set();
-    base = { date: $('#fDate').value, time: $('#fTime').value, project: $('#fProject').value, repeat: $('#fRepeat').value, remind: fRemind, offset: fOffset, priority: fPriority };
+    base = { date: $('#fDate').value, time: $('#fTime').value, project: $('#fProject').value, repeat: $('#fRepeat').value, remind: fRemind, offset: fOffset, priority: fPriority, place: fPlace };
     $('#fParsed').hidden = true;
     $('#fParsed').innerHTML = '';
     saveLabel();
@@ -787,7 +793,7 @@
   // promemoria escono dal titolo e riempiono i campi (non quelli cambiati a mano).
   function liveParse() {
     if (editing || !P) return;
-    const r = P.parse($('#fTitle').value, { projects: S.projects(), ignore: keepText, newProjects: true });
+    const r = P.parse($('#fTitle').value, { projects: S.projects(), ignore: keepText, newProjects: true, places: savedPlaces() });
     parsed = r.tokens.length ? r : null;
     const box = $('#fParsed');
     box.hidden = !parsed;
@@ -801,6 +807,7 @@
     set('project', $('#fProject'), r.project_id || base.project);
     if (!byHand.has('repeat')) fillRepeat(r.repeat !== 'none' ? r.repeat : base.repeat);
     if (!byHand.has('priority')) { fPriority = r.priority || base.priority; setSeg($('#fPriority'), String(fPriority)); }
+    if (!byHand.has('place')) { fPlace = r.place || base.place; if (r.place) sheet.classList.add('show-place'); paintPlace(); }
     if (!byHand.has('remind')) {
       fRemind = r.remind !== 'none' ? r.remind : base.remind;
       if (!byHand.has('offset')) fOffset = r.remind !== 'none' ? r.remind_offset : base.offset;
@@ -910,6 +917,7 @@
     const fields = {
       title, notes: $('#fNotes').value, due_date: due, due_time: due ? $('#fTime').value || null : null,
       project_id: $('#fProject').value || newProjectFromText(), repeat: $('#fRepeat').value, status: fStatus, priority: fPriority,
+      place: fPlace && Number.isFinite(fPlace.lat) ? fPlace : null,
       remind: fRemind, remind_offset: fRemind === 'none' ? 0 : fOffset,
     };
     if (editing) fields.id = editing.id;
@@ -921,6 +929,8 @@
     if (!fields) return $('#fTitle').focus();
     const saved = S.saveTask(fields);
     sheet.close();
+    if (fPlace && !Number.isFinite(fPlace.lat)) toast(`Luogo «${fPlace.name}» non impostato: apri il task e tocca Qui`);
+    else if (saved.place && S.isApp) { const st = nativeStatus(); if (st && !st.backgroundLocation) toast('Per gli avvisi ad app chiusa consenti la posizione «sempre»', 'Consenti', () => S.native.requestLocation()); }
     if (saved.remind !== 'none' && saved.remind_at && saved.remind_at < Date.now() && saved.status !== 'done') toast("L'orario del promemoria è già passato");
   });
 
@@ -1129,6 +1139,7 @@
       html += row(st.notifications, 'Notifiche', 'Per i promemoria dei task.', 'notifications');
       html += row(st.exactAlarms, 'Sveglie e promemoria esatti', "Fanno partire il promemoria all'orario preciso.", 'exact');
       html += row(st.fullScreen, 'Sveglia a schermo intero', 'Mostra la sveglia anche a telefono bloccato.', 'fullscreen');
+      html += `<div class="setRow"><div class="txt"><b>Posizione</b><small>Per i promemoria per luogo («quando arrivo a casa»). Meglio «sempre consentita».</small></div>${st.backgroundLocation ? '<span class="pill">Sempre</span>' : `<button class="btn sm ${st.location ? '' : 'primary'}" data-s="perm-location">${st.location ? 'Sempre' : 'Consenti'}</button>`}</div>`;
       html += `<div class="setRow"><div class="txt"><b>Prova</b><small>Tra 10 secondi, anche ad app chiusa.</small></div><div class="btns"><button class="btn sm" data-s="testNotify">Notifica</button><button class="btn sm" data-s="testAlarm">Sveglia</button></div></div>`;
     } else if (pushState.supported) {
       html += `<div class="setRow"><div class="txt"><b>Notifiche su questo browser</b><small>${pushState.subscribed ? 'Attive: i promemoria arrivano anche a pagina chiusa.' : Notification.permission === 'denied' ? 'Bloccate nelle impostazioni del browser per questo sito.' : 'Spente: i promemoria arrivano solo a pagina aperta.'}</small></div>
@@ -1182,7 +1193,7 @@
         if (s === 'pushOn') { await enablePush(); openSettings(); toast('Notifiche attivate'); }
         if (s === 'pushOff') { await disablePush(); openSettings(); }
         if (s === 'pushTest') { const r = await S.api('/api/push/test', { body: {} }); toast(r.sent ? 'Notifica di prova inviata' : 'Nessun browser iscritto'); }
-        if (s.startsWith('perm-')) { const k = s.slice(5); k === 'notifications' ? S.native.requestNotifications() : S.native.openSettings(k); }
+        if (s.startsWith('perm-')) { const k = s.slice(5); k === 'notifications' ? S.native.requestNotifications() : k === 'location' ? S.native.requestLocation() : S.native.openSettings(k); }
         if (s === 'checkUpdate') { S.native.checkUpdate(); toast('Controllo gli aggiornamenti…'); }
         if (s === 'testNotify' || s === 'testAlarm') { S.native.test(s === 'testAlarm'); toast('Arriva tra 10 secondi'); }
         if (s === 'newDevice') {
@@ -1380,6 +1391,98 @@
     pomoStart(S.task(editing.id) || editing);
     sheet.close();
   });
+
+  // ── Promemoria per luogo ────────────────────────────────────
+  // I luoghi salvati (Casa, Ufficio…) stanno sul dispositivo. L'avviso parte
+  // dall'app Android; nel browser il luogo resta come informazione.
+  const savedPlaces = () => { try { return JSON.parse(localStorage.getItem('raptor.places') || '[]'); } catch { return []; } };
+  const setSavedPlaces = (l) => localStorage.setItem('raptor.places', JSON.stringify(l.slice(0, 30)));
+  function paintPlace() {
+    const list = savedPlaces();
+    const cur = fPlace;
+    const chips = list.map((p, i) => `<button type="button" class="chip" data-place="${i}" aria-pressed="${!!cur && cur.name === p.name && Number.isFinite(cur.lat)}">${ic('pin')}${esc(p.name)}</button>`);
+    if (cur && !Number.isFinite(cur.lat)) chips.unshift(`<button type="button" class="chip" aria-pressed="true" disabled>${ic('pin')}${esc(cur.name)}?</button>`);
+    chips.push(`<button type="button" class="chip" data-place="here">+ Qui</button>`);
+    if (cur) chips.push(`<button type="button" class="chip" data-place="none">Nessuno</button>`);
+    $('#fPlaces').innerHTML = chips.join('');
+    $('#fPlaceOn').hidden = !cur;
+    setSeg($('#fPlaceOn'), cur ? cur.on || 'arrive' : '');
+    const h = $('#fPlaceHint');
+    h.classList.remove('warn');
+    h.hidden = !cur;
+    if (!cur) return;
+    if (!Number.isFinite(cur.lat)) { h.textContent = `Non conosco ancora «${cur.name}»: quando sei lì tocca + Qui, oppure scegli un luogo salvato.`; h.classList.add('warn'); }
+    else if (!S.isApp) h.textContent = "L'avviso per luogo arriva sull'app Android (con la posizione consentita).";
+    else { const st = nativeStatus() || {}; h.textContent = st.backgroundLocation ? `Avviso entro ${cur.radius || 200} m, anche ad app chiusa.` : 'Serve la posizione «sempre consentita» per avvisarti ad app chiusa.'; if (!st.backgroundLocation) h.classList.add('warn'); }
+  }
+  let locateCb = null;
+  window.raptorLocated = (lat, lng) => { const cb = locateCb; locateCb = null; if (cb) cb(lat == null ? null : { lat, lng }); };
+  function locateHere() {
+    return new Promise((resolve) => {
+      if (S.isApp && S.native?.locate) {
+        const st = nativeStatus() || {};
+        if (!st.location) { S.native.requestLocation(); return resolve(null); }
+        locateCb = resolve; S.native.locate(); return;
+      }
+      if (!navigator.geolocation) return resolve(null);
+      navigator.geolocation.getCurrentPosition((p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }), () => resolve(null), { enableHighAccuracy: true, timeout: 15000 });
+    });
+  }
+  $('#fPlaces').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-place]');
+    if (!b) return;
+    byHand.add('place');
+    const k = b.dataset.place;
+    if (k === 'none') fPlace = null;
+    else if (k === 'here') {
+      toast('Cerco la posizione…');
+      const pos = await locateHere();
+      if (!pos) return toast(S.isApp ? 'Consenti la posizione e riprova' : 'Posizione non disponibile (serve HTTPS e il permesso)');
+      const name = (fPlace && !Number.isFinite(fPlace.lat) ? fPlace.name : '') || (prompt('Nome del luogo (es. Casa, Ufficio)') || '').trim();
+      if (!name) return;
+      const l = savedPlaces().filter((p) => p.name.toLowerCase() !== name.toLowerCase());
+      l.unshift({ name, lat: pos.lat, lng: pos.lng, radius: 200 });
+      setSavedPlaces(l);
+      fPlace = { name, lat: pos.lat, lng: pos.lng, radius: 200, on: fPlace?.on || 'arrive' };
+      toast(`Luogo «${name}» salvato`);
+    } else {
+      const p = savedPlaces()[Number(k)];
+      if (p) fPlace = { ...p, on: fPlace?.on || 'arrive' };
+    }
+    paintPlace();
+    if (!editing) liveParse();
+  });
+  $('#fPlaceOn').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && fPlace) { byHand.add('place'); fPlace = { ...fPlace, on: b.dataset.v }; paintPlace(); } });
+
+  // ── Dettatura ───────────────────────────────────────────────
+  // App Android: riconoscimento vocale di sistema. Browser: Web Speech API
+  // (Chrome ed Edge). Il testo passa poi dallo stesso «scrivi come parli».
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const voiceOk = () => !!(S.native?.listen || SR);
+  let rec = null;
+  function voiceText(text) {
+    $('#fMic').classList.remove('on');
+    if (!text) return;
+    const inp = $('#fTitle');
+    inp.value = (inp.value.trim() ? inp.value.trim() + ' ' : '') + text;
+    liveParse();
+    inp.focus();
+  }
+  window.raptorVoice = (text) => { if (text === null) toast('Riconoscimento vocale non disponibile'); voiceText(text); };
+  $('#fMic').addEventListener('click', () => {
+    if (S.native?.listen) { $('#fMic').classList.add('on'); return S.native.listen(); }
+    if (!SR) return;
+    if (rec) { rec.stop(); return; }
+    rec = new SR();
+    rec.lang = 'it-IT'; rec.interimResults = false; rec.maxAlternatives = 1;
+    rec.onresult = (e) => voiceText(e.results[0][0].transcript);
+    rec.onerror = (e) => { if (e.error !== 'aborted' && e.error !== 'no-speech') toast('Dettatura: ' + (e.error === 'not-allowed' ? 'microfono non consentito' : e.error)); };
+    rec.onend = () => { rec = null; $('#fMic').classList.remove('on'); };
+    $('#fMic').classList.add('on');
+    rec.start();
+  });
+  // Dal + del widget Android
+  window.raptorCompose = () => { if (!sheet.open) openTask(null, { due_date: M.today() }); };
 
   // ── Allegati (solo con il server) ───────────────────────────
   const blobUrls = [];
@@ -1673,7 +1776,9 @@
     S.onChange(render);
     S.start();
     render();
-    if (introOn()) playIntro();
+    if (S.native?.takeCompose?.()) setTimeout(() => window.raptorCompose(), 50);
+    else if (introOn()) playIntro();
+    if (window.raptorPendingCompose) { window.raptorPendingCompose = false; window.raptorCompose(); }
     setInterval(localReminders, 15000);
     setInterval(pomoTick, 1000);
     pomoTick();
