@@ -171,8 +171,11 @@ object Reminders {
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(open)
-            .addAction(0, "Fatto", actionIntent(ctx, ACTION_DONE, item))
-            .addAction(0, "Tra $SNOOZE_MIN min", actionIntent(ctx, ACTION_SNOOZE, item))
+        // La fine di un pomodoro non è un task: niente Fatto / Posticipa.
+        if (item.id != "pomodoro") {
+            b.addAction(0, "Fatto", actionIntent(ctx, ACTION_DONE, item))
+                .addAction(0, "Tra $SNOOZE_MIN min", actionIntent(ctx, ACTION_SNOOZE, item))
+        }
         if (item.alarm) {
             val full = PendingIntent.getActivity(ctx, nid,
                 item.putInto(Intent(ctx, AlarmActivity::class.java).setData(uri(item.id))

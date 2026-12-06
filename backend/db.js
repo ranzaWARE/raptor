@@ -86,6 +86,11 @@ CREATE TABLE IF NOT EXISTS devices (
 if (!db.prepare('PRAGMA table_info(tasks)').all().some((c) => c.name === 'parent_id')) {
   db.exec('ALTER TABLE tasks ADD COLUMN parent_id TEXT');
 }
+// Priorità (0 nessuna, 1 alta, 2 media, 3 bassa) e tempo lavorato col
+// Pomodoro (secondi): colonne aggiunte dopo, come parent_id.
+for (const [col, def] of [['priority', 'INTEGER NOT NULL DEFAULT 0'], ['time_spent', 'INTEGER NOT NULL DEFAULT 0']]) {
+  if (!db.prepare('PRAGMA table_info(tasks)').all().some((c) => c.name === col)) db.exec(`ALTER TABLE tasks ADD COLUMN ${col} ${def}`);
+}
 db.exec('CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(user_id, parent_id) WHERE parent_id IS NOT NULL');
 
 // ── Impostazioni ─────────────────────────────────────────────
@@ -143,10 +148,32 @@ function deviceByToken(token) {
 const listDevices = (userId) => db.prepare('SELECT id, name, created_at, last_seen FROM devices WHERE user_id = ? ORDER BY created_at DESC').all(userId);
 const deleteDevice = (userId, id) => db.prepare('DELETE FROM devices WHERE user_id = ? AND id = ?').run(userId, id).changes > 0;
 
+// ── Link del calendario (ICS) ────────────────────────────────
+// Un codice per utente; si salva solo l'hash, come per i dispositivi.
+function createCalendarToken(userId) {
+  const token = crypto.randomBytes(24).toString('base64url');
+  db.prepare("DELETE FROM settings WHERE key LIKE 'ics:%' AND value = ?").run(String(userId));
+  setSetting('ics:' + sha256(token), String(userId));
+  return token;
+}
+const hasCalendarToken = (userId) => !!db.prepare("SELECT 1 FROM settings WHERE key LIKE 'ics:%' AND value = ?").get(String(userId));
+const deleteCalendarToken = (userId) => db.prepare("DELETE FROM settings WHERE key LIKE 'ics:%' AND value = ?").run(String(userId));
+function userByCalendarToken(token) {
+  if (!token || token.length < 16) return null;
+  const id = getSetting('ics:' + sha256(token));
+  const u = id && getUser(Number(id));
+  return u && u.is_active ? u : null;
+}
+const liveRows = (userId) => ({
+  tasks: db.prepare('SELECT * FROM tasks WHERE user_id = ? AND deleted = 0').all(userId).map(stripUser),
+  projects: db.prepare('SELECT * FROM projects WHERE user_id = ? AND deleted = 0').all(userId).map(stripUser),
+});
+
 // ── Task e progetti ──────────────────────────────────────────
 const STATUS = new Set(['todo', 'doing', 'done']);
 const REMIND = new Set(['none', 'notify', 'alarm']);
 const REPEAT = new Set(['none', 'daily', 'weekdays', 'weekly', 'monthly', 'yearly']);
+const isRepeatValue = (r) => REPEAT.has(r) || /^every:([1-9]\d{0,2}):(day|week|month|year)$/.test(r || '');
 const isId = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(v);
 const str = (v, max) => (v == null ? '' : String(v)).slice(0, max);
 const intOrNull = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));
@@ -165,7 +192,9 @@ function cleanTask(t) {
     position: Number.isFinite(Number(t.position)) ? Number(t.position) : 0,
     due_date: date(t.due_date),
     due_time: time(t.due_time),
-    repeat: REPEAT.has(t.repeat) ? t.repeat : 'none',
+    repeat: isRepeatValue(t.repeat) ? t.repeat : 'none',
+    priority: [0, 1, 2, 3].includes(Number(t.priority)) ? Number(t.priority) : 0,
+    time_spent: Math.max(0, Math.min(10 ** 8, intOrNull(t.time_spent) || 0)),
     remind,
     remind_offset: Math.max(0, Math.min(60 * 24 * 30, intOrNull(t.remind_offset) || 0)),
     remind_at: remind === 'none' ? null : intOrNull(t.remind_at),
@@ -196,7 +225,7 @@ let lastRev = Math.max(
 const nextRev = () => (lastRev = Math.max(Date.now(), lastRev + 1));
 const currentRev = () => lastRev;
 
-const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'repeat', 'remind',
+const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'repeat', 'priority', 'time_spent', 'remind',
   'remind_offset', 'remind_at', 'reminded_at', 'completed_at', 'created_at', 'updated_at', 'deleted'];
 const PROJECT_COLS = ['name', 'color', 'position', 'updated_at', 'deleted'];
 
@@ -274,6 +303,7 @@ module.exports = {
   raw: db, getSetting, setSetting,
   hashPassword, checkPassword, countUsers, getUser, getUserByUsername, listUsers, createUser, setPassword, setUserActive, touchLogin,
   createDevice, deviceByToken, listDevices, deleteDevice,
+  createCalendarToken, hasCalendarToken, deleteCalendarToken, userByCalendarToken, liveRows,
   cleanTask, applyChanges, changesSince, currentRev, getTask, childrenOf, patchTask, dueReminders, markReminded,
   savePushSub, pushSubsFor, deletePushSub,
 };

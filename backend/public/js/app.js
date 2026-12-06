@@ -25,6 +25,8 @@
     chev: '<path d="m6 9 6 6 6-6"/>', plus: '<path d="M12 5v14M5 12h14"/>',
     close: '<path d="M6 6l12 12M18 6 6 18"/>', notes: '<path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6"/>',
     sub: '<path d="M6 4v7a4 4 0 0 0 4 4h9"/><path d="m15 11 4 4-4 4"/>',
+    timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2.5h5"/>',
+    chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
     subs: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="m3.5 6 1.2 1.2L7 5M3.5 12l1.2 1.2L7 11M3.5 18l1.2 1.2L7 17"/>',
   };
   const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`;
@@ -71,6 +73,12 @@
     if (mins <= 0) return 'adesso';
     return 'tra ' + (mins >= 60 ? Math.floor(mins / 60) + ' h' + (mins % 60 ? ' ' : '') : '') + (mins % 60 ? (mins % 60) + ' min' : '');
   }
+  // Tempo lavorato: «25 min», «1 h 15 min»
+  function spent(sec) {
+    const m = Math.round((sec || 0) / 60);
+    if (m < 60) return m + ' min';
+    return Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '');
+  }
   const dayLabel = (s) => (s === M.addDays(M.today(), 1) ? 'Domani · ' : '') + cap(longDate(s));
 
   // ── Filtri e ordinamento ────────────────────────────────────
@@ -87,8 +95,9 @@
     }
     return kidIndex.get(id) || [];
   }
+  const prio = (t) => t.priority || 9;
   const byDue = (a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') ||
-    (a.due_time || '99').localeCompare(b.due_time || '99') || a.position - b.position;
+    (a.due_time || '99').localeCompare(b.due_time || '99') || prio(a) - prio(b) || a.position - b.position;
   const color = (t) => S.project(t.project_id)?.color || NO_PROJECT;
   // In ritardo: scaduto ieri o prima, oppure oggi con l'ora già passata.
   const isLate = (t) => t.status !== 'done' && !!t.due_date && (t.due_date < M.today() || (t.due_date === M.today() && !!t.due_time && t.due_time < nowHm()));
@@ -111,6 +120,7 @@
     const late = isLate(t);
     const p = S.project(t.project_id);
     const parts = [];
+    if (t.priority && t.status !== 'done') parts.push(`<span class="prio p${t.priority}" title="Priorità ${esc(M.PRIORITY_LABEL[t.priority].toLowerCase())}">!${t.priority}</span>`);
     if (date && t.due_date) parts.push(`<span class="${late ? 'late' : ''}">${esc(relDate(t.due_date))}${t.due_time ? ' ' + esc(t.due_time) : ''}</span>`);
     else if (!date && time && t.due_time) parts.push(`<span class="tm ${late ? 'late' : ''}">${esc(t.due_time)}</span>`);
     const par = project ? S.parent(t) : null;
@@ -121,7 +131,8 @@
       const d = kids.filter((k) => k.status === 'done').length;
       parts.push(`<span class="kids ${d === kids.length ? 'all' : ''}">${ic('subs')}${d}/${kids.length}<span class="sr"> sottotask fatti</span></span>`);
     }
-    if (t.repeat && t.repeat !== 'none') parts.push(`<span title="${esc(M.REPEAT_LABEL[t.repeat])}">${ic('repeat')}<span class="sr">${esc(M.REPEAT_LABEL[t.repeat])}</span></span>`);
+    if (M.isRepeat(t.repeat)) parts.push(`<span title="${esc(M.repeatLabel(t.repeat))}">${ic('repeat')}<span class="sr">${esc(M.repeatLabel(t.repeat))}</span></span>`);
+    if (t.time_spent >= 60) parts.push(`<span title="Tempo lavorato">${ic('timer')}${esc(spent(t.time_spent))}</span>`);
     if (t.status !== 'done' && t.remind === 'alarm') parts.push(`<span class="al">${ic('alarm')}<span class="sr">Sveglia</span></span>`);
     if (t.status !== 'done' && t.remind === 'notify') parts.push(`<span class="nt">${ic('bell')}<span class="sr">Notifica</span></span>`);
     if (t.notes) parts.push(`<span title="Ha delle note">${ic('notes')}<span class="sr">Note</span></span>`);
@@ -287,12 +298,70 @@
   }
 
   // ── Ricerca ─────────────────────────────────────────────────
-  function renderSearch() {
-    const q = ui.q.trim().toLowerCase();
-    const hits = S.tasks().filter((t) => t.title.toLowerCase().includes(q) || (t.notes || '').toLowerCase().includes(q))
-      .sort((a, b) => (a.status === 'done') - (b.status === 'done') || byDue(a, b)).slice(0, 100);
-    return `<div class="list">${section('Risultati', hits) || '<div class="empty"><b>Nessun task trovato</b>Prova con un\'altra parola.</div>'}</div>`;
+  // Parole chiave della ricerca: si combinano tra loro e con il testo.
+  //   #progetto  !1 !2 !3  ritardo  oggi  domani  settimana  «senza data»
+  //   aperti  «in corso»  fatti  ricorrenti  promemoria
+  const fold = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  function searchFilter(raw) {
+    const t0 = M.today();
+    const q = fold(raw).replace(/senza\s+data/g, 'senzadata').replace(/in\s+ritardo/g, 'ritardo').replace(/in\s+corso/g, 'incorso').replace(/da\s+fare/g, 'aperti');
+    const tests = [];
+    const words = [];
+    let wantDone = null;
+    for (const w of q.split(/\s+/).filter(Boolean)) {
+      if (w.startsWith('#') && w.length > 1) { const k = w.slice(1); tests.push((t) => fold(S.project(t.project_id)?.name).replace(/\s+/g, '').startsWith(k)); continue; }
+      const pm = /^(?:!|p)([123])$/.exec(w);
+      if (pm) { tests.push((t) => t.priority === Number(pm[1])); continue; }
+      const kw = {
+        ritardo: (t) => isLate(t), oggi: (t) => t.due_date === t0, domani: (t) => t.due_date === M.addDays(t0, 1),
+        settimana: (t) => !!t.due_date && t.due_date >= t0 && t.due_date <= M.addDays(t0, 7), senzadata: (t) => !t.due_date,
+        incorso: (t) => t.status === 'doing', ricorrenti: (t) => M.isRepeat(t.repeat), promemoria: (t) => t.remind !== 'none',
+      }[w];
+      if (kw) { tests.push(kw); continue; }
+      if (w === 'fatti' || w === 'fatto') { wantDone = true; continue; }
+      if (w === 'aperti') { wantDone = false; continue; }
+      words.push(w);
+    }
+    return (t) => (wantDone === null || (t.status === 'done') === wantDone) && tests.every((f) => f(t)) &&
+      words.every((w) => fold(t.title).includes(w) || fold(t.notes).includes(w));
   }
+  function renderSearch() {
+    const ok = searchFilter(ui.q);
+    const hits = S.tasks().filter(ok)
+      .sort((a, b) => (a.status === 'done') - (b.status === 'done') || byDue(a, b)).slice(0, 200);
+    return `<div class="list">${section('Risultati', hits) || '<div class="empty"><b>Nessun task trovato</b>Prova con un\'altra parola o togli un filtro.</div>'}</div>`;
+  }
+
+  // Filtri rapidi e ricerche salvate (su questo dispositivo), sotto la lente.
+  const QUICK = [['ritardo', 'In ritardo'], ['oggi', 'Oggi'], ['settimana', 'Settimana'], ['!1', 'Priorità alta'], ['senza data', 'Senza data'], ['incorso', 'In corso'], ['ricorrenti', 'Ricorrenti'], ['fatti', 'Fatti']];
+  const savedSearches = () => { try { return JSON.parse(localStorage.getItem('raptor.saved') || '[]'); } catch { return []; } };
+  function paintFilters() {
+    const q = ui.q.trim();
+    const has = (k) => (' ' + fold(q) + ' ').includes(' ' + fold(k) + ' ');
+    const saved = savedSearches();
+    $('#filters').innerHTML =
+      saved.map((x, i) => `<button class="chip saved" data-saved="${i}" aria-pressed="${fold(q) === fold(x)}">${esc(x)}<span class="x" data-unsave="${i}" role="button" aria-label="Togli ricerca salvata">×</span></button>`).join('') +
+      QUICK.map(([k, l]) => `<button class="chip" data-filter="${esc(k)}" aria-pressed="${has(k)}">${l}</button>`).join('') +
+      S.projects().slice(0, 12).map((p) => { const k = '#' + p.name.replace(/\s+/g, ''); return `<button class="chip" data-filter="${esc(k)}" aria-pressed="${has(k)}"><i class="sw" style="background:${esc(p.color)}"></i>${esc(p.name)}</button>`; }).join('') +
+      (q && !saved.some((x) => fold(x) === fold(q)) ? '<button class="chip saved" data-act-save="1">+ Salva ricerca</button>' : '');
+  }
+  function setQuery(q) { $('#q').value = q; ui.q = q; paintFilters(); render(); }
+  $('#filters').addEventListener('click', (e) => {
+    const un = e.target.closest('[data-unsave]');
+    if (un) { const l = savedSearches(); l.splice(Number(un.dataset.unsave), 1); localStorage.setItem('raptor.saved', JSON.stringify(l)); return paintFilters(); }
+    const sv = e.target.closest('[data-saved]');
+    if (sv) return setQuery(savedSearches()[Number(sv.dataset.saved)] || '');
+    if (e.target.closest('[data-act-save]')) {
+      const l = savedSearches(); l.unshift(ui.q.trim()); localStorage.setItem('raptor.saved', JSON.stringify(l.slice(0, 20)));
+      toast('Ricerca salvata'); return paintFilters();
+    }
+    const f = e.target.closest('[data-filter]');
+    if (!f) return;
+    const k = f.dataset.filter;
+    const parts = ui.q.trim() ? ui.q.trim() : '';
+    const re = new RegExp('(^|\\s)' + k.replace(/[.*+?^${}()|[\]\\!#]/g, '\\$&') + '(?=\\s|$)', 'i');
+    setQuery(re.test(parts) ? parts.replace(re, ' ').replace(/\s+/g, ' ').trim() : (parts + ' ' + k).trim());
+  });
 
   // ── Intestazione ────────────────────────────────────────────
   function headHtml() {
@@ -434,16 +503,18 @@
   function closeSearch() {
     $('#searchBox').classList.remove('on');
     $('#btnSearch').setAttribute('aria-expanded', 'false');
-    ui.q = ''; $('#q').value = '';
+    ui.q = ''; $('#q').value = ''; $('#q').blur();
   }
   $('#btnSearch').addEventListener('click', () => {
     if ($('#searchBox').classList.contains('on')) { closeSearch(); return render(); }
     $('#searchBox').classList.add('on');
     $('#btnSearch').setAttribute('aria-expanded', 'true');
+    paintFilters();
     $('#q').focus();
   });
-  $('#q').addEventListener('input', (e) => { ui.q = e.target.value; render(); });
+  $('#q').addEventListener('input', (e) => { ui.q = e.target.value; paintFilters(); render(); });
   $('#btnSettings').addEventListener('click', openSettings);
+  $('#btnStats').addEventListener('click', () => openStats());
 
   // ── L'ingresso di Raptor all'apertura ───────────────────────
   // Corre dentro, frena, ruggisce e saluta; poi lascia il posto all'app.
@@ -577,12 +648,19 @@
   const sheet = $('#taskSheet');
   const form = $('#taskForm');
   let editing = null;
-  let fRemind = 'none', fOffset = 0, fStatus = 'todo';
+  let fRemind = 'none', fOffset = 0, fStatus = 'todo', fPriority = 0;
   // Inserimento a parole: cosa ha riconosciuto, cosa resta testo, cosa è stato cambiato a mano.
   const P = window.RaptorParse;
   let parsed = null, keepText = [], byHand = new Set(), base = {};
 
-  for (const [v, label] of Object.entries(M.REPEAT_LABEL)) $('#fRepeat').insertAdjacentHTML('beforeend', `<option value="${v}">${label}</option>`);
+  // Ripetizioni: quelle fisse più qualche «ogni N»; un valore diverso si aggiunge all'apertura.
+  const REPEATS = [...Object.keys(M.REPEAT_LABEL), 'every:2:day', 'every:2:week', 'every:3:month', 'every:6:month'];
+  function fillRepeat(cur) {
+    const list = REPEATS.includes(cur) || !M.isRepeat(cur) ? REPEATS : [...REPEATS, cur];
+    $('#fRepeat').innerHTML = list.map((v) => `<option value="${esc(v)}">${esc(M.repeatLabel(v))}</option>`).join('');
+    $('#fRepeat').value = M.isRepeat(cur) ? cur : 'none';
+  }
+  fillRepeat('none');
 
   function setSeg(el, v) { for (const b of $$('button', el)) b.setAttribute('aria-pressed', String(b.dataset.v === v)); }
   function paintRemind() {
@@ -634,13 +712,16 @@
     $('#fTime').value = v.due_time || '';
     $('#fProject').innerHTML = '<option value="">Nessun progetto</option>' + S.projects().map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
     $('#fProject').value = v.project_id || '';
-    $('#fRepeat').value = v.repeat || 'none';
+    fillRepeat(v.repeat || 'none');
     fStatus = v.status; setSeg($('#fStatus'), fStatus);
+    fPriority = v.priority || 0; setSeg($('#fPriority'), String(fPriority));
+    $('#fPomoBox').hidden = !t || t.status === 'done';
+    paintPomoField();
     fRemind = v.remind || 'none'; fOffset = v.remind_offset || 0;
     paintRemind();
     $('#fDelete').hidden = !t;
     parsed = null; keepText = []; byHand = new Set();
-    base = { date: $('#fDate').value, time: $('#fTime').value, project: $('#fProject').value, repeat: $('#fRepeat').value, remind: fRemind, offset: fOffset };
+    base = { date: $('#fDate').value, time: $('#fTime').value, project: $('#fProject').value, repeat: $('#fRepeat').value, remind: fRemind, offset: fOffset, priority: fPriority };
     $('#fParsed').hidden = true;
     $('#fParsed').innerHTML = '';
     saveLabel();
@@ -715,7 +796,8 @@
     set('date', $('#fDate'), r.due_date || base.date);
     set('time', $('#fTime'), r.due_time || base.time);
     set('project', $('#fProject'), r.project_id || base.project);
-    set('repeat', $('#fRepeat'), r.repeat !== 'none' ? r.repeat : base.repeat);
+    if (!byHand.has('repeat')) fillRepeat(r.repeat !== 'none' ? r.repeat : base.repeat);
+    if (!byHand.has('priority')) { fPriority = r.priority || base.priority; setSeg($('#fPriority'), String(fPriority)); }
     if (!byHand.has('remind')) {
       fRemind = r.remind !== 'none' ? r.remind : base.remind;
       if (!byHand.has('offset')) fOffset = r.remind !== 'none' ? r.remind_offset : base.offset;
@@ -776,6 +858,7 @@
   $('#fOffsets').addEventListener('click', (e) => { if (e.target.closest('[data-off]')) byHand.add('offset'); });
   $('#quickDates').addEventListener('click', (e) => { if (e.target.closest('[data-quick]')) { byHand.add('date'); byHand.add('time'); } });
 
+  $('#fPriority').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { byHand.add('priority'); fPriority = Number(b.dataset.v); setSeg($('#fPriority'), b.dataset.v); } });
   $('#fStatus').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { fStatus = b.dataset.v; setSeg($('#fStatus'), fStatus); } });
   $('#fRemind').addEventListener('click', (e) => {
     const b = e.target.closest('button');
@@ -823,7 +906,7 @@
     if (fRemind !== 'none' && !due) due = M.today();
     const fields = {
       title, notes: $('#fNotes').value, due_date: due, due_time: due ? $('#fTime').value || null : null,
-      project_id: $('#fProject').value || newProjectFromText(), repeat: $('#fRepeat').value, status: fStatus,
+      project_id: $('#fProject').value || newProjectFromText(), repeat: $('#fRepeat').value, status: fStatus, priority: fPriority,
       remind: fRemind, remind_offset: fRemind === 'none' ? 0 : fOffset,
     };
     if (editing) fields.id = editing.id;
@@ -981,6 +1064,9 @@
     html += `<div class="setRow"><div class="txt"><b>Raptor all'apertura</b><small>Entra correndo, ruggisce e ti saluta.</small></div><div class="seg" role="group" aria-label="Raptor all'apertura" id="introSeg">
       ${[['on', 'Sì'], ['off', 'No']].map(([v, l]) => `<button data-intro-v="${v}" aria-pressed="${(localStorage.getItem('raptor.intro') || 'on') === v}">${l}</button>`).join('')}</div></div>`;
     html += `<div class="setRow"><div class="txt"><b>Progetti</b><small>${S.projects().length} progetti</small></div><button class="btn sm" data-s="projects">Gestisci</button></div>`;
+    html += `<div class="setRow"><div class="txt"><b>La tua settimana</b><small>Task fatti, giorni di fila, pomodori.</small></div><button class="btn sm" data-s="stats">Apri</button></div>`;
+    if (!S.isApp || S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Calendario (Outlook, Google)</b><small>Un link da aggiungere come calendario da Internet: mostra i task con una data. Solo lettura, si aggiorna da solo.</small></div><div class="btns" id="calBtns"><button class="btn sm" data-s="calNew">Crea link</button></div></div><div id="calOut"></div>`;
+    if (!S.isApp) html += `<div class="setRow"><div class="txt"><b>Scorciatoie da tastiera</b><small>N nuovo task, / cerca, 1 2 3 schede, ? aiuto.</small></div><button class="btn sm" data-s="keys">Mostra</button></div>`;
 
     if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Utenti</b><small>Amministrazione degli account locali.</small></div><button class="btn sm" data-s="users">Gestisci</button></div>`;
     if (S.isApp && S.native?.canUpdate?.()) html += `<div class="setRow"><div class="txt"><b>Raptor ${esc(S.native.appVersion())}</b><small>Si aggiorna da solo quando esce una versione nuova.</small></div><button class="btn sm" data-s="checkUpdate">Controlla</button></div>`;
@@ -990,6 +1076,7 @@
     if (!side.open) side.showModal();
 
     if (!S.isApp && ui.user) loadDevices();
+    if ($('#calBtns', body)) S.api('/api/calendar').then((r) => { if (r.active) $('#calBtns', body).innerHTML = '<button class="btn sm" data-s="calNew">Nuovo link</button><button class="btn sm danger" data-s="calOff">Disattiva</button>'; }).catch(() => {});
     const lf = $('#linkForm', body);
     if (lf) lf.addEventListener('submit', (e) => { e.preventDefault(); linkServer(lf); });
     body.onclick = async (e) => {
@@ -1018,6 +1105,15 @@
           loadDevices();
         }
         if (s === 'projects') openProjects();
+        if (s === 'stats') openStats();
+        if (s === 'keys') openKeys();
+        if (s === 'calNew') {
+          const r = await S.api('/api/calendar', { body: {} });
+          $('#calOut', body).innerHTML = `<p class="hint">Copia questo indirizzo. Outlook: Aggiungi calendario › Da Internet. Google: Altri calendari › Da URL (serve un server raggiungibile da Internet). Un nuovo link annulla il precedente.</p><div class="token cal">${esc(r.url)}</div>`;
+          navigator.clipboard?.writeText(r.url).then(() => toast('Link copiato')).catch(() => {});
+          $('#calBtns', body).innerHTML = '<button class="btn sm" data-s="calNew">Nuovo link</button><button class="btn sm danger" data-s="calOff">Disattiva</button>';
+        }
+        if (s === 'calOff') { await S.api('/api/calendar', { method: 'DELETE' }); $('#calOut', body).innerHTML = ''; $('#calBtns', body).innerHTML = '<button class="btn sm" data-s="calNew">Crea link</button>'; toast('Link del calendario disattivato'); }
         if (s === 'users') openUsers();
       } catch (err) { toast(err.message); }
     };
@@ -1100,6 +1196,178 @@
     body.onchange = null;
     await draw();
   }
+
+  // ── Pomodoro ────────────────────────────────────────────────
+  // 25 minuti di lavoro su un task, poi 5 di pausa. Il tempo lavorato si
+  // somma al task (time_spent, in secondi) e finisce nelle statistiche.
+  // Lo stato sta nel dispositivo: sopravvive a una ricarica della pagina.
+  const POMO_WORK = 25 * 60000, POMO_BREAK = 5 * 60000;
+  const pomoGet = () => { try { return JSON.parse(localStorage.getItem('raptor.pomo') || 'null'); } catch { return null; } };
+  function pomoSet(st) {
+    if (st) localStorage.setItem('raptor.pomo', JSON.stringify(st)); else localStorage.removeItem('raptor.pomo');
+    S.scheduleNative();
+    pomoTick();
+    if (sheet.open) paintPomoField();
+  }
+  const pomoLeft = (st) => (st.paused != null ? st.paused : st.end - Date.now());
+  function pomoCredit(id, ms) {
+    const t = S.task(id);
+    const sec = Math.round(ms / 1000);
+    if (t && sec >= 30) S.saveTask({ id, time_spent: (t.time_spent || 0) + sec });
+  }
+  function pomoStart(t) {
+    const cur = pomoGet();
+    if (cur && cur.phase === 'work') pomoCredit(cur.id, POMO_WORK - pomoLeft(cur));
+    pomoSet({ id: t.id, title: t.title, phase: 'work', end: Date.now() + POMO_WORK, paused: null });
+    if (S.isApp) ensureNativePermissions(false);
+    else if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+  }
+  function pomoStop() {
+    const st = pomoGet();
+    if (!st) return;
+    if (st.phase === 'work') {
+      const ms = POMO_WORK - pomoLeft(st);
+      pomoCredit(st.id, ms);
+      if (ms >= 60000) toast(`Registrati ${spent(ms / 1000)} su «${st.title}»`);
+    }
+    pomoSet(null);
+  }
+  function pomoNotify(title, body) {
+    beep();
+    if (S.isApp) return; // sul telefono la notifica arriva dall'app (setReminders)
+    if ('Notification' in window && Notification.permission === 'granted') navigator.serviceWorker?.ready.then((r) => r.showNotification(title, { body, tag: 'pomodoro' })).catch(() => {});
+    toast(title + (body ? ': ' + body : ''));
+  }
+  function pomoTick() {
+    const bar = $('#pomoBar');
+    let st = pomoGet();
+    if (st && st.paused == null && st.end <= Date.now()) {
+      if (st.phase === 'work') {
+        pomoCredit(st.id, POMO_WORK);
+        roar();
+        const end = st.end + POMO_BREAK;
+        st = end > Date.now() ? { ...st, phase: 'break', end } : null;
+        if (st) pomoNotify('Pomodoro finito', `25 min su «${st.title}». Pausa di 5 minuti.`);
+      } else {
+        st = null;
+        pomoNotify('Pausa finita', 'Pronto per un altro pomodoro?');
+      }
+      if (st) localStorage.setItem('raptor.pomo', JSON.stringify(st)); else localStorage.removeItem('raptor.pomo');
+      S.scheduleNative();
+      if (sheet.open) paintPomoField();
+    }
+    bar.hidden = !st;
+    document.body.classList.toggle('pomoOn', !!st);
+    if (!st) return;
+    const left = Math.max(0, pomoLeft(st));
+    const clock = `${pad(Math.floor(left / 60000))}:${pad(Math.floor(left / 1000) % 60)}`;
+    bar.classList.toggle('break', st.phase === 'break');
+    const html = `<span class="clock">${clock}</span><span class="what">${st.phase === 'break' ? 'Pausa' : esc(st.title)}</span>
+      ${st.phase === 'work' ? `<button data-pomo="${st.paused != null ? 'resume' : 'pause'}">${st.paused != null ? 'Riprendi' : 'Pausa'}</button>` : ''}
+      <button data-pomo="stop">${st.phase === 'break' ? 'Salta' : 'Ferma'}</button>`;
+    if (bar.dataset.h !== html) { bar.innerHTML = html; bar.dataset.h = html; }
+  }
+  $('#pomoBar').addEventListener('click', (e) => {
+    const a = e.target.closest('[data-pomo]')?.dataset.pomo;
+    const st = pomoGet();
+    if (!a || !st) return;
+    if (a === 'pause') pomoSet({ ...st, paused: pomoLeft(st) });
+    if (a === 'resume') pomoSet({ ...st, end: Date.now() + st.paused, paused: null });
+    if (a === 'stop') pomoStop();
+  });
+  function paintPomoField() {
+    if (!editing) return;
+    const t = S.task(editing.id) || editing;
+    const st = pomoGet();
+    const mine = st && st.id === t.id && st.phase === 'work';
+    $('#fSpent').textContent = t.time_spent >= 60 ? `Tempo lavorato: ${spent(t.time_spent)}` : 'Nessun pomodoro ancora.';
+    $('#fPomo').textContent = mine ? 'Ferma' : 'Avvia 25 min';
+    $('#fPomo').classList.toggle('primary', !mine);
+  }
+  $('#fPomo').addEventListener('click', () => {
+    if (!editing) return;
+    const st = pomoGet();
+    if (st && st.id === editing.id && st.phase === 'work') return pomoStop();
+    keepForm();
+    pomoStart(S.task(editing.id) || editing);
+    sheet.close();
+  });
+
+  // ── Statistiche della settimana ─────────────────────────────
+  // Task chiusi negli ultimi 7 giorni, confronto con i 7 prima, giorni di
+  // fila con almeno un task fatto, tempo dei pomodori. Raptor festeggia se
+  // stai facendo meglio della settimana scorsa.
+  function openStats() {
+    const body = $('#sideBody');
+    body.onchange = null; body.onclick = null;
+    const t0 = M.today();
+    const doneOn = (d) => S.tasks().filter((t) => t.completed_at && M.ymd(new Date(t.completed_at)) === d);
+    const days = [...Array(7)].map((_, i) => M.addDays(t0, i - 6));
+    const counts = days.map((d) => doneOn(d).length);
+    const week = counts.reduce((a, b) => a + b, 0);
+    let prev = 0;
+    for (let i = 7; i < 14; i++) prev += doneOn(M.addDays(t0, -i)).length;
+    let streak = 0;
+    for (let i = doneOn(t0).length ? 0 : 1; i < 366 && doneOn(M.addDays(t0, -i)).length; i++) streak++;
+    const from = M.parseYmd(days[0]).getTime();
+    const weekTasks = S.tasks().filter((t) => t.completed_at && t.completed_at >= from);
+    const time = S.tasks().filter((t) => (t.completed_at && t.completed_at >= from) || (t.status !== 'done' && t.updated_at >= from)).reduce((a, t) => a + (t.time_spent || 0), 0);
+    const perProj = new Map();
+    for (const t of weekTasks) { const k = t.project_id && S.project(t.project_id) ? t.project_id : 'none'; perProj.set(k, (perProj.get(k) || 0) + 1); }
+    const max = Math.max(1, ...counts);
+    const better = week > 0 && week >= prev;
+    const pose = better ? 'ruggisce' : week ? 'aspetta' : 'dorme';
+    const msg = !week ? 'Ancora niente questa settimana. Raptor aspetta.'
+      : better ? (prev ? `Meglio della settimana scorsa (${prev}). Raptor ruggisce!` : 'Ottimo inizio. Raptor ruggisce!')
+      : `La settimana scorsa: ${prev}. Ce la puoi fare.`;
+    body.innerHTML = head('La tua settimana') + `<div class="stats">
+      <div class="statHero">${rap(pose)}<div><span class="big">${week}</span><small>task fatti negli ultimi 7 giorni</small><small>${esc(msg)}</small></div></div>
+      <div class="bars" role="img" aria-label="Task fatti per giorno">${days.map((d, i) => `<div class="b ${d === t0 ? 'today' : ''}"><span>${counts[i] || ''}</span><i style="height:${Math.round(counts[i] / max * 80)}%"></i><span>${GIORNI_B[M.parseYmd(d).getDay()]}</span></div>`).join('')}</div>
+      <div class="statGrid">
+        <div><b>${streak}</b><small>${streak === 1 ? 'giorno' : 'giorni'} di fila</small></div>
+        <div><b>${time >= 60 ? esc(spent(time)) : '–'}</b><small>pomodori</small></div>
+        <div><b>${open().filter(isLate).length}</b><small>in ritardo</small></div>
+      </div>
+      ${perProj.size ? `<div class="setList">${[...perProj].sort((a, b) => b[1] - a[1]).map(([id, n]) => {
+        const p = S.project(id);
+        return `<div class="projStat"><i class="pdot" style="background:${esc(p ? p.color : NO_PROJECT)}"></i><span class="grow">${esc(p ? p.name : 'Senza progetto')}</span><b>${n}</b></div>`;
+      }).join('')}</div>` : ''}
+      <p class="hint">Contano i task segnati come fatti; i ricorrenti ripartono e non restano tra i fatti.</p>
+    </div>`;
+    if (!side.open) side.showModal();
+  }
+
+  // ── Scorciatoie da tastiera (web) ───────────────────────────
+  const KEYS = [['N', 'Nuovo task'], ['/', 'Cerca'], ['1 2 3', 'Oggi, Prossimi, Progetti'], ['S', 'Statistiche della settimana'],
+    ['P', 'Ferma o riprendi il pomodoro'], ['G', 'Vai a oggi nel calendario'], ['Esc', 'Chiudi pannello o ricerca'], ['Ctrl Invio', 'Salva il task'], ['?', 'Questo aiuto']];
+  function openKeys() {
+    const body = $('#sideBody');
+    body.onchange = null; body.onclick = null;
+    body.innerHTML = head('Scorciatoie') + `<div class="keys">${KEYS.map(([k, l]) => `<span>${k.split(' ').map((x) => `<kbd>${esc(x)}</kbd>`).join(' ')}</span><span>${esc(l)}</span>`).join('')}</div>`;
+    if (!side.open) side.showModal();
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && sheet.open) { e.preventDefault(); form.requestSubmit(); return; }
+    const el = e.target;
+    const typing = el.closest && (el.closest('input,textarea,select,[contenteditable]'));
+    if (e.key === 'Escape' && !document.querySelector('dialog[open]') && $('#searchBox').classList.contains('on')) { closeSearch(); render(); return; }
+    if (typing || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]') || document.querySelector('.alarmOverlay')) return;
+    const k = e.key.toLowerCase();
+    const act = {
+      n: () => openTask(null, composeDefaults()),
+      '+': () => openTask(null, composeDefaults()),
+      '/': () => $('#btnSearch').click(),
+      f: () => $('#btnSearch').click(),
+      1: () => go('oggi', { sel: null }), 2: () => go('prossimi'), 3: () => go('progetti', { sel: null }),
+      s: openStats, '?': openKeys,
+      g: () => { const d = new Date(); go('prossimi', { cal: 'month', sel: M.today(), month: { y: d.getFullYear(), m: d.getMonth() } }); },
+      p: () => { const st = pomoGet(); if (!st) return toast('Avvia un pomodoro da un task'); pomoSet(st.paused != null ? { ...st, end: Date.now() + st.paused, paused: null } : { ...st, paused: pomoLeft(st) }); },
+    }[k];
+    if (!act) return;
+    e.preventDefault();
+    if (ui.q && k !== '/' && k !== 'f') closeSearch();
+    act();
+  });
 
   // ── Toast ───────────────────────────────────────────────────
   let toastTimer = null;
@@ -1192,6 +1460,8 @@
     render();
     if (introOn()) playIntro();
     setInterval(localReminders, 15000);
+    setInterval(pomoTick, 1000);
+    pomoTick();
     // A mezzanotte "oggi" cambia
     // e i conti alla rovescia vanno aggiornati
     setInterval(() => { if (!document.querySelector('dialog[open]')) render(); }, 60000);
