@@ -8,6 +8,7 @@ const Database = require('better-sqlite3');
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
+const Board = require('./public/js/board.js');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'data', 'raptor.db');
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
@@ -89,8 +90,10 @@ if (!db.prepare('PRAGMA table_info(tasks)').all().some((c) => c.name === 'parent
 // Priorità (0 nessuna, 1 alta, 2 media, 3 bassa) e tempo lavorato col
 // Pomodoro (secondi): colonne aggiunte dopo, come parent_id.
 // place: luogo del promemoria per luogo (JSON: name, lat, lng, radius, on).
-for (const [col, def] of [['priority', 'INTEGER NOT NULL DEFAULT 0'], ['time_spent', 'INTEGER NOT NULL DEFAULT 0'], ['place', 'TEXT']]) {
-  if (!db.prepare('PRAGMA table_info(tasks)').all().some((c) => c.name === col)) db.exec(`ALTER TABLE tasks ADD COLUMN ${col} ${def}`);
+// col: colonna del Kanban dove sta il task; board: le colonne del progetto (JSON).
+for (const [table, col, def] of [['tasks', 'priority', 'INTEGER NOT NULL DEFAULT 0'], ['tasks', 'time_spent', 'INTEGER NOT NULL DEFAULT 0'], ['tasks', 'place', 'TEXT'],
+  ['tasks', 'col', 'TEXT'], ['projects', 'board', 'TEXT']]) {
+  if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
 }
 db.exec('CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(user_id, parent_id) WHERE parent_id IS NOT NULL');
 
@@ -235,6 +238,7 @@ function cleanTask(t) {
     repeat: isRepeatValue(t.repeat) ? t.repeat : 'none',
     priority: [0, 1, 2, 3].includes(Number(t.priority)) ? Number(t.priority) : 0,
     place: cleanPlace(t.place),
+    col: typeof t.col === 'string' && /^[a-z0-9]{1,16}$/i.test(t.col) ? t.col : null,
     time_spent: Math.max(0, Math.min(10 ** 8, intOrNull(t.time_spent) || 0)),
     remind,
     remind_offset: Math.max(0, Math.min(60 * 24 * 30, intOrNull(t.remind_offset) || 0)),
@@ -252,6 +256,7 @@ function cleanProject(p) {
     name: str(p.name, 120),
     color: /^#[0-9a-fA-F]{6}$/.test(p.color || '') ? p.color : '#2f6f9f',
     position: Number.isFinite(Number(p.position)) ? Number(p.position) : 0,
+    board: (() => { const b = Board.clean(p.board); return b ? JSON.stringify(b) : null; })(),
     updated_at: intOrNull(p.updated_at) || Date.now(),
     deleted: p.deleted ? 1 : 0,
   };
@@ -266,9 +271,9 @@ let lastRev = Math.max(
 const nextRev = () => (lastRev = Math.max(Date.now(), lastRev + 1));
 const currentRev = () => lastRev;
 
-const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'repeat', 'priority', 'time_spent', 'place', 'remind',
+const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'repeat', 'priority', 'time_spent', 'place', 'col', 'remind',
   'remind_offset', 'remind_at', 'reminded_at', 'completed_at', 'created_at', 'updated_at', 'deleted'];
-const PROJECT_COLS = ['name', 'color', 'position', 'updated_at', 'deleted'];
+const PROJECT_COLS = ['name', 'color', 'position', 'board', 'updated_at', 'deleted'];
 
 // Upsert "vince il più recente": una riga arrivata con updated_at più vecchio
 // di quella salvata viene ignorata (e il client riceve quella del server al
@@ -292,8 +297,14 @@ function upsert(table, cols, userId, row) {
   // Task di un altro: si modifica solo se sta in un progetto condiviso con me,
   // e non lo si può spostare in un progetto che il proprietario non vede.
   if (cur && cur.user_id !== userId) {
-    if (table !== 'tasks' || !canAccessProject(userId, cur.project_id)) return false;
-    if (row.project_id !== cur.project_id && !projectAudience(row.project_id).includes(cur.user_id)) row.project_id = cur.project_id;
+    if (table === 'projects') {
+      // Progetto condiviso: un membro cambia solo le colonne del Kanban.
+      if (!canAccessProject(userId, cur.id)) return false;
+      for (const c of cols) if (c !== 'board' && c !== 'updated_at') row[c] = cur[c];
+    } else {
+      if (!canAccessProject(userId, cur.project_id)) return false;
+      if (row.project_id !== cur.project_id && !projectAudience(row.project_id).includes(cur.user_id)) row.project_id = cur.project_id;
+    }
   }
   if (!cur && table === 'tasks' && row.project_id && !canAccessProject(userId, row.project_id)) row.project_id = null;
   if (cur && cur.updated_at >= row.updated_at) return false;
@@ -372,6 +383,7 @@ const projectMembers = (pid) => db.prepare(`SELECT u.id, u.username, u.display_n
 function stripUser(r) {
   const { user_id, rev, ...rest } = r;
   if (typeof rest.place === 'string') { try { rest.place = JSON.parse(rest.place); } catch { rest.place = null; } }
+  if (typeof rest.board === 'string') rest.board = Board.clean(rest.board);
   return rest;
 }
 

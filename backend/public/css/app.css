@@ -144,7 +144,7 @@ svg.i{ width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; 
 /* Kanban, dentro un progetto */
 .board{ display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 8px; align-items: flex-start; min-height: 100%; max-width: 1200px; margin: 0 auto; }
 .col{ flex: 0 0 min(270px, 78vw); scroll-snap-align: start; background: var(--surface-sunken); border-radius: 12px; padding: 12px 10px; display: flex; flex-direction: column; gap: 8px; }
-@media (min-width: 1000px){ .col{ flex: 1 1 0; } }
+@media (min-width: 1000px){ .col{ flex: 1 1 220px; min-width: 220px; } }
 .col.over{ outline: 2px dashed var(--accent); outline-offset: -2px; }
 .colHead{ display: flex; align-items: center; justify-content: space-between; padding: 0 4px; }
 .colHead h2{ margin: 0; display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: var(--kick); }
@@ -152,6 +152,21 @@ svg.i{ width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; 
 .colHead h2 i.st-doing{ background: var(--accent); }
 .colHead h2 i.st-done{ background: var(--auror-fern); }
 .count{ font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.colHead{ gap: 6px; }
+.colHead h2{ flex: 1; min-width: 0; }
+.colHead .cn{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.count.full{ color: var(--danger); }
+.colEdit{ width: 36px; height: 36px; margin: -8px -6px -8px 0; flex: none; border: 0; border-radius: 8px; background: transparent; color: var(--text-muted); display: inline-flex; align-items: center; justify-content: center; }
+.colEdit:hover{ background: var(--surface-raised); color: var(--text); }
+.colAuto{ display: flex; align-items: flex-start; gap: 6px; border: 0; border-radius: 8px; padding: 6px 8px; text-align: left; font-size: 12px; line-height: 1.35; color: var(--text-secondary); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.colAuto svg.i{ width: 14px; height: 14px; flex: none; margin-top: 1px; color: var(--accent); }
+.colNew{ flex: 0 0 150px; min-height: 52px; border: 1px dashed var(--border-strong); border-radius: 12px; background: transparent; color: var(--text-muted); font-size: 14px; font-weight: 600; scroll-snap-align: start; }
+.colForm .setGroup{ display: flex; align-items: center; gap: 6px; }
+.colForm .setGroup svg.i{ width: 14px; height: 14px; color: var(--accent); }
+.colForm .seg{ grid-auto-columns: minmax(0, 1fr); }
+.chkRow{ display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; }
+.chkRow input{ width: 20px; height: 20px; accent-color: var(--accent); }
+.colMove{ display: flex; gap: 8px; margin-top: 6px; }
 .card{ text-align: left; border: 1px solid var(--border-soft); background: var(--surface-raised); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 6px; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
 .card:hover{ border-color: var(--border-strong); }
 .card .meta{ font-size: 12px; }
