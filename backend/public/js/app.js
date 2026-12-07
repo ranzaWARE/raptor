@@ -351,6 +351,73 @@
     return html + '</div>';
   }
 
+  // ── PC largo: menu a sinistra e calendario a destra ────────
+  // Da 1280 px la schermata ha tre colonne: menu con le sezioni e i progetti,
+  // l'elenco al centro, il mese a destra con i task di ogni giorno. Si
+  // trascinano i task su un giorno, su «Senza data» o su un progetto.
+  const deskMq = matchMedia('(min-width: 1280px)');
+  const desk = () => deskMq.matches;
+  function renderRail() {
+    const d = today(), t0 = M.today();
+    const navTab = ui.tab === 'progetto' ? 'progetti' : ui.tab;
+    const item = (tab, icon, label, n) => `<button class="railItem" data-tab="${tab}" aria-current="${navTab === tab && ui.tab !== 'progetto' ? 'page' : 'false'}">${ic(icon)}<span>${label}</span>${n ? `<span class="n">${n}</span>` : ''}</button>`;
+    const projs = projectList().map((p) => {
+      const n = open().filter((t) => inProject(t, p.id) && !isSub(t)).length;
+      const on = ui.tab === 'progetto' && ui.project === p.id;
+      return `<button class="railItem proj" data-proj="${esc(p.id)}" data-drop="proj:${p.id === 'none' ? '' : esc(p.id)}" aria-current="${on ? 'page' : 'false'}"><i class="pdot" style="background:${esc(p.color)}"></i><span>${esc(p.name)}</span>${n ? `<span class="n">${n}</span>` : ''}</button>`;
+    }).join('');
+    $('#rail').innerHTML = `<div class="railHead">${rap('aspetta', 'railRap')}<b>Raptor</b></div>
+      <nav class="railNav" aria-label="Sezioni">
+        ${item('oggi', 'sun', 'Oggi', d.late.length + d.todayAll.length)}
+        ${item('prossimi', 'cal', 'Prossimi', open().filter((t) => t.due_date && t.due_date > t0).length)}
+        ${item('progetti', 'folder', 'Progetti', 0)}
+      </nav>
+      <div class="railSec"><span>Progetti</span><button class="railAdd" data-act="projects" aria-label="Gestisci progetti">${ic('plus')}</button></div>
+      <div class="railProj">${projs || '<p class="railHint">Nessun progetto</p>'}</div>
+      <div class="railFoot">
+        <button class="railItem" data-act="cmd">${ic('term')}<span>Comandi</span><kbd>Ctrl K</kbd></button>
+        <button class="railItem" data-act="settings">${ic('gear')}<span>Impostazioni</span></button>
+      </div>`;
+  }
+  let paneMax = 3;
+  function renderPane() {
+    const now = new Date();
+    const { y, m } = ui.pane || { y: now.getFullYear(), m: now.getMonth() };
+    const lead = (new Date(y, m, 1).getDay() + 6) % 7;
+    const weeks = Math.ceil((lead + new Date(y, m + 1, 0).getDate()) / 7);
+    const t0 = M.today();
+    // Quanti task stanno in una casella: dipende dall'altezza della finestra.
+    paneMax = Math.max(1, Math.floor(((window.innerHeight - 250) / weeks - 30) / 22));
+    const byDay = new Map();
+    for (const t of S.tasks()) {
+      if (!t.due_date || !listed(t)) continue;
+      const a = byDay.get(t.due_date) || [];
+      a.push(t);
+      byDay.set(t.due_date, a);
+    }
+    let cells = '';
+    for (let i = 0; i < weeks * 7; i++) {
+      const d = new Date(y, m, 1 - lead + i), s = M.ymd(d);
+      const all = (byDay.get(s) || []).sort((a, b) => (a.status === 'done') - (b.status === 'done') || byDue(a, b));
+      const cut = all.length > paneMax ? paneMax - 1 : paneMax;
+      const cls = ['cpCell', d.getMonth() !== m && 'out', s === t0 && 'today', s < t0 && 'past', d.getDay() % 6 === 0 && 'we', ui.tab === 'prossimi' && ui.sel === s && 'sel'].filter(Boolean).join(' ');
+      cells += `<div class="${cls}" data-drop="date:${s}">
+        <div class="cpTop"><button class="cpNum" data-goday="${s}" aria-label="${esc(cap(longDate(s)))}">${d.getDate()}</button><button class="cpAdd" data-new-date="${s}" aria-label="Nuovo task ${esc(longDate(s))}">${ic('plus')}</button></div>
+        ${all.slice(0, cut).map((t) => `<button class="cpTask ${t.status === 'done' ? 'done' : ''} ${isLate(t) ? 'late' : ''}" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${t.due_time ? `<span class="tm">${esc(t.due_time)}</span>` : ''}${esc(t.title || 'Senza titolo')}</button>`).join('')}
+        ${all.length > cut ? `<button class="cpMore" data-goday="${s}">+${all.length - cut} altri</button>` : ''}
+      </div>`;
+    }
+    const nodate = open().filter((t) => !t.due_date && !isSub(t)).sort(byDue);
+    $('#calPane').innerHTML = `<div class="cpHead"><h2>${MESI[m]} <span>${y}</span></h2>
+        <div class="cpNav"><button class="btn sm" data-act="paneToday">Oggi</button><button class="iconBtn" data-act="panePrev" aria-label="Mese precedente">${ic('left')}</button><button class="iconBtn" data-act="paneNext" aria-label="Mese successivo">${ic('right')}</button></div></div>
+      <div class="cpDays" aria-hidden="true"><span>Lun</span><span>Mar</span><span>Mer</span><span>Gio</span><span>Ven</span><span>Sab</span><span>Dom</span></div>
+      <div class="cpGrid" style="grid-template-rows: repeat(${weeks}, minmax(0, 1fr))">${cells}</div>
+      <div class="cpTray" data-drop="date:"><div class="cpTrayHead">Senza data · ${nodate.length}<small>trascina su un giorno per pianificare</small></div>
+        <div class="cpTrayList">${nodate.slice(0, 24).map((t) => `<button class="cpTask" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${esc(t.title || 'Senza titolo')}</button>`).join('') || '<span class="railHint">Tutto ha una data</span>'}</div></div>`;
+  }
+  let paneTimer = null;
+  window.addEventListener('resize', () => { clearTimeout(paneTimer); paneTimer = setTimeout(() => { if (desk()) renderPane(); }, 150); });
+
   // ── Ricerca ─────────────────────────────────────────────────
   // Parole chiave della ricerca: si combinano tra loro e con il testo.
   //   #progetto  !1 !2 !3  ritardo  oggi  domani  settimana  «senza data»
@@ -427,7 +494,7 @@
     }
     const heading = { oggi: 'Oggi', prossimi: 'Prossimi', progetti: 'Progetti' }[ui.tab];
     let right = '';
-    if (ui.tab === 'prossimi') right = seg('cal', [['week', 'Settimana'], ['month', 'Mese']], ui.cal);
+    if (ui.tab === 'prossimi' && !desk()) right = seg('cal', [['week', 'Settimana'], ['month', 'Mese']], ui.cal);
     const d = ui.tab === 'oggi' ? today() : null;
     if (d && d.late.length + d.todayAll.length) {
       right = `<button class="resident ${ui.mood === 'roar' ? 'roar' : ''}" data-act="intro" aria-label="Raptor: rivedi l'ingresso"><span class="idle">${rap('aspetta')}</span><span class="loud">${rap('ruggisce')}</span></button>`;
@@ -437,13 +504,13 @@
       const pct = d.total ? Math.round(d.done.length / d.total * 100) : 0;
       h += `<button class="progress" data-act="stats" aria-label="${d.done.length} di ${d.total} fatti oggi: apri la tua settimana"><span>${d.done.length} di ${d.total} fatti</span><div class="track" role="progressbar" aria-label="Fatti oggi" aria-valuemin="0" aria-valuemax="${d.total}" aria-valuenow="${d.done.length}"><i style="width:${pct}%"></i></div>${ic('chart', 'pchart')}</button>`;
     }
-    if (ui.tab === 'prossimi') h += ui.cal === 'month' ? monthHtml() : weekHtml();
+    if (ui.tab === 'prossimi') h += ui.cal === 'month' && !desk() ? monthHtml() : weekHtml();
     return h;
   }
   function kickHtml() {
     if (ui.tab === 'progetto') return `<button class="back" data-act="back">${ic('left')}Progetti</button>`;
     const txt = ui.tab === 'oggi' ? cap(longDate(M.today()))
-      : ui.tab === 'prossimi' ? (ui.cal === 'month' ? 'Il calendario' : 'I prossimi 7 giorni')
+      : ui.tab === 'prossimi' ? (ui.cal === 'month' && !desk() ? 'Il calendario' : 'I prossimi 7 giorni')
       : `${S.projects().length} progetti · ${open().length} task aperti`;
     return `<i class="amber"></i>${esc(txt)}`;
   }
@@ -478,6 +545,8 @@
     const p = ui.tab === 'progetto' ? currentProject() : null;
     $('#quick').placeholder = p ? `Nuovo task in ${p.name}…` : ui.tab === 'prossimi' && ui.sel ? `Nuovo task ${relDate(ui.sel).toLowerCase()}…` : 'Scrivi un task: domani alle 9 chiama Mario';
     $('#settingsDot').hidden = !needsAttention();
+    document.body.classList.toggle('wideBoard', ui.tab === 'progetto' && ui.projView === 'kanban');
+    if (desk()) { renderRail(); renderPane(); }
     paintSel();
   }
   function syncHtml() {
@@ -551,6 +620,14 @@
     if (a === 'allDays') { ui.sel = null; render(); }
     if (a === 'back') go('progetti');
     if (a === 'projects') openProjects();
+    if (a === 'cmd') openCmd();
+    if (a === 'settings') openSettings();
+    if (a === 'paneToday' || a === 'panePrev' || a === 'paneNext') {
+      const now = new Date(), cur = ui.pane || { y: now.getFullYear(), m: now.getMonth() };
+      const d = a === 'paneToday' ? now : new Date(cur.y, cur.m + (a === 'paneNext' ? 1 : -1), 1);
+      ui.pane = { y: d.getFullYear(), m: d.getMonth() };
+      renderPane();
+    }
     if (a === 'colNew') addColumn(ui.project);
     if (a === 'compose') openTask(null, composeDefaults());
     if (a === 'intro') playIntro();
@@ -763,7 +840,16 @@
       if (v === 'done') maybeUndo(S.toggleDone(id));
       else S.saveTask({ id, status: v });
     }
-    if (kind === 'date' && v !== t.due_date) { S.saveTask({ id, due_date: v }); toast(`Spostato a ${relDate(v)}`); }
+    if (kind === 'date' && (v || null) !== (t.due_date || null)) {
+      const prev = { id, due_date: t.due_date, due_time: t.due_time };
+      S.saveTask({ id, due_date: v || null, due_time: v ? t.due_time : null });
+      toast(v ? `Spostato a ${relDate(v).toLowerCase()}` : 'Data tolta', 'Annulla', () => S.saveTask(prev));
+    }
+    if (kind === 'proj' && (v || null) !== (t.project_id || null)) {
+      const prev = { id, project_id: t.project_id };
+      S.saveTask({ id, project_id: v || null });
+      toast(`In ${S.project(v)?.name || 'nessun progetto'}`, 'Annulla', () => S.saveTask(prev));
+    }
   }
 
   // ── Kanban: spostare tra colonne, regole automatiche ───────
@@ -1034,6 +1120,7 @@
   // ── Pannello del task ───────────────────────────────────────
   const sheet = $('#taskSheet');
   const wideMq = matchMedia('(min-width: 1100px)');
+  deskMq.addEventListener('change', () => render());
   const wide = () => wideMq.matches;
   const modalOpen = () => [...document.querySelectorAll('dialog[open]')].some((d) => d.matches(':modal'));
   // Nella vista a due colonne il task aperto resta evidenziato nell'elenco.

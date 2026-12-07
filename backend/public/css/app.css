@@ -568,3 +568,85 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
   .selActs{ gap: 3px; }
   .selActs button{ flex: 1 1 0; min-width: 0; padding: 4px 1px; font-size: 10.5px; }
 }
+
+/* ── PC largo: menu, elenco, calendario ────────────────── */
+.rail, .calPane{ display: none; }
+@media (min-width: 1280px){
+  :root{ --railW: clamp(200px, 15vw, 240px); --midW: clamp(430px, 33vw, 600px); --calW: calc(100vw - var(--railW) - var(--midW)); }
+  .app{ display: grid; grid-template-columns: var(--railW) var(--midW) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: "rail top cal" "rail main cal" "rail dock cal"; }
+  body.wideBoard .app{ grid-template-columns: var(--railW) minmax(0, 1fr) 0; }
+  body.wideBoard .top > *{ max-width: none; }
+  body.wideBoard .calPane{ display: none; }
+  .top{ grid-area: top; }
+  .main{ grid-area: main; padding-bottom: 24px; }
+  .dock{ grid-area: dock; position: static; padding: 6px 16px 16px; background: none; }
+  .tabs{ display: none; }
+  body.split .app{ padding-right: 0; }
+  body.split .dock, body.split .tabs{ right: auto; }
+  dialog.sheet.task[open]:not(:modal){ width: min(var(--calW), 620px); max-width: 620px; }
+  .toast{ left: calc(var(--railW) + var(--midW) / 2); bottom: 96px; }
+  body.selecting .toast{ bottom: 150px; }
+  body.wideBoard .toast{ left: calc(var(--railW) + (100vw - var(--railW)) / 2); }
+
+  /* Menu */
+  .rail{ grid-area: rail; display: flex; flex-direction: column; gap: 4px; min-height: 0; padding: 16px 12px; background: var(--surface-raised); border-right: 1px solid var(--border-soft); overflow-y: auto; }
+  .railHead{ display: flex; align-items: center; gap: 10px; padding: 4px 8px 14px; }
+  .railHead b{ font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
+  .railRap{ width: 52px; height: auto; }
+  .railItem{ display: flex; align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; color: var(--text-secondary); font-size: 15px; font-weight: 500; text-align: left; }
+  .railItem span:not(.n){ flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .railItem:hover{ background: var(--surface-sunken); color: var(--text); }
+  .railItem[aria-current="page"]{ background: var(--accent-soft); color: var(--text); font-weight: 700; box-shadow: inset 3px 0 0 var(--accent); }
+  .railItem svg.i{ width: 19px; height: 19px; color: var(--text-muted); }
+  .railItem[aria-current="page"] svg.i{ color: var(--accent); }
+  .railItem .n{ font-size: 12px; font-weight: 600; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .railItem kbd{ font-size: 11px; padding: 1px 5px; min-width: 0; }
+  .railItem .pdot{ width: 10px; height: 10px; border-radius: 3px; flex: none; margin: 0 4px; }
+  .railItem.over{ outline: 2px dashed var(--accent); outline-offset: -2px; }
+  .railSec{ display: flex; align-items: center; justify-content: space-between; margin: 18px 10px 4px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--kick); }
+  .railAdd{ width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: var(--text-muted); display: flex; align-items: center; justify-content: center; }
+  .railAdd:hover{ background: var(--surface-sunken); }
+  .railAdd svg.i{ width: 16px; height: 16px; }
+  .railProj{ display: flex; flex-direction: column; gap: 2px; }
+  .railHint{ margin: 4px 10px; font-size: 13px; color: var(--text-muted); }
+  .railFoot{ margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border-soft); display: flex; flex-direction: column; gap: 2px; }
+
+  /* Calendario */
+  .calPane{ grid-area: cal; display: flex; flex-direction: column; min-height: 0; padding: 16px 16px 12px; background: var(--surface-raised); border-left: 1px solid var(--border-soft); }
+  .cpHead{ display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 2px 12px; }
+  .cpHead h2{ margin: 0; font-size: 24px; font-weight: 300; letter-spacing: -.02em; text-transform: capitalize; }
+  .cpHead h2 span{ color: var(--text-muted); }
+  .cpNav{ display: flex; gap: 6px; align-items: center; }
+  .cpNav .iconBtn{ width: 38px; height: 38px; }
+  .cpNav .btn.sm{ min-height: 38px; }
+  .cpDays{ display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); padding-bottom: 6px; }
+  .cpDays span{ font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); padding-left: 6px; }
+  .cpGrid{ flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--border-soft); border: 1px solid var(--border-soft); border-radius: 12px; overflow: hidden; }
+  .cpCell{ container-type: inline-size; background: var(--surface-raised); padding: 4px 4px 6px; display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 0; overflow: hidden; }
+  .cpCell.we, .cpCell.out{ background: color-mix(in srgb, var(--surface-sunken) 55%, var(--surface-raised)); }
+  .cpCell.out .cpNum{ color: var(--text-muted); opacity: .6; }
+  .cpCell.over{ outline: 2px dashed var(--accent); outline-offset: -2px; background: var(--accent-soft); }
+  .cpCell.sel{ box-shadow: inset 0 0 0 2px var(--accent); }
+  .cpTop{ display: flex; align-items: center; justify-content: space-between; min-height: 24px; }
+  .cpNum{ min-width: 26px; height: 24px; padding: 0 6px; border: 0; border-radius: 7px; background: transparent; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+  .cpNum:hover{ background: var(--surface-sunken); }
+  .cpCell.today .cpNum{ background: var(--accent); color: var(--text-on-accent); }
+  .cpAdd{ width: 22px; height: 22px; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); display: flex; align-items: center; justify-content: center; opacity: 0; }
+  .cpCell:hover .cpAdd{ opacity: 1; }
+  .cpAdd:hover{ background: var(--surface-sunken); color: var(--text); }
+  .cpAdd svg.i{ width: 14px; height: 14px; }
+  .cpTask{ display: block; width: 100%; min-height: 20px; padding: 2px 6px 2px 7px; border: 0; border-radius: 5px; background: color-mix(in srgb, var(--c) 16%, var(--surface-raised)); box-shadow: inset 3px 0 0 var(--c); font-size: 12px; line-height: 16px; font-weight: 500; color: var(--text); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: grab; user-select: none; flex: none; }
+  .cpTask:hover{ background: color-mix(in srgb, var(--c) 26%, var(--surface-raised)); }
+  .cpTask .tm{ font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; margin-right: 4px; color: var(--text-muted); }
+  @container (max-width: 120px){ .cpTask .tm{ display: none; } }
+  .cpTask.done{ opacity: .5; text-decoration: line-through; }
+  .cpTask.late{ box-shadow: inset 3px 0 0 var(--danger); color: var(--danger); }
+  .cpMore{ border: 0; background: transparent; padding: 0 6px; font-size: 11.5px; font-weight: 600; color: var(--text-muted); text-align: left; min-height: 18px; }
+  .cpMore:hover{ color: var(--text); }
+  .cpTray{ flex: none; margin-top: 12px; padding: 10px; border: 1px dashed var(--border-strong); border-radius: 12px; max-height: 136px; display: flex; flex-direction: column; gap: 8px; }
+  .cpTray.over{ border-color: var(--accent); background: var(--accent-soft); }
+  .cpTrayHead{ font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--kick); display: flex; align-items: baseline; gap: 10px; }
+  .cpTrayHead small{ text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--text-muted); }
+  .cpTrayList{ display: flex; flex-wrap: wrap; gap: 6px; overflow-y: auto; min-height: 0; }
+  .cpTrayList .cpTask{ width: auto; max-width: 220px; }
+}
