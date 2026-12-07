@@ -13,8 +13,10 @@
 <script>
   (function () {
     var t = localStorage.getItem('raptor.theme') || 'auto';
-    if (t === 'auto') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    if (t === 'auto') t = (window.RaptorNative && RaptorNative.isNight ? RaptorNative.isNight() : matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
     document.documentElement.dataset.theme = t;
+    var z = localStorage.getItem('raptor.zoom');
+    if (z && z !== '1') document.documentElement.style.zoom = z;
   })();
 </script>
 </head>
@@ -24,6 +26,7 @@
     <div class="topRow">
       <div class="kick" id="kick"></div>
       <div class="actions">
+        <button class="iconBtn" id="btnCmd" aria-label="Barra comandi (Ctrl+K)" title="Barra comandi (Ctrl+K)"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7 9 3 3-3 3M12.5 15H17"/></svg></button>
         <button class="iconBtn" id="btnSearch" aria-label="Cerca" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
         <button class="iconBtn" id="btnSettings" aria-label="Impostazioni"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span class="dot" id="settingsDot" hidden></span></button>
       </div>
@@ -37,6 +40,7 @@
   <div class="dock">
     <div class="pomoBar" id="pomoBar" hidden role="timer" aria-live="off"></div>
     <div class="qParsed" id="qParsed" hidden aria-live="polite"></div>
+    <div class="selBar" id="selBar" hidden role="toolbar" aria-label="Azioni sui task selezionati"></div>
     <form class="composer" id="composer" autocomplete="off">
       <label class="sr" for="quick">Nuovo task</label>
       <input id="quick" class="qInput" placeholder="Scrivi un task: domani alle 9 chiama Mario" maxlength="500" enterkeyhint="send" autocomplete="off">

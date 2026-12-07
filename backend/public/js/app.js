@@ -36,16 +36,38 @@
     undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
     more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
     bolt: '<path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H13z"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    later: '<rect x="3" y="5" width="13" height="14" rx="2"/><path d="M3 9h13M7 3v4M12 3v4"/><path d="M15 15h7m-3-3 3 3-3 3"/>',
+    cal: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+    folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>',
+    flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+    trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
+    moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+    term: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7 9 3 3-3 3M12.5 15H17"/>',
+    hand: '<path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5a6.5 6.5 0 0 1-6.5 6.5h-.6a6 6 0 0 1-4.6-2.2L4 15.6a1.5 1.5 0 0 1 2.2-2L9 16"/>',
   };
   const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`;
   const checkSvg = '<span><svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg></span>';
 
   // Raptor, la mascotte: una GIF per tema, il CSS mostra quella giusta.
+  // Vibrazione breve per i gesti: nell'app passa dal telefono.
+  const buzz = (ms = 10) => {
+    if (localStorage.getItem('raptor.haptics') === 'off') return;
+    try { if (S.native?.vibrate) S.native.vibrate(ms); else navigator.vibrate?.(ms); } catch {}
+  };
+  // Dimensione del testo = zoom della pagina: i gesti convertono i pixel del dito.
+  const zoom = () => parseFloat(document.documentElement.style.zoom) || 1;
   const rap = (pose, cls = '') => `<img class="px rd ${cls}" src="img/raptor/raptor-${pose}-scuro.gif" alt="" aria-hidden="true"><img class="px rl ${cls}" src="img/raptor/raptor-${pose}-chiaro.gif" alt="" aria-hidden="true">`;
+
+  // Stato vuoto: Raptor e una riga su cosa fare.
+  const emptyHtml = (pose, title, text) => `<div class="empty">${rap(pose, 'emptyRap')}<b>${title}</b>${text}</div>`;
 
   // ── Stato dell'interfaccia ──────────────────────────────────
   const TABS = ['oggi', 'prossimi', 'progetti', 'progetto'];
   const ui = {
+    showNoDate: localStorage.getItem('raptor.noDate') === '1',
     tab: TABS.includes(localStorage.getItem('raptor.tab')) ? localStorage.getItem('raptor.tab') : 'oggi',
     project: localStorage.getItem('raptor.openProject') || null,   // id, o 'none' per i task senza progetto
     projView: localStorage.getItem('raptor.projView') === 'list' ? 'list' : 'kanban',
@@ -149,11 +171,18 @@
   }
   // Priorità: un bordo colorato a sinistra (rosso alta, ambra media, blu bassa).
   const prioCls = (t) => (t.priority && t.status !== 'done' ? 'prio' + t.priority : '');
+  // Nella vista Oggi: un tocco per rimandare a domani (o per fare oggi un task senza data).
+  function quickBtn(t, opts) {
+    const k = opts && opts.quick;
+    if (!k || t.status === 'done') return '';
+    const l = k === 'today' ? 'Fai oggi' : 'Rimanda a domani';
+    return `<button class="qk" data-quick="${k}:${t.id}" aria-label="${l}: ${esc(t.title)}" title="${l}">${ic(k === 'today' ? 'sun' : 'later')}</button>`;
+  }
   function rowHtml(t, opts) {
     const done = t.status === 'done';
     return `<div class="row ${done ? 'done' : ''} ${prioCls(t)}" style="--c:${esc(color(t))}">
       <button class="check" data-toggle="${t.id}" aria-pressed="${done}" aria-label="${done ? 'Segna da fare' : 'Segna come fatto'}: ${esc(t.title)}">${checkSvg}</button>
-      <button class="open" data-open="${t.id}" data-drag="${t.id}"><span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, opts)}</button>
+      <button class="open" data-open="${t.id}" data-drag="${t.id}"><span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, opts)}</button>${quickBtn(t, opts)}
     </div>`;
   }
   const section = (label, items, opts = {}) => items.length ? `<section>
@@ -170,7 +199,7 @@
     const d = today();
     let html = '<div class="list">';
     const movable = d.late.filter((t) => t.due_date < M.today());
-    html += section('In ritardo', d.late, { cls: 'late', action: movable.length ? '<button class="secAct" data-act="lateToToday">Sposta a oggi</button>' : '' });
+    html += section('In ritardo', d.late, { cls: 'late', meta: { quick: 'tomorrow' }, action: movable.length ? '<button class="secAct" data-act="lateToToday">Sposta a oggi</button>' : '' });
     if (d.next) {
       const t = d.next;
       html += `<section><h2 class="secTitle"><i class="amber"></i>Adesso</h2>
@@ -182,8 +211,13 @@
           <button class="check" data-toggle="${t.id}" aria-pressed="false" aria-label="Segna come fatto: ${esc(t.title)}">${checkSvg}</button>
         </div></section>`;
     }
-    html += section(d.next || d.late.length ? 'Poi oggi' : 'Oggi', d.rest, { cls: 'amber', meta: { date: false } });
+    html += section(d.next || d.late.length ? 'Poi oggi' : 'Oggi', d.rest, { cls: 'amber', meta: { date: false, quick: 'tomorrow' } });
     if (!d.late.length && !d.todayAll.length) html += clearHtml(d.done.length > 0);
+    const nodate = open().filter((t) => !t.due_date && !isSub(t)).sort(byDue);
+    if (nodate.length) {
+      html += `<section><h2 class="secTitle muted"><i></i><button data-act="toggleNoDate" aria-expanded="${ui.showNoDate}">Senza data · ${nodate.length} <span class="more">${ui.showNoDate ? 'Nascondi' : 'Mostra'}</span></button></h2>
+        ${ui.showNoDate ? `<div class="rows">${nodate.map((t) => rowHtml(t, { quick: 'today' })).join('')}</div>` : ''}</section>`;
+    }
     html += doneSection(d.done);
     return html + '</div>';
   }
@@ -217,7 +251,7 @@
     const days = [...new Set(future.map((t) => t.due_date))];
     for (const d of days) html += section(esc(dayLabel(d)), future.filter((t) => t.due_date === d), { cls: d === M.addDays(t0, 1) ? 'amber' : '', meta: { date: false }, count: false });
     html += section('Senza data', open().filter((t) => !t.due_date).sort(byDue), { cls: 'muted' });
-    if (!days.length && !open().some((t) => !t.due_date)) html += '<div class="empty"><b>Niente in arrivo</b>Scrivi un task qui sotto: «venerdì alle 9 riunione».</div>';
+    if (!days.length && !open().some((t) => !t.due_date)) html += emptyHtml('aspetta', 'Niente in arrivo', 'Scrivi un task qui sotto: «venerdì alle 9 riunione».');
     return html + '</div>';
   }
   function dotsFor(s) {
@@ -268,7 +302,7 @@
         <span class="txt"><b>${esc(p.name)}</b><small>${mine.length - doing} da fare${doing ? ' · ' + doing + ' in corso' : ''}${S.project(p.id)?.owner ? ' · di ' + esc(S.project(p.id).owner) : S.project(p.id)?.members ? ' · condiviso' : ''}</small><small>${line}</small></span>
         <span class="num">${mine.length}</span>${ic('right')}</button>`;
     }).join('');
-    return `<div class="list">${cards || '<div class="empty"><b>Nessun progetto</b>I progetti raggruppano i task: lavoro, casa, un cliente.</div>'}
+    return `<div class="list">${cards || emptyHtml('aspetta', 'Nessun progetto', 'I progetti raggruppano i task: lavoro, casa, un cliente.')}
       <button class="addCol" data-act="projects">+ Nuovo progetto</button>
       <p class="note">Il Kanban è dentro ogni progetto: è lì che serve, per il lavoro a fasi.</p></div>`;
   }
@@ -309,7 +343,7 @@
     html += section('Oggi', o.filter((t) => t.due_date === t0 && !isLate(t)).sort(byDue), { cls: 'amber', meta: { date: false, project: false } });
     html += section('Prossimi giorni', o.filter((t) => t.due_date > t0).sort(byDue), { meta: { project: false } });
     html += section('Senza data', o.filter((t) => !t.due_date).sort(byDue), { cls: 'muted', meta: { project: false } });
-    if (!o.length) html += '<div class="empty"><b>Niente da fare</b>Scrivi un task qui sotto: finisce in questo progetto.</div>';
+    if (!o.length) html += emptyHtml('dorme', 'Niente da fare', 'Scrivi un task qui sotto: finisce in questo progetto.');
     if (done.length) {
       html += `<section><h2 class="secTitle muted"><i></i><button data-act="toggleDone" aria-expanded="${ui.showDone}">Fatti · ${done.length} <span class="more">${ui.showDone ? 'Nascondi' : 'Mostra'}</span></button></h2>
         ${ui.showDone ? `<div class="rows">${done.map((t) => rowHtml(t, { project: false })).join('')}</div>` : ''}</section>`;
@@ -349,7 +383,7 @@
     const ok = searchFilter(ui.q);
     const hits = S.tasks().filter(ok)
       .sort((a, b) => (a.status === 'done') - (b.status === 'done') || byDue(a, b)).slice(0, 200);
-    return `<div class="list">${section('Risultati', hits) || '<div class="empty"><b>Nessun task trovato</b>Prova con un\'altra parola o togli un filtro.</div>'}</div>`;
+    return `<div class="list">${section('Risultati', hits) || emptyHtml('frena', 'Nessun task trovato', 'Prova con un\'altra parola o togli un filtro.')}</div>`;
   }
 
   // Filtri rapidi e ricerche salvate (su questo dispositivo), sotto la lente.
@@ -415,7 +449,12 @@
   }
 
   // ── Render ──────────────────────────────────────────────────
+  // Durante uno swipe o un trascinamento non si ridisegna (una sincronizzazione
+  // in arrivo toglierebbe la riga dal dito): lo si fa appena finito.
+  let renderLater = false;
   function render() {
+    if ((sw.row && sw.on) || drag.active) { renderLater = true; return; }
+    renderLater = false;
     kidIndex = null;
     if (ui.tab === 'progetto' && !currentProject()) ui.tab = 'progetti';
     if (sheet.open && editing) paintSubs();
@@ -439,6 +478,7 @@
     const p = ui.tab === 'progetto' ? currentProject() : null;
     $('#quick').placeholder = p ? `Nuovo task in ${p.name}…` : ui.tab === 'prossimi' && ui.sel ? `Nuovo task ${relDate(ui.sel).toLowerCase()}…` : 'Scrivi un task: domani alle 9 chiama Mario';
     $('#settingsDot').hidden = !needsAttention();
+    paintSel();
   }
   function syncHtml() {
     if (!S.hasServer()) return '';
@@ -456,6 +496,7 @@
   }
 
   function go(tab, extra = {}) {
+    sel.clear();
     Object.assign(ui, { tab, showDone: false }, extra);
     save('raptor.tab', tab);
     if (ui.project) save('raptor.openProject', ui.project);
@@ -472,6 +513,7 @@
   }
   function toggle(id) {
     const before = S.task(id);
+    buzz(8);
     if (before && before.status !== 'done') roar();
     const kids = S.children(id).map((k) => ({ id: k.id, status: k.status }));
     const r = S.toggleDone(id);
@@ -481,8 +523,12 @@
   // ── Eventi principali ───────────────────────────────────────
   document.addEventListener('click', (e) => {
     if (drag.justDropped) return;
-    const t = e.target.closest('[data-toggle],[data-open],[data-tab],[data-proj],[data-act],[data-day],[data-goday],[data-cal],[data-projview],[data-new-status],[data-new-date],[data-new-col],[data-coledit]');
+    // Selezione multipla: con task selezionati (o Ctrl/⌘) un tocco seleziona.
+    const pk = e.target.closest('#main [data-open], #main [data-toggle]');
+    if (pk && (sel.size || ((e.ctrlKey || e.metaKey) && !S.isApp))) { e.preventDefault(); return pick(pk.dataset.open || pk.dataset.toggle); }
+    const t = e.target.closest('[data-quick],[data-toggle],[data-open],[data-tab],[data-proj],[data-act],[data-day],[data-goday],[data-cal],[data-projview],[data-new-status],[data-new-date],[data-new-col],[data-coledit]');
     if (!t || t.closest('dialog') || t.closest('#intro')) return;
+    if (t.dataset.quick) { const [k, id] = t.dataset.quick.split(':'); return quickDate(id, k); }
     if (t.dataset.toggle) return toggle(t.dataset.toggle);
     if (t.dataset.open) return openTask(S.task(t.dataset.open));
     if (t.dataset.tab) { if (ui.q) closeSearch(); return go(t.dataset.tab, t.dataset.tab === 'prossimi' ? {} : { sel: null }); }
@@ -500,6 +546,7 @@
     if (t.dataset.newDate) return openTask(null, { due_date: t.dataset.newDate });
     const a = t.dataset.act;
     if (a === 'toggleDone') { ui.showDone = !ui.showDone; render(); }
+    if (a === 'toggleNoDate') { ui.showNoDate = !ui.showNoDate; save('raptor.noDate', ui.showNoDate ? '1' : '0'); render(); }
     if (a === 'calPrev' || a === 'calNext') { const d = new Date(ui.month.y, ui.month.m + (a === 'calNext' ? 1 : -1), 1); ui.month = { y: d.getFullYear(), m: d.getMonth() }; render(); }
     if (a === 'allDays') { ui.sel = null; render(); }
     if (a === 'back') go('progetti');
@@ -519,7 +566,8 @@
     if (!t) return;
     const undoKids = () => { for (const k of kids) if (S.task(k.id) && S.task(k.id).status !== k.status) S.saveTask(k); };
     if (t.status === 'done') toast(`Fatto: ${t.title}`, 'Annulla', () => { S.saveTask({ id: t.id, status: was === 'doing' ? 'doing' : 'todo' }); undoKids(); });
-    else if (t.repeat !== 'none' && t.due_date) toast(`Prossima volta: ${relDate(t.due_date)}`);
+    else if (t.repeat !== 'none' && t.due_date && was !== 'done') toast(`Prossima volta: ${relDate(t.due_date)}`);
+    else if (was === 'done') toast(`Di nuovo da fare: ${t.title}`, 'Annulla', () => { S.toggleDone(t.id); undoKids(); });
   }
 
   function composeDefaults() {
@@ -642,7 +690,7 @@
   document.addEventListener('pointerdown', (e) => {
     const el = e.target.closest('[data-drag]');
     if (!el || e.button > 0) return;
-    Object.assign(drag, { el, id: el.dataset.drag, x: e.clientX, y: e.clientY, active: false, pointerType: e.pointerType });
+    Object.assign(drag, { el, id: el.dataset.drag, x: e.clientX, y: e.clientY, active: false, pointerType: e.pointerType, moved: 0 });
     if (e.pointerType !== 'mouse') drag.timer = setTimeout(() => beginDrag(e.clientX, e.clientY), 350);
   });
   document.addEventListener('pointermove', (e) => {
@@ -662,10 +710,12 @@
     if (drag.active) {
       const target = drag.over;
       const id = drag.id;
+      // Pressione lunga senza spostarsi: seleziona il task.
+      const still = drag.pointerType !== 'mouse' && drag.moved < 16;
       endDrag();
       drag.justDropped = true;
       setTimeout(() => { drag.justDropped = false; }, 80);
-      if (target) dropOn(id, target.dataset.drop);
+      if (target) { buzz(12); dropOn(id, target.dataset.drop); } else if (still) pick(id, true);
     } else cancelDrag();
   });
   document.addEventListener('pointercancel', () => { if (drag.el) { drag.active ? endDrag() : cancelDrag(); } });
@@ -677,20 +727,21 @@
     const r = drag.el.getBoundingClientRect();
     const g = drag.el.cloneNode(true);
     g.classList.add('dragGhost');
-    g.style.width = Math.min(r.width, 300) + 'px';
-    g.style.left = x - 20 + 'px';
-    g.style.top = y - 20 + 'px';
+    g.style.width = Math.min(r.width / zoom(), 300) + 'px';
+    g.style.left = x / zoom() - 20 + 'px';
+    g.style.top = y / zoom() - 20 + 'px';
     document.body.appendChild(g);
     drag.ghost = g;
     drag.el.classList.add('dragging');
-    navigator.vibrate?.(15);
+    buzz(15);
     moveDrag(x, y);
   }
   function moveDrag(x, y) {
-    drag.ghost.style.left = x - 20 + 'px';
-    drag.ghost.style.top = y - 20 + 'px';
+    drag.ghost.style.left = x / zoom() - 20 + 'px';
+    drag.ghost.style.top = y / zoom() - 20 + 'px';
+    drag.moved = Math.max(drag.moved || 0, Math.hypot(x - drag.x, y - drag.y));
     const under = document.elementFromPoint(x, y)?.closest('[data-drop]') || null;
-    if (under !== drag.over) { drag.over?.classList.remove('over'); under?.classList.add('over'); drag.over = under; }
+    if (under !== drag.over) { drag.over?.classList.remove('over'); under?.classList.add('over'); drag.over = under; if (under) buzz(5); }
     const main = $('#main');
     const r = main.getBoundingClientRect();
     if (y > r.bottom - 50) main.scrollTop += 12; else if (y < r.top + 40) main.scrollTop -= 12;
@@ -700,6 +751,7 @@
     drag.el?.classList.remove('dragging');
     drag.over?.classList.remove('over');
     Object.assign(drag, { el: null, ghost: null, active: false, over: null });
+    if (renderLater) render();
   }
   function cancelDrag() { clearTimeout(drag.timer); drag.el = null; }
   function dropOn(id, target) {
@@ -727,6 +779,7 @@
     if (!c) return null;
     const from = B.colOf(t, list);
     if (from && from.id === c.id && !opts.force) return null;
+    if (!opts.quiet) buzz(12);
     const prev = Object.fromEntries(SNAP.map((k) => [k, t[k] ?? null]));
     const kidsPrev = S.children(id).map((k) => ({ id: k.id, status: k.status }));
     const patch = B.entryPatch(t, c, M.today());
@@ -889,7 +942,7 @@
   const sw = { row: null, id: null, x: 0, y: 0, dx: 0, on: false, bg: null };
   const swLimit = (row) => Math.min(110, row.offsetWidth * 0.3);
   document.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse' || sw.bg) return;
+    if (e.pointerType === 'mouse' || sw.bg || sel.size) return;
     const row = e.target.closest('.list .row');
     if (!row || row.closest('dialog')) return;
     const id = row.querySelector('[data-toggle]')?.dataset.toggle;
@@ -911,7 +964,7 @@
   }
   document.addEventListener('pointermove', (e) => {
     if (!sw.row || drag.active) return;
-    const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+    const dx = (e.clientX - sw.x) / zoom(), dy = (e.clientY - sw.y) / zoom();
     if (!sw.on) {
       if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { sw.row = null; return; }
       if (Math.abs(dx) < 14 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
@@ -927,7 +980,7 @@
     bg.style.setProperty('--p', Math.min(1, Math.abs(dx) / lim).toFixed(3));
     bg.classList.toggle('r', dx > 0);
     bg.classList.toggle('l', dx < 0);
-    if (far !== bg.classList.contains('far')) { bg.classList.toggle('far', far); if (far) navigator.vibrate?.(8); }
+    if (far !== bg.classList.contains('far')) { bg.classList.toggle('far', far); if (far) buzz(8); }
   });
   function endSwipe(apply) {
     const { row, id, dx, on, bg } = sw;
@@ -942,6 +995,7 @@
       row.parentElement?.classList.remove('swHost');
       row.classList.remove('swiping', 'swBack');
       row.style.removeProperty('--sx');
+      if (renderLater) render();
     };
     row.classList.add('swBack');
     if (go && dx > 0) {
@@ -1237,15 +1291,18 @@
   for (const b of $$('[data-close]', sheet)) b.addEventListener('click', () => sheet.close());
   sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
   sheet.addEventListener('close', () => { document.body.classList.remove('split'); markSel(null); });
-  $('#fDelete').addEventListener('click', () => {
-    if (!editing) return;
-    const id = editing.id;
+  function deleteWithUndo(id) {
     const kids = S.children(id).map((k) => k.id);
     S.deleteTask(id);
-    sheet.close();
     toast(kids.length ? `Task eliminato con ${kids.length} sottotask` : 'Task eliminato', 'Annulla', () => {
       for (const x of [id, ...kids]) { const t = S.task(x); if (t) S.saveTask({ ...t, deleted: 0 }); }
     });
+  }
+  $('#fDelete').addEventListener('click', () => {
+    if (!editing) return;
+    const id = editing.id;
+    sheet.close();
+    deleteWithUndo(id);
   });
   // «#spesa» senza un progetto con quel nome: lo crea.
   function newProjectFromText() {
@@ -1501,10 +1558,16 @@
 
     html += grp('Aspetto');
     // Aspetto
-    html += `<div class="setRow"><div class="txt"><b>Tema</b></div><div class="seg" role="group" aria-label="Tema" id="themeSeg">
+    html += `<div class="setRow"><div class="txt"><b>Tema</b><small>Automatico segue il tema scuro del ${S.isApp ? 'telefono' : 'sistema'}.</small></div><div class="seg" role="group" aria-label="Tema" id="themeSeg">
       ${[['auto', 'Automatico'], ['light', 'Chiaro'], ['dark', 'Scuro']].map(([v, l]) => `<button data-theme-v="${v}" aria-pressed="${theme === v}">${l}</button>`).join('')}</div></div>`;
     html += `<div class="setRow"><div class="txt"><b>Raptor all'apertura</b><small>Entra correndo, ruggisce e ti saluta.</small></div><div class="seg" role="group" aria-label="Raptor all'apertura" id="introSeg">
       ${[['on', 'Sì'], ['off', 'No']].map(([v, l]) => `<button data-intro-v="${v}" aria-pressed="${(localStorage.getItem('raptor.intro') || 'on') === v}">${l}</button>`).join('')}</div></div>`;
+    const zv = localStorage.getItem('raptor.zoom') || '1';
+    html += `<div class="setRow"><div class="txt"><b>Dimensione del testo</b></div><div class="seg" role="group" aria-label="Dimensione del testo" id="zoomSeg">
+      ${[['0.9', 'Piccolo'], ['1', 'Normale'], ['1.12', 'Grande'], ['1.25', 'Più grande']].map(([v, l]) => `<button data-zoom-v="${v}" aria-pressed="${zv === v}">${l}</button>`).join('')}</div></div>`;
+    if (S.native?.vibrate || 'vibrate' in navigator) html += `<div class="setRow"><div class="txt"><b>Vibrazione</b><small>Un piccolo colpo negli swipe, nel trascinamento e nella selezione.</small></div><div class="seg" role="group" aria-label="Vibrazione" id="hapSeg">
+      ${[['on', 'Sì'], ['off', 'No']].map(([v, l]) => `<button data-hap-v="${v}" aria-pressed="${(localStorage.getItem('raptor.haptics') || 'on') === v}">${l}</button>`).join('')}</div></div>`;
+    html += `<div class="setRow"><div class="txt"><b>Gesti e scorciatoie</b><small>Swipe, pressione lunga, barra comandi.</small></div><button class="btn sm" data-s="tips">Rivedi</button></div>`;
     html += grp('Organizza');
     html += `<div class="setRow"><div class="txt"><b>Progetti</b><small>${S.projects().length} ${S.projects().length === 1 ? 'progetto' : 'progetti'}</small></div><button class="btn sm" data-s="projects">Gestisci</button></div>`;
     html += `<div class="setRow"><div class="txt"><b>La tua settimana</b><small>Task fatti, giorni di fila, pomodori.</small></div><button class="btn sm" data-s="stats">Apri</button></div>`;
@@ -1533,6 +1596,10 @@
     body.onclick = async (e) => {
       const tb = e.target.closest('[data-theme-v]');
       if (tb) { setTheme(tb.dataset.themeV); setSeg2($('#themeSeg', body), tb.dataset.themeV); return; }
+      const zb = e.target.closest('[data-zoom-v]');
+      if (zb) { setZoom(zb.dataset.zoomV); for (const x of $$('[data-zoom-v]', body)) x.setAttribute('aria-pressed', String(x === zb)); return; }
+      const hb = e.target.closest('[data-hap-v]');
+      if (hb) { localStorage.setItem('raptor.haptics', hb.dataset.hapV); for (const x of $$('[data-hap-v]', body)) x.setAttribute('aria-pressed', String(x === hb)); buzz(15); return; }
       const iv = e.target.closest('[data-intro-v]');
       if (iv) { localStorage.setItem('raptor.intro', iv.dataset.introV); for (const x of $$('[data-intro-v]', body)) x.setAttribute('aria-pressed', String(x === iv)); return; }
       const rd = e.target.closest('[data-revoke]');
@@ -1543,6 +1610,7 @@
       try {
         if (s === 'logout') { await S.api('/api/logout', { body: {} }); S.resetLocal(); location.href = '/login.html'; }
         if (s === 'syncNow') { await S.sync(); openSettings(); }
+        if (s === 'tips') { side.close(); openTips(); }
         if (s === 'unlink' && confirm('Scollegare il server? I task restano sul telefono.')) { S.setServer(null); openSettings(); }
         if (s === 'pushOn') { await enablePush(); openSettings(); toast('Notifiche attivate'); }
         if (s === 'pushOff') { await disablePush(); openSettings(); }
@@ -1572,9 +1640,15 @@
     };
   }
   function setSeg2(el, v) { for (const b of $$('button', el)) b.setAttribute('aria-pressed', String(b.dataset.themeV === v)); }
+  const systemDark = () => (S.native?.isNight ? !!S.native.isNight() : matchMedia('(prefers-color-scheme: dark)').matches);
+  window.raptorNight = () => { if ((localStorage.getItem('raptor.theme') || 'auto') === 'auto') setTheme('auto'); };
+  function setZoom(v) {
+    localStorage.setItem('raptor.zoom', v);
+    document.documentElement.style.zoom = v === '1' ? '' : v;
+  }
   function setTheme(v) {
     localStorage.setItem('raptor.theme', v);
-    const t = v === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : v;
+    const t = v === 'auto' ? (systemDark() ? 'dark' : 'light') : v;
     document.documentElement.dataset.theme = t;
     S.native?.setTheme?.(t);
   }
@@ -2017,7 +2091,7 @@
   }
 
   // ── Scorciatoie da tastiera (web) ───────────────────────────
-  const KEYS = [['N', 'Scrivi nella barra (Invio aggiunge, Esc pulisce)'], ['/', 'Cerca'], ['1 2 3', 'Oggi, Prossimi, Progetti'], ['S', 'Statistiche della settimana'],
+  const KEYS = [['Ctrl K', 'Barra comandi: cerca, crea, sposta'], ['Ctrl clic', 'Seleziona più task'], ['N', 'Scrivi nella barra (Invio aggiunge, Esc pulisce)'], ['/', 'Cerca'], ['1 2 3', 'Oggi, Prossimi, Progetti'], ['S', 'Statistiche della settimana'],
     ['P', 'Ferma o riprendi il pomodoro'], ['G', 'Vai a oggi nel calendario'], ['Esc', 'Chiudi pannello o ricerca'], ['Ctrl Invio', 'Salva il task'], ['?', 'Questo aiuto']];
   function openKeys() {
     const body = $('#sideBody');
@@ -2026,6 +2100,8 @@
     if (!side.open) side.showModal();
   }
   document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); if (cmdk.open) cmdk.close(); else openCmd(); return; }
+    if (e.key === 'Escape' && sel.size && !modalOpen()) { e.preventDefault(); clearSel(); return; }
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && sheet.open) { e.preventDefault(); form.requestSubmit(); return; }
     const el = e.target;
     const typing = el.closest && (el.closest('input,textarea,select,[contenteditable]'));
@@ -2048,6 +2124,240 @@
     if (ui.q && k !== '/' && k !== 'f') closeSearch();
     act();
   });
+
+  // ── Rimanda / fai oggi con un tocco ─────────────────────────
+  function quickDate(id, k) {
+    const t = S.task(id);
+    if (!t) return;
+    const prev = { id, due_date: t.due_date, due_time: t.due_time };
+    S.saveTask({ id, due_date: k === 'today' ? M.today() : M.addDays(M.today(), 1) });
+    buzz(8);
+    toast(k === 'today' ? `Per oggi: ${t.title}` : `Rimandato a domani: ${t.title}`, 'Annulla', () => S.saveTask(prev));
+  }
+  function setFields(t, fields, msg) {
+    const prev = { id: t.id };
+    for (const k of Object.keys(fields)) prev[k] = t[k] ?? null;
+    S.saveTask({ id: t.id, ...fields });
+    toast(msg, 'Annulla', () => S.saveTask(prev));
+  }
+
+  // ── Selezione multipla ──────────────────────────────────────
+  // Si entra tenendo premuto un task (senza trascinarlo), con Ctrl/⌘+clic o
+  // dalla barra comandi. Le azioni valgono per tutti i selezionati, con Annulla.
+  const sel = new Set();
+  const SEL_ACTS = [['done', 'check', 'Fatto'], ['today', 'sun', 'Oggi'], ['tomorrow', 'later', 'Domani'], ['date', 'cal', 'Data'],
+    ['project', 'folder', 'Progetto'], ['prio', 'flag', 'Priorità'], ['delete', 'trash', 'Elimina']];
+  $('#selBar').innerHTML = `<div class="selTop"><button type="button" class="iconBtn" data-sel="close" aria-label="Esci dalla selezione">${ic('close')}</button><b id="selN" aria-live="polite"></b><button type="button" class="selAll" data-sel="all">Tutti</button></div>
+    <div class="selActs">${SEL_ACTS.map(([k, i, l]) => `<button type="button" data-sel="${k}" class="${k === 'delete' ? 'danger' : ''}">${ic(i)}<span>${l}</span></button>`).join('')}</div>`;
+  function pick(id, on) {
+    if (!S.task(id)) return;
+    const was = sel.size;
+    if (on === undefined ? sel.has(id) : !on) sel.delete(id); else sel.add(id);
+    if (!was && sel.size) buzz(15);
+    paintSel();
+  }
+  function clearSel() { sel.clear(); paintSel(); }
+  function paintSel() {
+    for (const id of [...sel]) { const t = S.task(id); if (!t || t.deleted) sel.delete(id); }
+    document.body.classList.toggle('selecting', sel.size > 0);
+    for (const el of $$('#main [data-open]')) (el.closest('.row, .card, .hero') || el).classList.toggle('picked', sel.has(el.dataset.open));
+    $('#selBar').hidden = !sel.size;
+    $('#selN').textContent = sel.size === 1 ? '1 selezionato' : `${sel.size} selezionati`;
+  }
+  // Prima dell'azione si fotografano i task (e i sottotask): Annulla li rimette.
+  function bulk(label, fn) {
+    const list = [...sel].map((id) => S.task(id)).filter((t) => t && !t.deleted);
+    if (!list.length) return;
+    const ids = new Set(list.map((t) => t.id));
+    for (const t of list) for (const k of S.children(t.id)) ids.add(k.id);
+    const snap = [...ids].map((id) => ({ ...S.task(id) }));
+    for (const t of list) fn(t);
+    clearSel();
+    buzz(12);
+    toast(`${list.length === 1 ? '1 task' : list.length + ' task'}: ${label}`, 'Annulla', () => { for (const t of snap) S.saveTask(t); });
+  }
+  function pickSheet(title, opts, onDate) {
+    const body = $('#sideBody');
+    body.oninput = null;
+    body.onchange = onDate ? (e) => { if (e.target.id === 'pkDate' && e.target.value) { side.close(); onDate(e.target.value); } } : null;
+    body.innerHTML = head(title) + `<div class="pickList">${opts.map((o, i) => `<button type="button" class="btn" data-pk="${i}">${o.dot ? `<i class="pdot big" style="background:${esc(o.dot)}"></i>` : ''}<span>${esc(o.label)}</span>${o.sub ? `<small>${esc(o.sub)}</small>` : ''}</button>`).join('')}</div>
+      ${onDate ? '<label class="field pickDate"><span>Un altro giorno</span><input class="inp" type="date" id="pkDate"></label>' : ''}`;
+    body.onclick = (e) => { const b = e.target.closest('[data-pk]'); if (b) { side.close(); opts[Number(b.dataset.pk)].run(); } };
+    if (!side.open) side.showModal();
+  }
+  const dateLabel = (d) => (d ? relDate(d).toLowerCase() : 'senza data');
+  const dateOpts = (fn) => [[M.today(), 'Oggi'], [M.addDays(M.today(), 1), 'Domani'], [nextMonday(), 'Lunedì'], [M.addDays(M.today(), 7), 'Tra una settimana'], [null, 'Senza data']]
+    .map(([d, l]) => ({ label: l, sub: d ? cap(longDate(d)) : 'Toglie la scadenza', run: () => fn(d) }));
+  const projOpts = (fn) => [{ id: null, name: 'Nessun progetto', color: NO_PROJECT }, ...S.projects()].map((p) => ({ label: p.name, dot: p.color, run: () => fn(p) }));
+  const prioOpts = (fn) => [[1, 'Alta'], [2, 'Media'], [3, 'Bassa'], [0, 'Nessuna']].map(([n, l]) => ({ label: l, dot: n ? M.PRIORITY_COLOR?.[n] : null, run: () => fn(n, l) }));
+  const setDue = (t, d) => S.saveTask({ id: t.id, due_date: d, due_time: d ? t.due_time : null });
+  $('#selBar').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-sel]');
+    if (!b) return;
+    const k = b.dataset.sel;
+    if (k === 'close') return clearSel();
+    if (k === 'all') { for (const el of $$('#main [data-open]')) sel.add(el.dataset.open); return paintSel(); }
+    if (k === 'done') { roar(); return bulk('fatti', (t) => { if (t.status !== 'done') S.toggleDone(t.id); }); }
+    if (k === 'today') return bulk('per oggi', (t) => setDue(t, M.today()));
+    if (k === 'tomorrow') return bulk('a domani', (t) => setDue(t, M.addDays(M.today(), 1)));
+    if (k === 'date') return pickSheet('Data', dateOpts((d) => bulk(dateLabel(d), (t) => setDue(t, d))), (d) => bulk(dateLabel(d), (t) => setDue(t, d)));
+    if (k === 'project') return pickSheet('Sposta in', projOpts((p) => bulk(`in ${p.name}`, (t) => S.saveTask({ id: t.id, project_id: p.id }))));
+    if (k === 'prio') return pickSheet('Priorità', prioOpts((n, l) => bulk(`priorità ${l.toLowerCase()}`, (t) => S.saveTask({ id: t.id, priority: n }))));
+    if (k === 'delete') return bulk('eliminati', (t) => S.deleteTask(t.id));
+  });
+
+  // ── Barra comandi (Ctrl+K o il tasto >_) ────────────────────
+  // Cerca task e comandi; se non trova, crea il task scritto. Invio o Tab su
+  // un task mostrano cosa farne: aprirlo, chiuderlo, cambiare data o progetto.
+  const cmdk = document.createElement('dialog');
+  cmdk.className = 'cmdk';
+  cmdk.setAttribute('aria-label', 'Barra comandi');
+  cmdk.innerHTML = `<div class="cmdIn">${ic('search')}<label class="sr" for="cmdQ">Cerca o scrivi</label><input id="cmdQ" autocomplete="off" enterkeyhint="go" spellcheck="false"><button type="button" class="cmdEsc" data-cmd-close aria-label="Chiudi">Esc</button></div>
+    <div class="cmdCtx" id="cmdCtx" hidden></div><div class="cmdList" id="cmdList" role="listbox" aria-label="Risultati"></div>
+    <div class="cmdFoot"><kbd>↑</kbd><kbd>↓</kbd> scegli · <kbd>Invio</kbd> esegui · <kbd>Tab</kbd> azioni sul task · <kbd>Esc</kbd> chiudi</div>`;
+  document.body.appendChild(cmdk);
+  const cq = $('#cmdQ');
+  let cmdTask = null, cmdItems = [], cmdAt = 0;
+  function openCmd() {
+    if (sheet.open && sheet.matches(':modal')) return;
+    cmdTask = null; cq.value = ''; cmdAt = 0;
+    paintCmd();
+    if (!cmdk.open) cmdk.showModal();
+    cq.focus();
+  }
+  function cmdCommands() {
+    return [
+      { label: 'Nuovo task', hint: 'N', icon: 'plus', run: () => openTask(null, composeDefaults()) },
+      { label: 'Vai a Oggi', hint: '1', icon: 'sun', run: () => go('oggi', { sel: null }) },
+      { label: 'Vai a Prossimi', hint: '2', icon: 'cal', run: () => go('prossimi') },
+      { label: 'Vai a Progetti', hint: '3', icon: 'folder', run: () => go('progetti', { sel: null }) },
+      ...S.projects().map((p) => ({ label: `Apri ${p.name}`, dot: p.color, run: () => go('progetto', { project: p.id }) })),
+      { label: 'Seleziona più task', icon: 'subs', run: () => { const f = $('#main [data-open]'); if (f) pick(f.dataset.open, true); else toast('Nessun task qui'); } },
+      { label: 'Cerca nei task', hint: '/', icon: 'search', run: () => $('#btnSearch').click() },
+      { label: 'La tua settimana', hint: 'S', icon: 'chart', run: openStats },
+      { label: 'Impostazioni', icon: 'gear', run: openSettings },
+      { label: 'Tema scuro', icon: 'moon', run: () => setTheme('dark') },
+      { label: 'Tema chiaro', icon: 'sun', run: () => setTheme('light') },
+      { label: 'Tema automatico', icon: 'moon', run: () => setTheme('auto') },
+      { label: 'Gesti e scorciatoie', hint: '?', icon: 'hand', run: () => openTips() },
+      ...(S.hasServer() ? [{ label: 'Sincronizza ora', icon: 'repeat', run: () => S.sync().then(() => toast('Sincronizzato')).catch((e) => toast(e.message)) }] : []),
+    ].map((c) => ({ ...c, group: 'Comandi' }));
+  }
+  function taskActions(t) {
+    const pr = (n, l) => ({ label: `Priorità ${l}`, icon: 'flag', run: () => setFields(t, { priority: n }, `Priorità ${l}: ${t.title}`) });
+    return [
+      { label: 'Apri', icon: 'notes', run: () => openTask(S.task(t.id)) },
+      { label: t.status === 'done' ? 'Segna da fare' : 'Segna come fatto', icon: 'check', run: () => toggle(t.id) },
+      { label: 'Per oggi', icon: 'sun', run: () => quickDate(t.id, 'today') },
+      { label: 'Rimanda a domani', icon: 'later', run: () => quickDate(t.id, 'tomorrow') },
+      { label: 'Rimanda a lunedì', icon: 'later', run: () => setFields(t, { due_date: nextMonday() }, `Rimandato a lunedì: ${t.title}`) },
+      { label: 'Togli la data', icon: 'cal', run: () => setFields(t, { due_date: null, due_time: null }, `Senza data: ${t.title}`) },
+      pr(1, 'alta'), pr(2, 'media'), pr(3, 'bassa'), { ...pr(0, 'nessuna'), label: 'Nessuna priorità' },
+      ...[{ id: null, name: 'Nessun progetto', color: NO_PROJECT }, ...S.projects()].filter((p) => (p.id || null) !== (t.project_id || null))
+        .map((p) => ({ label: `Sposta in ${p.name}`, dot: p.color, run: () => setFields(t, { project_id: p.id }, `In ${p.name}: ${t.title}`) })),
+      { label: 'Seleziona', icon: 'subs', run: () => pick(t.id, true) },
+      { label: 'Elimina', icon: 'trash', danger: true, run: () => deleteWithUndo(t.id) },
+    ].map((c) => ({ ...c, group: 'Azioni' }));
+  }
+  function paintCmd() {
+    const q = cq.value.trim(), f = fold(q);
+    let items;
+    if (cmdTask) {
+      const t = S.task(cmdTask) || {};
+      $('#cmdCtx').hidden = false;
+      $('#cmdCtx').innerHTML = `<button type="button" data-cmd-back aria-label="Indietro">${ic('left')}</button><span>${esc(t.title || 'Senza titolo')}</span>`;
+      cq.placeholder = 'Cosa ne faccio?';
+      items = taskActions(t).filter((a) => !f || fold(a.label).includes(f));
+    } else {
+      $('#cmdCtx').hidden = true;
+      cq.placeholder = 'Cerca un task o un comando, oppure scrivi un task nuovo';
+      const ok = q ? searchFilter(q) : null;
+      const pool = q ? S.tasks().filter((t) => ok(t)).sort((a, b) => (a.status === 'done') - (b.status === 'done') || byDue(a, b))
+        : [...today().late, ...today().todayAll];
+      const tasks = pool.slice(0, q ? 7 : 5).map((t) => {
+        const p = S.project(t.project_id);
+        const sub = [p ? p.name : '', t.due_date ? relDate(t.due_date) + (t.due_time ? ' ' + t.due_time : '') : '', t.status === 'done' ? 'fatto' : ''].filter(Boolean).join(' · ');
+        return { label: t.title || 'Senza titolo', sub, icon: t.status === 'done' ? 'check' : 'notes', task: t.id, group: q ? 'Task' : 'Oggi' };
+      });
+      const cmds = cmdCommands().filter((c) => !f || fold(c.label).includes(f)).slice(0, q ? 6 : 8);
+      const create = q ? [{ label: `Crea «${q}»`, sub: 'Nuovo task: data, ora, #progetto e !priorità si leggono dal testo', icon: 'plus', group: 'Nuovo', run: () => { $('#quick').value = q; qKeep = []; quickSave(); } }] : [];
+      items = tasks.length || cmds.length ? [...tasks, ...cmds, ...create] : create;
+    }
+    cmdItems = items;
+    cmdAt = Math.max(0, Math.min(cmdAt, items.length - 1));
+    let grp = '';
+    $('#cmdList').innerHTML = items.map((it, i) => {
+      const head = it.group !== grp ? `<div class="cmdGrp">${esc((grp = it.group))}</div>` : '';
+      return head + `<button type="button" class="cmdItem ${i === cmdAt ? 'on' : ''} ${it.danger ? 'danger' : ''}" data-ci="${i}" role="option" aria-selected="${i === cmdAt}">
+        ${it.dot ? `<i class="pdot" style="background:${esc(it.dot)}"></i>` : ic(it.icon || 'right')}<span class="cl">${esc(it.label)}${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span>${it.hint ? `<kbd>${esc(it.hint)}</kbd>` : it.task ? ic('right', 'go') : ''}</button>`;
+    }).join('') || '<p class="cmdNone">Scrivi per cercare o creare un task</p>';
+    $('#cmdList .on')?.scrollIntoView({ block: 'nearest' });
+  }
+  function runCmd(i) {
+    const it = cmdItems[i];
+    if (!it) return;
+    if (it.task) return enterTask(it.task);
+    cmdk.close();
+    it.run();
+  }
+  function enterTask(id) { cmdTask = id; cmdAt = 0; cq.value = ''; paintCmd(); cq.focus(); }
+  cq.addEventListener('input', () => { cmdAt = 0; paintCmd(); });
+  cmdk.addEventListener('keydown', (e) => {
+    const n = cmdItems.length;
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && n) { e.preventDefault(); cmdAt = (cmdAt + (e.key === 'ArrowDown' ? 1 : -1) + n) % n; paintCmd(); }
+    else if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); runCmd(cmdAt); }
+    else if (e.key === 'Tab' && cmdItems[cmdAt]?.task) { e.preventDefault(); enterTask(cmdItems[cmdAt].task); }
+    else if ((e.key === 'Escape' || (e.key === 'Backspace' && !cq.value)) && cmdTask) { e.preventDefault(); cmdTask = null; cq.value = ''; paintCmd(); }
+  });
+  cmdk.addEventListener('click', (e) => {
+    if (e.target === cmdk || e.target.closest('[data-cmd-close]')) return cmdk.close();
+    if (e.target.closest('[data-cmd-back]')) { cmdTask = null; paintCmd(); return cq.focus(); }
+    const b = e.target.closest('[data-ci]');
+    if (b) runCmd(Number(b.dataset.ci));
+  });
+  $('#btnCmd').addEventListener('click', openCmd);
+
+  // ── Guida breve ai gesti (primo avvio, poi dalle impostazioni) ─
+  const TIPS = [
+    { demo: 'r', title: 'Scorri a destra', text: 'Il task è fatto. Se ti sbagli, tocca Annulla nel messaggio in basso.' },
+    { demo: 'l', title: 'Scorri a sinistra', text: 'Lo rimandi: tra un\'ora, stasera, domani o lunedì.' },
+    { demo: 'hold', title: 'Tieni premuto', text: 'Selezioni più task e li chiudi o sposti insieme. Se invece trascini, lo porti su un giorno o in un\'altra colonna del Kanban.' },
+    { demo: 'type', title: 'Scrivi come parli', text: 'Data, ora, #progetto e !priorità li capisce da solo.' },
+    { demo: 'cmd', title: 'Barra comandi', text: 'Ctrl+K oppure il tasto in alto: cerchi, crei e sposti i task al volo.' },
+  ];
+  const tipsDlg = document.createElement('dialog');
+  tipsDlg.className = 'tips';
+  tipsDlg.setAttribute('aria-label', 'Come si usa Raptor');
+  document.body.appendChild(tipsDlg);
+  function tipDemo(k) {
+    const row = (txt) => `<div class="dCard"><span class="dChk"></span>${txt}</div>`;
+    if (k === 'r') return `<div class="dRow"><div class="dBg ok">${ic('check')}<b>Fatto</b></div>${row('Chiama fornitore')}</div>`;
+    if (k === 'l') return `<div class="dRow"><div class="dBg later"><b>Rimanda</b>${ic('clock')}</div>${row('Manda il preventivo')}</div>`;
+    if (k === 'hold') return `<div class="dRow">${row('Ordina toner')}<span class="dFinger"></span></div><div class="dRow">${row('Rinnova licenze')}</div>`;
+    if (k === 'type') return `<div class="dType"><span class="dTxt">domani alle 9 chiama Rossi #lavoro !1</span></div><div class="dChips"><span>${ic('cal')}Domani 09:00</span><span>${ic('folder')}Lavoro</span><span>${ic('flag')}Alta</span></div>`;
+    return `<div class="dCmd"><div class="dCmdIn">${ic('search')}rimanda</div><div class="dCmdOn">${ic('later')}Rimanda a domani</div><div>${ic('later')}Rimanda a lunedì</div></div>`;
+  }
+  function openTips() {
+    localStorage.setItem('raptor.tips', '2');
+    const list = S.isApp ? TIPS.filter((x) => x.demo !== 'cmd') : TIPS;
+    let i = 0;
+    const draw = () => {
+      const t = list[i], last = i === list.length - 1;
+      tipsDlg.innerHTML = `<div class="tipDemo d-${t.demo}" aria-hidden="true">${tipDemo(t.demo)}</div>
+        <h2>${t.title}</h2><p>${t.text}</p>
+        <div class="tipDots" aria-hidden="true">${list.map((_, j) => `<i class="${j === i ? 'on' : ''}"></i>`).join('')}</div>
+        <div class="tipBtns"><button type="button" class="btn" data-tip="${i ? 'prev' : 'skip'}">${i ? 'Indietro' : 'Salta'}</button><button type="button" class="btn primary" data-tip="next">${last ? 'Inizia' : 'Avanti'}</button></div>`;
+    };
+    tipsDlg.onclick = (e) => {
+      const b = e.target.closest('[data-tip]');
+      if (!b) return;
+      if (b.dataset.tip === 'skip' || (b.dataset.tip === 'next' && i === list.length - 1)) return tipsDlg.close();
+      i += b.dataset.tip === 'next' ? 1 : -1;
+      draw();
+    };
+    draw();
+    if (!tipsDlg.open) tipsDlg.showModal();
+  }
 
   // ── Toast ───────────────────────────────────────────────────
   let toastTimer = null;
@@ -2142,6 +2452,10 @@
     render();
     if (S.native?.takeCompose?.()) setTimeout(() => window.raptorCompose(), 50);
     else if (introOn()) playIntro();
+    if (localStorage.getItem('raptor.tips') !== '2') setTimeout(function wait(n = 0) {
+      if (!$('#intro').hidden || document.querySelector('dialog[open]')) { if (n < 20) setTimeout(() => wait(n + 1), 600); return; }
+      openTips();
+    }, introOn() ? 4000 : 1200);
     if (window.raptorPendingCompose) { window.raptorPendingCompose = false; window.raptorCompose(); }
     setInterval(localReminders, 15000);
     setInterval(pomoTick, 1000);
@@ -2155,6 +2469,7 @@
     window.raptorBack = () => {
       const open = [...document.querySelectorAll('dialog[open]')].pop();
       if (open) { open.close(); return true; }
+      if (sel.size) { clearSel(); return true; }
       if ($('#searchBox').classList.contains('on')) { $('#btnSearch').click(); return true; }
       if (ui.tab === 'progetto') { go('progetti'); return true; }
       if (ui.tab !== 'oggi') { go('oggi'); return true; }

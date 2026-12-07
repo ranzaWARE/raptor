@@ -8,11 +8,15 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.location.LocationManager
@@ -246,6 +250,24 @@ class MainActivity : ComponentActivity() {
         return JSONObject().put("notifications", notif).put("exactAlarms", Reminders.canExact(this)).put("fullScreen", full)
     }
 
+    /** Tema scuro del telefono: serve al tema «Automatico» della pagina. */
+    fun isNight() = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::web.isInitialized) web.evaluateJavascript("window.raptorNight && window.raptorNight(${isNight()})", null)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun vibrator(): Vibrator = if (Build.VERSION.SDK_INT >= 31) (getSystemService(VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+        else getSystemService(VIBRATOR_SERVICE) as Vibrator
+
+    /** Vibrazione breve per i gesti (swipe, trascinamento, selezione). */
+    fun buzz(ms: Long) {
+        val v = vibrator()
+        if (v.hasVibrator()) v.vibrate(VibrationEffect.createOneShot(ms.coerceIn(1L, 200L), VibrationEffect.DEFAULT_AMPLITUDE))
+    }
+
     fun applyTheme(theme: String) {
         val dark = theme == "dark"
         window.decorView.setBackgroundColor(Color.parseColor(if (dark) "#15191F" else "#F3F5F7"))
@@ -331,6 +353,12 @@ class Bridge(activity: MainActivity) {
 
     @JavascriptInterface
     fun setTheme(theme: String) = ui { it.applyTheme(theme) }
+
+    @JavascriptInterface
+    fun isNight(): Boolean = ref.get()?.isNight() ?: false
+
+    @JavascriptInterface
+    fun vibrate(ms: Int) = ui { it.buzz(ms.toLong()) }
 
     @JavascriptInterface
     fun setWidget(json: String) = Widget.save(ctx, json)
