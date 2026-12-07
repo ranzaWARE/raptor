@@ -24,7 +24,6 @@
     <div class="topRow">
       <div class="kick" id="kick"></div>
       <div class="actions">
-        <button class="iconBtn" id="btnStats" aria-label="La tua settimana"><svg class="i" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></button>
         <button class="iconBtn" id="btnSearch" aria-label="Cerca" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
         <button class="iconBtn" id="btnSettings" aria-label="Impostazioni"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span class="dot" id="settingsDot" hidden></span></button>
       </div>
@@ -37,7 +36,14 @@
 
   <div class="dock">
     <div class="pomoBar" id="pomoBar" hidden role="timer" aria-live="off"></div>
-    <button class="composer" id="composer"><span class="hint" id="composerHint">Scrivi un task: domani alle 9 chiama Mario</span><span class="plus" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span></button>
+    <div class="qParsed" id="qParsed" hidden aria-live="polite"></div>
+    <form class="composer" id="composer" autocomplete="off">
+      <label class="sr" for="quick">Nuovo task</label>
+      <input id="quick" class="qInput" placeholder="Scrivi un task: domani alle 9 chiama Mario" maxlength="500" enterkeyhint="send" autocomplete="off">
+      <button type="button" class="qBtn" id="qMic" aria-label="Detta il task" hidden><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <button type="button" class="qBtn" id="qMore" aria-label="Apri con tutti i dettagli"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h10M4 12h16M4 17h7"/><circle cx="18" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg></button>
+      <button type="submit" class="plus" id="qAdd" aria-label="Aggiungi"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    </form>
   </div>
   <nav class="tabs" aria-label="Sezioni">
     <button data-tab="oggi"><span class="bar"></span><span class="lbl">Oggi</span><span class="n" id="nOggi"></span></button>

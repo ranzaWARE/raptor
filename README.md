@@ -11,7 +11,7 @@
 
 Raptor è un gestore di task self-hosted, alternativa a Todoist.
 Tre schede in basso rispondono a tre domande: **Oggi** (cosa faccio adesso), **Prossimi** (cosa arriva, con settimana o calendario del mese) e **Progetti** (a che punto sono, con il Kanban dentro ogni progetto).
-Si scrive tutto da una sola barra, come si parla. Raptor, la mascotte, ti saluta all'apertura, ruggisce quando chiudi un task e dorme quando hai finito la giornata.
+Si scrive tutto dalla barra in basso, come si parla: Invio e il task c'è. Sul telefono uno swipe a destra lo segna fatto, a sinistra lo rimanda; sul PC il task si apre a destra accanto all'elenco. Raptor, la mascotte, ti saluta all'apertura, ruggisce quando chiudi un task e dorme quando hai finito la giornata.
 Ogni task può avere un **promemoria**: una notifica sul telefono e nel browser, oppure una **sveglia** a schermo intero che suona anche con il telefono in silenzioso.
 
 ## ✨ Cosa sa fare
