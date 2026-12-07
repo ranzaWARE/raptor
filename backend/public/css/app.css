@@ -392,13 +392,25 @@ kbd{ font: inherit; font-size: 12px; font-weight: 600; min-width: 26px; text-ali
 .sync.off, .syncState.off{ color: var(--warn); }
 
 /* ── Swipe sulle righe ─────────────────────────────────── */
-.list .row{ position: relative; overflow: hidden; touch-action: pan-y; }
-.row.swiping > *{ transform: translateX(var(--sx, 0)); background: var(--surface-raised); position: relative; z-index: 1; }
-.row.swiping .check{ border-radius: 8px 0 0 8px; }
-.row.swiping::before{ position: absolute; inset: 0; display: flex; align-items: center; padding: 0 18px; font-size: 14px; font-weight: 700; color: #fff; opacity: .55; transition: opacity .1s; }
-.row.swiping.far::before{ opacity: 1; }
-.row.swR::before{ content: "✓  Fatto"; background: var(--auror-success); justify-content: flex-start; }
-.row.swL::before{ content: "Rimanda  ›"; background: var(--auror-brand-dark); justify-content: flex-end; }
+.list .rows{ position: relative; }
+.list .row{ position: relative; touch-action: pan-y; }
+.rows.swHost{ overflow-x: clip; }
+.row.swiping{ z-index: 1; transform: translateX(var(--sx, 0)); box-shadow: 0 6px 18px rgb(0 0 0 / .18); }
+.row.swiping.prio1, .row.swiping.prio2, .row.swiping.prio3{ box-shadow: inset 4px 0 0 var(--pc), 0 6px 18px rgb(0 0 0 / .18); }
+.row.swBack{ transition: transform .2s cubic-bezier(.2, .8, .2, 1); }
+.swBg{ --sc: var(--success); position: absolute; left: 0; right: 0; border-radius: 10px; pointer-events: none;
+  display: flex; align-items: center; justify-content: space-between; padding: 0 20px;
+  font-size: 14px; font-weight: 700; color: var(--sc); background: color-mix(in srgb, var(--sc) 16%, var(--surface-sunken));
+  transition: background .15s, color .15s; }
+.swBg.l{ --sc: var(--accent); }
+.swBg.far{ background: var(--sc); color: #fff; }
+.swBg.l.far{ color: var(--text-on-accent); }
+.swBg span{ display: flex; align-items: center; gap: 8px; opacity: var(--p, 0); transform: scale(calc(.75 + .25 * var(--p, 0))); transition: transform .15s; }
+.swBg.far span{ transform: scale(1.06); }
+.swBg.r .swLater, .swBg.l .swDo{ visibility: hidden; }
+.swBg svg.i{ width: 22px; height: 22px; stroke-width: 2.6; }
+.swBg b{ opacity: 0; transition: opacity .12s; }
+.swBg.far b{ opacity: 1; }
 .snoozeBig{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
 .snoozeBig .btn{ flex-direction: column; gap: 2px; min-height: 64px; }
 .snoozeBig .btn small{ font-weight: 400; font-size: 12px; color: var(--text-muted); }
@@ -407,8 +419,6 @@ kbd{ font: inherit; font-size: 12px; font-weight: 600; min-width: 26px; text-ali
 .setGroup{ margin: 18px 0 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--kick); }
 .setList > .setGroup:first-child{ margin-top: 4px; }
 .setGroup + .setRow, .setGroup + form, .setGroup + * { border-top: 0; }
-.row.swiping{ padding-right: 0; }
-.row.swiping .open{ padding-right: 12px; }
 
 /* ── Priorità come bordo ───────────────────────────────── */
 .prio1{ --pc: #d64545; } .prio2{ --pc: #d98c00; } .prio3{ --pc: #2f6f9f; }

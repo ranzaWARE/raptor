@@ -30,6 +30,9 @@
     timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2.5h5"/>',
     chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
     subs: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="m3.5 6 1.2 1.2L7 5M3.5 12l1.2 1.2L7 11M3.5 18l1.2 1.2L7 17"/>',
+    check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   };
   const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`;
   const checkSvg = '<span><svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg></span>';
@@ -693,16 +696,32 @@
   }
 
   // ── Swipe sulle righe (dito) ────────────────────────────────
-  // Verso destra: fatto. Verso sinistra: Rimanda. Lo scorrimento verticale
-  // resta della pagina; la pressione lunga resta per trascinare.
-  const sw = { row: null, id: null, x: 0, y: 0, dx: 0, on: false };
+  // Verso destra: fatto. Verso sinistra: Rimanda. La riga scorre tutta intera
+  // sopra uno sfondo della stessa forma, che si colora oltre la soglia.
+  // Lo scorrimento verticale resta della pagina; la pressione lunga resta per trascinare.
+  const sw = { row: null, id: null, x: 0, y: 0, dx: 0, on: false, bg: null };
+  const swLimit = (row) => Math.min(110, row.offsetWidth * 0.3);
   document.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse') return;
+    if (e.pointerType === 'mouse' || sw.bg) return;
     const row = e.target.closest('.list .row');
     if (!row || row.closest('dialog')) return;
     const id = row.querySelector('[data-toggle]')?.dataset.toggle;
-    if (id) Object.assign(sw, { row, id, x: e.clientX, y: e.clientY, dx: 0, on: false });
+    if (id) Object.assign(sw, { row, id, x: e.clientX, y: e.clientY, dx: 0, on: false, bg: null });
   });
+  function startSwipe() {
+    const row = sw.row, host = row.parentElement;
+    const back = row.classList.contains('done');
+    const bg = document.createElement('div');
+    bg.className = 'swBg';
+    bg.setAttribute('aria-hidden', 'true');
+    bg.innerHTML = `<span class="swDo">${ic(back ? 'undo' : 'check')}<b>${back ? 'Da fare' : 'Fatto'}</b></span><span class="swLater"><b>Rimanda</b>${ic('clock')}</span>`;
+    host.classList.add('swHost');
+    bg.style.top = `${row.offsetTop}px`;
+    bg.style.height = `${row.offsetHeight}px`;
+    row.before(bg);
+    row.classList.add('swiping');
+    sw.bg = bg;
+  }
   document.addEventListener('pointermove', (e) => {
     if (!sw.row || drag.active) return;
     const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
@@ -711,27 +730,42 @@
       if (Math.abs(dx) < 14 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
       sw.on = true;
       cancelDrag();
-      sw.row.classList.add('swiping');
+      startSwipe();
     }
     sw.dx = dx;
-    const w = sw.row.offsetWidth;
-    const far = Math.abs(dx) > Math.min(110, w * 0.3);
-    sw.row.style.setProperty('--sx', `${Math.max(-w * 0.6, Math.min(w * 0.6, dx))}px`);
-    sw.row.classList.toggle('swR', dx > 0);
-    sw.row.classList.toggle('swL', dx < 0);
-    if (far !== sw.row.classList.contains('far')) { sw.row.classList.toggle('far', far); if (far) navigator.vibrate?.(8); }
+    const { row, bg } = sw;
+    const w = row.offsetWidth, lim = swLimit(row);
+    const far = Math.abs(dx) > lim;
+    row.style.setProperty('--sx', `${Math.max(-w * 0.75, Math.min(w * 0.75, dx))}px`);
+    bg.style.setProperty('--p', Math.min(1, Math.abs(dx) / lim).toFixed(3));
+    bg.classList.toggle('r', dx > 0);
+    bg.classList.toggle('l', dx < 0);
+    if (far !== bg.classList.contains('far')) { bg.classList.toggle('far', far); if (far) navigator.vibrate?.(8); }
   });
   function endSwipe(apply) {
-    const { row, id, dx, on } = sw;
+    const { row, id, dx, on, bg } = sw;
     sw.row = null;
-    if (!row || !on) return;
-    const far = Math.abs(dx) > Math.min(110, row.offsetWidth * 0.3);
-    row.classList.remove('swiping', 'swR', 'swL', 'far');
-    row.style.removeProperty('--sx');
+    if (!row || !on || !bg) return;
     drag.justDropped = true;
     setTimeout(() => { drag.justDropped = false; }, 80);
-    if (!apply || !far || !S.task(id)) return;
-    if (dx > 0) toggle(id); else openSnooze(S.task(id));
+    const go = apply && Math.abs(dx) > swLimit(row) && S.task(id);
+    const clean = () => {
+      if (sw.bg === bg) sw.bg = null;
+      bg.remove();
+      row.parentElement?.classList.remove('swHost');
+      row.classList.remove('swiping', 'swBack');
+      row.style.removeProperty('--sx');
+    };
+    row.classList.add('swBack');
+    if (go && dx > 0) {
+      // Fatto: la riga esce di lato, poi l'elenco si aggiorna.
+      row.style.setProperty('--sx', `${row.offsetWidth + 16}px`);
+      setTimeout(() => { clean(); toggle(id); }, 170);
+      return;
+    }
+    row.style.setProperty('--sx', '0px');
+    setTimeout(clean, 220);
+    if (go) openSnooze(S.task(id));
   }
   document.addEventListener('pointerup', () => endSwipe(true));
   document.addEventListener('pointercancel', () => endSwipe(false));
