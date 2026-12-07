@@ -7,6 +7,7 @@
   const S = window.RaptorStore;
   const M = window.RaptorModel;
   const B = window.RaptorBoard;
+  const PL = window.RaptorPlan;
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -46,6 +47,8 @@
     gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
     moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
     term: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7 9 3 3-3 3M12.5 15H17"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    gantt: '<path d="M4 4v16h16"/><path d="M7 7h6M10 11h7M8 15h5"/>',
     hand: '<path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5a6.5 6.5 0 0 1-6.5 6.5h-.6a6 6 0 0 1-4.6-2.2L4 15.6a1.5 1.5 0 0 1 2.2-2L9 16"/>',
   };
   const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`;
@@ -70,7 +73,10 @@
     showNoDate: localStorage.getItem('raptor.noDate') === '1',
     tab: TABS.includes(localStorage.getItem('raptor.tab')) ? localStorage.getItem('raptor.tab') : 'oggi',
     project: localStorage.getItem('raptor.openProject') || null,   // id, o 'none' per i task senza progetto
-    projView: localStorage.getItem('raptor.projView') === 'list' ? 'list' : 'kanban',
+    projView: ['list', 'gantt'].includes(localStorage.getItem('raptor.projView')) ? localStorage.getItem('raptor.projView') : 'kanban',
+    gZoom: localStorage.getItem('raptor.gZoom') === 'week' ? 'week' : 'day',
+    gDone: false,
+    gx: null, gy: 0, gKey: null,   // scorrimento del Gantt
     cal: localStorage.getItem('raptor.cal') === 'month' ? 'month' : 'week',
     sel: null,          // giorno scelto in Prossimi (null = tutti)
     month: null,        // {y, m} del calendario
@@ -151,6 +157,8 @@
     const p = S.project(t.project_id);
     const parts = [];
     if (t.priority && t.status !== 'done') parts.push(`<span class="sr">Priorità ${esc(M.PRIORITY_LABEL[t.priority].toLowerCase())}</span>`);
+    const bl = blockedBy(t);
+    if (bl.length) parts.push(`<span class="blk" title="Aspetta: ${esc(bl.map((b) => b.title).join(', '))}">${ic('lock')}<span class="bt">Dopo ${esc(bl[0].title || 'Senza titolo')}</span>${bl.length > 1 ? ' +' + (bl.length - 1) : ''}</span>`);
     if (date && t.due_date) parts.push(`<span class="${late ? 'late' : ''}">${esc(relDate(t.due_date))}${t.due_time ? ' ' + esc(t.due_time) : ''}</span>`);
     else if (!date && time && t.due_time) parts.push(`<span class="tm ${late ? 'late' : ''}">${esc(t.due_time)}</span>`);
     const par = project ? S.parent(t) : null;
@@ -170,7 +178,9 @@
     return `<span class="meta">${parts.join('')}</span>`;
   }
   // Priorità: un bordo colorato a sinistra (rosso alta, ambra media, blu bassa).
-  const prioCls = (t) => (t.priority && t.status !== 'done' ? 'prio' + t.priority : '');
+  // Bloccato: aspetta un task da cui dipende, ancora aperto.
+  const blockedBy = (t) => (t.status === 'done' ? [] : PL.blockers(t, S.task));
+  const prioCls = (t) => (t.priority && t.status !== 'done' ? 'prio' + t.priority : '') + (blockedBy(t).length ? ' blocked' : '');
   // Nella vista Oggi: un tocco per rimandare a domani (o per fare oggi un task senza data).
   function quickBtn(t, opts) {
     const k = opts && opts.quick;
@@ -313,6 +323,7 @@
   function renderProgetto() {
     const p = currentProject();
     const mine = S.tasks().filter((t) => inProject(t, p.id) && !isSub(t));
+    if (ui.projView === 'gantt') return renderGantt(mine);
     if (ui.projView === 'kanban') {
       // Colonne del progetto (modificabili); «Senza progetto» ha quelle di base.
       const real = S.project(p.id);
@@ -350,6 +361,260 @@
     }
     return html + '</div>';
   }
+
+  // ── Gantt del progetto ──────────────────────────────────────
+  // Una riga per task: la barra va dall'inizio alla scadenza, le frecce
+  // collegano un task a quelli che lo aspettano (rosse se uno comincia prima
+  // che l'altro finisca). Si trascina la barra per spostarla, un bordo per
+  // cambiare la durata, il pallino su un altro task per dire che viene dopo.
+  const narrowMq = matchMedia('(max-width: 640px)');
+  const gDW = () => (ui.gZoom === 'week' ? 12 : narrowMq.matches ? 30 : 36);
+  const G_RH = 42;
+  const dow = (s) => (M.parseYmd(s).getDay() + 6) % 7;   // lunedì = 0
+  function ganttRange(rows) {
+    const t0 = M.today();
+    let a = PL.add(t0, -7), b = PL.add(t0, ui.gZoom === 'week' ? 120 : 35);
+    for (const r of rows) {
+      const sp = PL.span(r);
+      if (!sp) continue;
+      if (sp.start < PL.add(a, 3)) a = PL.add(sp.start, -3);
+      if (sp.end > PL.add(b, -7)) b = PL.add(sp.end, 14);
+    }
+    a = PL.add(a, -dow(a));
+    b = PL.add(b, 6 - dow(b));
+    if (PL.diff(a, b) > 727) b = PL.add(a, 727);
+    return { a, n: PL.diff(a, b) + 1 };
+  }
+  const shortDate = (s) => { const d = M.parseYmd(s); return `${d.getDate()} ${MESI_B[d.getMonth()]}`; };
+  const spanLabel = (sp) => (sp.start === sp.end ? shortDate(sp.end) : `${shortDate(sp.start)} → ${shortDate(sp.end)}`);
+  function renderGantt(mine) {
+    const rows = mine.filter((t) => ui.gDone || t.status !== 'done');
+    const st = (t) => PL.span(t);
+    const dated = rows.filter(st).sort((x, y) => st(x).start.localeCompare(st(y).start) || st(x).end.localeCompare(st(y).end) || x.position - y.position);
+    const order = [...dated, ...rows.filter((t) => !st(t)).sort(byDue)];
+    const doneN = mine.filter((t) => t.status === 'done').length;
+    const tools = `<div class="gTools">
+      <button class="btn sm" data-act="gToday">Oggi</button>
+      <div class="seg mini" role="group" aria-label="Scala"><button data-act="gDay" aria-pressed="${ui.gZoom === 'day'}">Giorni</button><button data-act="gWeek" aria-pressed="${ui.gZoom === 'week'}">Settimane</button></div>
+      ${doneN ? `<button class="chip" data-act="gDone" aria-pressed="${ui.gDone}">Fatti · ${doneN}</button>` : ''}
+      <span class="gHelp">Trascina una barra per spostarla, un bordo per cambiare la durata, il pallino su un altro task: viene dopo.</span></div>`;
+    if (!order.length) return `<div class="gantt">${tools}${emptyHtml('dorme', 'Niente da pianificare', 'Scrivi un task qui sotto: compare qui, poi lo trascini sui giorni.')}</div>`;
+    const dw = gDW(), { a, n } = ganttRange(order), W = n * dw, H = order.length * G_RH, t0 = M.today();
+    const idx = new Map(order.map((t, i) => [t.id, i]));
+    // Intestazione: mesi, poi giorni (o settimane).
+    let months = '', cells = '';
+    for (let i = 0; i < n;) {
+      const d = M.parseYmd(PL.add(a, i));
+      const left = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate() - d.getDate() + 1;
+      const k = Math.min(left, n - i);
+      months += `<span style="width:${k * dw}px"><b>${k * dw >= 60 ? `${MESI[d.getMonth()]} ${d.getFullYear()}` : k * dw >= 30 ? MESI_B[d.getMonth()] : ''}</b></span>`;
+      i += k;
+    }
+    if (ui.gZoom === 'week') {
+      for (let i = 0; i < n; i += 7) { const s0 = PL.add(a, i); cells += `<span class="wk ${s0 <= t0 && t0 <= PL.add(s0, 6) ? 'now' : ''}" style="width:${7 * dw}px">${shortDate(s0)}</span>`; }
+    } else {
+      for (let i = 0; i < n; i++) { const s0 = PL.add(a, i), d = M.parseYmd(s0); cells += `<span class="${s0 === t0 ? 'now' : ''} ${dow(s0) > 4 ? 'we' : ''}" style="width:${dw}px"><small>${GIORNI_B[d.getDay()].charAt(0)}</small>${d.getDate()}</span>`; }
+    }
+    const names = order.map((t) => {
+      const sp = st(t), done = t.status === 'done';
+      const bl = blockedBy(t).length;
+      return `<div class="gName ${done ? 'done' : ''} ${bl ? 'blocked' : ''}" data-gname="${t.id}" style="--c:${esc(color(t))}">
+        <button class="check" data-toggle="${t.id}" aria-pressed="${done}" aria-label="${done ? 'Segna da fare' : 'Segna come fatto'}: ${esc(t.title)}">${checkSvg}</button>
+        <button class="open" data-open="${t.id}"><span class="ttl">${bl ? ic('lock') : ''}${esc(t.title || 'Senza titolo')}</span><small class="${isLate(t) ? 'late' : ''}">${sp ? esc(spanLabel(sp)) : 'Senza data'}</small></button></div>`;
+    }).join('');
+    const bars = order.map((t, i) => {
+      const sp = st(t);
+      const top = i * G_RH;
+      if (!sp) return `<div class="gEmpty" data-gplan="${t.id}" style="top:${top}px;height:${G_RH}px"><span>Clic su un giorno per pianificarlo</span></div>`;
+      const x = PL.diff(a, sp.start) * dw, w = (PL.diff(sp.start, sp.end) + 1) * dw;
+      const late = t.status !== 'done' && sp.end < t0;
+      const bad = PL.deps(t).some((d) => S.task(d) && PL.conflict(S.task(d), t));
+      const cls = [t.status, late ? 'late' : '', blockedBy(t).length ? 'blk' : '', bad ? 'bad' : '', w < 90 ? 'out' : ''].join(' ');
+      return `<div class="gBar ${cls}" data-gbar="${t.id}" data-open="${t.id}" style="left:${x + 2}px;width:${w - 4}px;top:${top + 8}px;height:${G_RH - 16}px;--c:${esc(color(t))}" title="${esc(t.title)} · ${esc(spanLabel(sp))}">
+        <span class="gH l" data-gh="start"></span><span class="gLbl">${esc(t.title || 'Senza titolo')}</span><span class="gH r" data-gh="end"></span><span class="gDot" data-gh="link" title="Trascina su un altro task: viene dopo questo"></span></div>`;
+    }).join('');
+    // Frecce: dalla fine del task alla partenza di chi lo aspetta.
+    let links = '';
+    for (const t of order) {
+      const b = st(t);
+      if (!b) continue;
+      for (const did of PL.deps(t)) {
+        const d = S.task(did);
+        if (!d || !idx.has(did) || !st(d)) continue;
+        const sa = st(d), y1 = idx.get(did) * G_RH + G_RH / 2, y2 = idx.get(t.id) * G_RH + G_RH / 2;
+        const x1 = (PL.diff(a, sa.end) + 1) * dw - 2, x2 = PL.diff(a, b.start) * dw + 2;
+        const yb = y2 > y1 ? y2 - G_RH / 2 : y2 + G_RH / 2;
+        const path = x2 - x1 >= 16 ? `M${x1} ${y1}H${x1 + 8}V${y2}H${x2}` : `M${x1} ${y1}h8V${yb}H${x2 - 10}V${y2}H${x2}`;
+        const bad = PL.conflict(d, t);
+        links += `<path class="${bad ? 'bad' : ''}" d="${path}" marker-end="url(#${bad ? 'gArrBad' : 'gArr'})"/>`;
+      }
+    }
+    const ti = PL.diff(a, t0);
+    return `<div class="gantt" style="--dw:${dw}px;--rh:${G_RH}px">${tools}
+      <div class="gWrap" id="gWrap"><div class="gIn" style="width:calc(var(--nw) + ${W}px)">
+        <div class="gHead"><div class="gCorner">${order.length} task</div><div class="gScale" style="width:${W}px"><div class="gMonths">${months}</div><div class="gDays ${ui.gZoom}">${cells}</div></div></div>
+        <div class="gBody"><div class="gNames">${names}</div>
+          <div class="gLanes ${ui.gZoom}" id="gLanes" data-from="${a}" style="width:${W}px;height:${H}px">
+            ${ti >= 0 && ti < n ? `<i class="gNow" style="left:${ti * dw}px;width:${dw}px"></i>` : ''}
+            <svg class="gLinks" width="${W}" height="${H}" aria-hidden="true"><defs>
+              <marker id="gArr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z"/></marker>
+              <marker id="gArrBad" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z"/></marker></defs>${links}<line class="gTmp" x1="0" y1="0" x2="0" y2="0" hidden/></svg>
+            ${bars}
+          </div></div>
+      </div></div></div>`;
+  }
+  // Dopo il disegno: si torna dove si era (o a oggi, la prima volta).
+  function paintGantt() {
+    const w = $('#gWrap');
+    if (!w) return;
+    const key = ui.project + ':' + ui.gZoom;
+    if (ui.gKey !== key) { ui.gKey = key; ui.gx = null; ui.gy = 0; }
+    if (ui.gx == null) gToToday(w); else w.scrollLeft = ui.gx;
+    w.scrollTop = ui.gy;
+    w.onscroll = () => { ui.gx = w.scrollLeft; ui.gy = w.scrollTop; };
+  }
+  function gToToday(w = $('#gWrap')) {
+    const lanes = $('#gLanes');
+    if (!w || !lanes) return;
+    w.scrollLeft = Math.max(0, PL.diff(lanes.dataset.from, M.today()) * gDW() - gDW() * (ui.gZoom === 'week' ? 14 : 3));
+    ui.gx = w.scrollLeft;
+  }
+  // Sposta senza il messaggio automatico: chi chiama dice tutto in un messaggio.
+  let shiftMute = false, lastShift = null;
+  S.onShift((moved, before, origin) => {
+    lastShift = { moved, before, origin };
+    if (shiftMute) return;
+    setTimeout(() => toast(moved.length === 1 ? 'Spostato anche 1 task che dipende' : `Spostati anche ${moved.length} task che dipendono`, 'Annulla', () => {
+      S.saveTask(origin);
+      for (const b of before) S.saveTask(b);
+    }), 0);
+  });
+  function quietly(fn) {
+    shiftMute = true; lastShift = null;
+    try { fn(); } finally { shiftMute = false; }
+    return lastShift;
+  }
+  function gCommit(id, mode, k) {
+    const t = S.task(id), sp = t && PL.span(t);
+    if (!sp || !k) return;
+    let a = sp.start, b = sp.end;
+    if (mode === 'move') { a = PL.add(a, k); b = PL.add(b, k); }
+    else if (mode === 'end') { b = PL.add(b, k); if (b < a) b = a; }
+    else if (mode === 'start') { a = PL.add(a, k); if (a > b) a = b; }
+    const prev = { id, start_date: t.start_date || null, due_date: t.due_date || null };
+    const sh = quietly(() => S.saveTask({ id, due_date: b, start_date: a < b ? a : null }));
+    buzz(10);
+    const n = sh ? sh.moved.length : 0;
+    toast(`${t.title}: ${spanLabel({ start: a, end: b })}${n ? ` · ${n === 1 ? 'spostato anche 1 task dopo' : `spostati anche ${n} task dopo`}` : ''}`, 'Annulla', () => {
+      S.saveTask(prev);
+      if (sh) for (const x of sh.before) S.saveTask(x);
+    });
+  }
+  function gEnd() {
+    clearTimeout(gd.timer);
+    if (gd.el) { gd.el.classList.remove('gDrag'); gd.el.querySelector('.gTip')?.remove(); }
+    const tmp = $('.gTmp');
+    if (tmp) tmp.setAttribute('hidden', '');
+    $('.gTarget')?.classList.remove('gTarget');
+    const was = gd.on;
+    Object.assign(gd, { el: null, on: false });
+    if (was && renderLater) render();
+  }
+  function gStart() {
+    clearTimeout(gd.timer);
+    if (!gd.el) return;
+    gd.on = true;
+    gd.el.classList.add('gDrag');
+    buzz(14);
+    if (gd.mode !== 'link') { const tip = document.createElement('span'); tip.className = 'gTip'; gd.el.appendChild(tip); }
+  }
+  function gMove(x, y) {
+    const w = $('#gWrap'), lanes = $('#gLanes');
+    if (!w || !lanes || !gd.el) return;
+    const r = w.getBoundingClientRect();
+    if (x > r.right - 40) w.scrollLeft += 12; else if (x < r.left + 40 + (narrowMq.matches ? 128 : 220) * zoom()) w.scrollLeft -= 12;
+    if (y > r.bottom - 30) w.scrollTop += 8; else if (y < r.top + 60) w.scrollTop -= 8;
+    const dw = gDW();
+    if (gd.mode === 'link') {
+      const lr = lanes.getBoundingClientRect();
+      const tmp = $('.gTmp');
+      tmp.removeAttribute('hidden');
+      tmp.setAttribute('x1', gd.el.offsetLeft + gd.el.offsetWidth);
+      tmp.setAttribute('y1', gd.el.offsetTop + gd.el.offsetHeight / 2);
+      tmp.setAttribute('x2', (x - lr.left) / zoom());
+      tmp.setAttribute('y2', (y - lr.top) / zoom());
+      const over = document.elementFromPoint(x, y)?.closest('[data-gbar], [data-gname], [data-gplan]');
+      const id = over && (over.dataset.gbar || over.dataset.gname || over.dataset.gplan);
+      const bar = id && id !== gd.id ? $(`[data-gbar="${CSS.escape(id)}"], [data-gplan="${CSS.escape(id)}"]`) : null;
+      if (bar !== $('.gTarget')) { $('.gTarget')?.classList.remove('gTarget'); bar?.classList.add('gTarget'); if (bar) buzz(5); }
+      return;
+    }
+    const days = PL.diff(gd.span.start, gd.span.end) + 1;
+    let k = Math.round(((x - gd.x) / zoom() + (w.scrollLeft - gd.sl)) / dw);
+    if (gd.mode === 'end') k = Math.max(k, 1 - days);
+    if (gd.mode === 'start') k = Math.min(k, days - 1);
+    if (k !== gd.k) buzz(4);
+    gd.k = k;
+    const el = gd.el;
+    if (gd.mode === 'move') el.style.left = gd.left + k * dw + 'px';
+    if (gd.mode === 'end') el.style.width = gd.width + k * dw + 'px';
+    if (gd.mode === 'start') { el.style.left = gd.left + k * dw + 'px'; el.style.width = gd.width - k * dw + 'px'; }
+    const s0 = gd.mode === 'end' ? gd.span.start : PL.add(gd.span.start, k);
+    const e0 = gd.mode === 'start' ? gd.span.end : PL.add(gd.span.end, k);
+    const tip = el.querySelector('.gTip');
+    if (tip) tip.textContent = spanLabel({ start: s0, end: e0 });
+  }
+  document.addEventListener('pointerdown', (e) => {
+    const bar = e.target.closest('.gBar');
+    if (!bar || e.button > 0 || sel.size) return;
+    const t = S.task(bar.dataset.gbar), sp = t && PL.span(t);
+    if (!sp) return;
+    const h = e.target.closest('[data-gh]');
+    Object.assign(gd, { el: bar, id: t.id, mode: h ? h.dataset.gh : 'move', x: e.clientX, y: e.clientY, on: false, k: 0, pt: e.pointerType,
+      left: bar.offsetLeft, width: bar.offsetWidth, span: sp, sl: $('#gWrap').scrollLeft, timer: null });
+    if (e.pointerType !== 'mouse') gd.timer = setTimeout(gStart, 300);
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (!gd.el) return;
+    if (!gd.on) {
+      const m = Math.hypot(e.clientX - gd.x, e.clientY - gd.y);
+      if (gd.pt === 'mouse' && m > 4) gStart();
+      else if (gd.pt !== 'mouse' && m > 10) { clearTimeout(gd.timer); gd.el = null; }
+      if (!gd.on) return;
+    }
+    gMove(e.clientX, e.clientY);
+  });
+  document.addEventListener('touchmove', (e) => { if (gd.on) e.preventDefault(); }, { passive: false });
+  document.addEventListener('contextmenu', (e) => { if (e.target.closest('.gBar') && e.pointerType !== 'mouse') e.preventDefault(); });
+  document.addEventListener('pointerup', (e) => {
+    if (!gd.el) return;
+    const { id, mode, k, on } = gd;
+    const over = on && mode === 'link' ? document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-gbar], [data-gname], [data-gplan]') : null;
+    gEnd();
+    if (!on) return;
+    drag.justDropped = true;
+    setTimeout(() => { drag.justDropped = false; }, 80);
+    if (mode === 'link') {
+      const to = over && (over.dataset.gbar || over.dataset.gname || over.dataset.gplan);
+      if (to && to !== id) addDep(to, id);
+      return;
+    }
+    gCommit(id, mode, k);
+  });
+  document.addEventListener('pointercancel', () => { if (gd.el) gEnd(); });
+  // Task senza data: un clic sul giorno lo pianifica.
+  document.addEventListener('click', (e) => {
+    const lane = e.target.closest('[data-gplan]');
+    if (!lane || drag.justDropped) return;
+    const lanes = $('#gLanes'), t = S.task(lane.dataset.gplan);
+    if (!lanes || !t) return;
+    const i = Math.floor((e.clientX - lanes.getBoundingClientRect().left) / zoom() / gDW());
+    const day = PL.add(lanes.dataset.from, Math.max(0, i));
+    const prev = { id: t.id, due_date: t.due_date || null, start_date: t.start_date || null };
+    S.saveTask({ id: t.id, due_date: day });
+    buzz(10);
+    toast(`${t.title}: ${relDate(day).toLowerCase()}`, 'Annulla', () => S.saveTask(prev));
+  });
 
   // ── PC largo: menu a sinistra e calendario a destra ────────
   // Da 1280 px la schermata ha tre colonne: menu con le sezioni e i progetti,
@@ -490,7 +755,7 @@
     if (ui.tab === 'progetto') {
       const p = currentProject();
       return `<div class="hRow"><h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1></div>
-        ${seg('projview', [['kanban', 'Kanban'], ['list', 'Elenco']], ui.projView)}`;
+        ${seg('projview', [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt']], ui.projView)}`;
     }
     const heading = { oggi: 'Oggi', prossimi: 'Prossimi', progetti: 'Progetti' }[ui.tab];
     let right = '';
@@ -520,11 +785,11 @@
   // in arrivo toglierebbe la riga dal dito): lo si fa appena finito.
   let renderLater = false;
   function render() {
-    if ((sw.row && sw.on) || drag.active) { renderLater = true; return; }
+    if ((sw.row && sw.on) || drag.active || gd.on) { renderLater = true; return; }
     renderLater = false;
     kidIndex = null;
     if (ui.tab === 'progetto' && !currentProject()) ui.tab = 'progetti';
-    if (sheet.open && editing) paintSubs();
+    if (sheet.open && editing) { paintSubs(); paintDeps(); }
     $('#kick').innerHTML = kickHtml();
     $('#headMain').innerHTML = ui.q ? '' : headHtml();
     const main = $('#main');
@@ -545,8 +810,9 @@
     const p = ui.tab === 'progetto' ? currentProject() : null;
     $('#quick').placeholder = p ? `Nuovo task in ${p.name}…` : ui.tab === 'prossimi' && ui.sel ? `Nuovo task ${relDate(ui.sel).toLowerCase()}…` : 'Scrivi un task: domani alle 9 chiama Mario';
     $('#settingsDot').hidden = !needsAttention();
-    document.body.classList.toggle('wideBoard', ui.tab === 'progetto' && ui.projView === 'kanban');
+    document.body.classList.toggle('wideBoard', ui.tab === 'progetto' && ui.projView !== 'list');
     if (desk()) { renderRail(); renderPane(); }
+    paintGantt();
     paintSel();
   }
   function syncHtml() {
@@ -618,6 +884,9 @@
     if (a === 'toggleNoDate') { ui.showNoDate = !ui.showNoDate; save('raptor.noDate', ui.showNoDate ? '1' : '0'); render(); }
     if (a === 'calPrev' || a === 'calNext') { const d = new Date(ui.month.y, ui.month.m + (a === 'calNext' ? 1 : -1), 1); ui.month = { y: d.getFullYear(), m: d.getMonth() }; render(); }
     if (a === 'allDays') { ui.sel = null; render(); }
+    if (a === 'gToday') gToToday();
+    if (a === 'gDay' || a === 'gWeek') { ui.gZoom = a === 'gWeek' ? 'week' : 'day'; save('raptor.gZoom', ui.gZoom); render(); }
+    if (a === 'gDone') { ui.gDone = !ui.gDone; render(); }
     if (a === 'back') go('progetti');
     if (a === 'projects') openProjects();
     if (a === 'cmd') openCmd();
@@ -642,7 +911,10 @@
   function maybeUndo(t, kids = [], was = 'todo') {
     if (!t) return;
     const undoKids = () => { for (const k of kids) if (S.task(k.id) && S.task(k.id).status !== k.status) S.saveTask(k); };
-    if (t.status === 'done') toast(`Fatto: ${t.title}`, 'Annulla', () => { S.saveTask({ id: t.id, status: was === 'doing' ? 'doing' : 'todo' }); undoKids(); });
+    // Chiuso un task: chi lo aspettava può partire.
+    const free = t.status === 'done' ? PL.dependents(t.id, S.tasks()).filter((d) => d.status !== 'done' && !PL.blockers(d, S.task).length) : [];
+    const tail = free.length === 1 ? ` · ora tocca a «${free[0].title}»` : free.length ? ` · ${free.length} task sbloccati` : '';
+    if (t.status === 'done') toast(`Fatto: ${t.title}${tail}`, 'Annulla', () => { S.saveTask({ id: t.id, status: was === 'doing' ? 'doing' : 'todo' }); undoKids(); });
     else if (t.repeat !== 'none' && t.due_date && was !== 'done') toast(`Prossima volta: ${relDate(t.due_date)}`);
     else if (was === 'done') toast(`Di nuovo da fare: ${t.title}`, 'Annulla', () => { S.toggleDone(t.id); undoKids(); });
   }
@@ -764,6 +1036,7 @@
   // Con il mouse parte dopo pochi pixel; col dito dopo una pressione lunga,
   // così lo scorrimento della pagina resta normale.
   const drag = { el: null, id: null, ghost: null, active: false, timer: null, x: 0, y: 0, over: null, justDropped: false };
+  const gd = { el: null, on: false };   // trascinamento sul Gantt
   document.addEventListener('pointerdown', (e) => {
     const el = e.target.closest('[data-drag]');
     if (!el || e.button > 0) return;
@@ -1197,6 +1470,9 @@
     $('#fNotes').value = v.notes || '';
     $('#fDate').value = v.due_date || '';
     $('#fTime').value = v.due_time || '';
+    $('#fStart').value = v.start_date || '';
+    $('#fDepFind').value = '';
+    $('#fDepRes').hidden = true;
     $('#fProject').innerHTML = '<option value="">Nessun progetto</option>' + S.projects().map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
     $('#fProject').value = v.project_id || '';
     fillRepeat(v.repeat || 'none');
@@ -1218,6 +1494,7 @@
     $('#fParsed').innerHTML = '';
     saveLabel();
     paintSubs();
+    paintDeps();
     // Sul PC largo il pannello sta a destra e l'elenco resta usabile.
     if (sheet.open && sheet.matches(':modal') === wide()) sheet.close();
     if (!sheet.open) { if (wide()) { sheet.show(); document.body.classList.add('split'); } else sheet.showModal(); }
@@ -1273,6 +1550,88 @@
   $('#taskSheetTitle').addEventListener('click', (e) => {
     const b = e.target.closest('[data-parent-open]');
     if (b) { keepForm(); openTask(S.task(b.dataset.parentOpen)); }
+  });
+
+  // ── Dipendenze, dentro il pannello del task ─────────────────
+  // «Dipende da»: i task che vanno fatti prima. Finché sono aperti questo è
+  // bloccato (in grigio, con il lucchetto). Sotto: chi aspetta questo task.
+  function paintDeps() {
+    const box = $('#fDepsBox');
+    box.hidden = !editing;
+    if (!editing) return;
+    const t = S.task(editing.id) || editing;
+    const list = PL.deps(t).map(S.task).filter(Boolean);
+    const open = list.filter((d) => d.status !== 'done').length;
+    $('#lblDeps').textContent = list.length ? `Dipende da · ${open ? open + ' da fare' : 'tutti fatti'}` : 'Dipende da';
+    $('#fDeps').innerHTML = list.map((d) => {
+      const done = d.status === 'done';
+      return `<div class="row dep ${done ? 'done' : ''}" style="--c:${esc(color(d))}">
+        <span class="depSt" title="${done ? 'Fatto' : 'Da fare'}">${ic(done ? 'check' : 'lock')}</span>
+        <button type="button" class="open" data-dep-open="${d.id}"><span class="ttl">${esc(d.title || 'Senza titolo')}</span>${metaHtml(d, { project: d.project_id !== t.project_id })}</button>
+        <button type="button" class="iconBtn" data-dep-del="${d.id}" aria-label="Togli la dipendenza da ${esc(d.title)}">${ic('close')}</button></div>`;
+    }).join('');
+    const nx = PL.dependents(t.id, S.tasks());
+    const el = $('#fDepNext');
+    el.hidden = !nx.length;
+    el.innerHTML = nx.length ? `${ic('lock')}<span>Aspettano questo: ${nx.map((n) => `<button type="button" class="linkBtn" data-dep-open="${n.id}">${esc(n.title || 'Senza titolo')}</button>`).join(', ')}</span>` : '';
+  }
+  // Prima i task dello stesso progetto; niente giri (A dopo B dopo A).
+  function paintDepRes() {
+    const t = editing && S.task(editing.id);
+    const res = $('#fDepRes');
+    if (!t) { res.hidden = true; return; }
+    const q = fold($('#fDepFind').value.trim());
+    const have = new Set(PL.deps(t));
+    const list = S.tasks().filter((x) => x.id !== t.id && !have.has(x.id) && x.status !== 'done' && x.parent_id !== t.id && (!q || fold(x.title).includes(q)) && !PL.wouldCycle(t.id, x.id, S.task))
+      .sort((a, b) => ((b.project_id === t.project_id) - (a.project_id === t.project_id)) || byDue(a, b)).slice(0, 8);
+    res.hidden = false;
+    res.innerHTML = list.length ? list.map((x) => `<button type="button" class="depPick" data-dep-add="${x.id}" style="--c:${esc(color(x))}"><span class="ttl">${esc(x.title || 'Senza titolo')}</span>${metaHtml(x, { project: x.project_id !== t.project_id })}</button>`).join('')
+      : `<p class="hint">${q ? 'Nessun task aperto con queste parole' : 'Nessun altro task aperto'}</p>`;
+  }
+  // t viene dopo dep. Se cominciava prima che dep finisca, si sposta dopo
+  // (con chi lo segue); Annulla rimette date e dipendenze.
+  function addDep(tId, depId) {
+    const t = S.task(tId), d = S.task(depId);
+    if (!t || !d || tId === depId) return false;
+    const prev = PL.deps(t);
+    if (prev.includes(depId)) return false;
+    if (PL.wouldCycle(tId, depId, S.task)) { toast(`«${d.title}» aspetta già «${t.title}»`); return false; }
+    if (prev.length >= PL.MAX_DEPS) { toast(`Al massimo ${PL.MAX_DEPS} dipendenze per task`); return false; }
+    const before = { id: tId, start_date: t.start_date || null, due_date: t.due_date || null };
+    let sh = null, movedSelf = false;
+    sh = quietly(() => {
+      S.saveTask({ id: tId, deps: [...prev, depId] });
+      const a = PL.span(d), b = PL.span(S.task(tId));
+      if (a && b && d.status !== 'done' && b.start < a.end) {
+        const k = PL.diff(b.start, a.end);
+        S.saveTask({ id: tId, start_date: t.start_date ? PL.add(t.start_date, k) : null, due_date: t.due_date ? PL.add(t.due_date, k) : null });
+        movedSelf = true;
+      }
+    });
+    buzz(12);
+    const n = sh ? sh.moved.length : 0;
+    toast(`«${t.title}» dopo «${d.title}»${movedSelf ? `: spostato a ${relDate(S.task(tId).due_date || S.task(tId).start_date).toLowerCase()}` : ''}${n ? ` (e ${n} dopo)` : ''}`, 'Annulla', () => {
+      S.saveTask({ ...before, deps: prev });
+      if (sh) for (const x of sh.before) S.saveTask(x);
+    });
+    return true;
+  }
+  $('#fDepFind').addEventListener('input', paintDepRes);
+  $('#fDepFind').addEventListener('focus', paintDepRes);
+  $('#fDepFind').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); e.target.blur(); $('#fDepRes').hidden = true; } });
+  $('#fDepFind').addEventListener('blur', () => setTimeout(() => { if (document.activeElement?.closest('#fDepRes')) return; $('#fDepRes').hidden = true; }, 200));
+  $('#fDepsBox').addEventListener('click', (e) => {
+    const add = e.target.closest('[data-dep-add]');
+    if (add && editing) { addDep(editing.id, add.dataset.depAdd); $('#fDepFind').value = ''; $('#fDepRes').hidden = true; return paintDeps(); }
+    const del = e.target.closest('[data-dep-del]');
+    if (del && editing) {
+      const t = S.task(editing.id), prev = PL.deps(t);
+      S.saveTask({ id: t.id, deps: prev.filter((x) => x !== del.dataset.depDel) });
+      toast('Dipendenza tolta', 'Annulla', () => { S.saveTask({ id: t.id, deps: prev }); paintDeps(); });
+      return paintDeps();
+    }
+    const op = e.target.closest('[data-dep-open]');
+    if (op) { keepForm(); openTask(S.task(op.dataset.depOpen)); }
   });
 
   // Mentre si scrive un task nuovo: data, ora, #progetto, ripetizione e
@@ -1404,8 +1763,11 @@
     const title = (!editing && parsed && parsed.title) || typed;
     let due = $('#fDate').value || null;
     if (fRemind !== 'none' && !due) due = M.today();
+    // Inizio dopo la scadenza o uguale: non serve.
+    let start = $('#fStart').value || null;
+    if (start && due && start >= due) start = null;
     const fields = {
-      title, notes: $('#fNotes').value, due_date: due, due_time: due ? $('#fTime').value || null : null,
+      title, notes: $('#fNotes').value, due_date: due, due_time: due ? $('#fTime').value || null : null, start_date: start,
       project_id: $('#fProject').value || newProjectFromText(), repeat: $('#fRepeat').value, status: fStatus, priority: fPriority,
       place: fPlace && Number.isFinite(fPlace.lat) ? fPlace : null,
       remind: fRemind, remind_offset: fRemind === 'none' ? 0 : fOffset,

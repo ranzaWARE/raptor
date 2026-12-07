@@ -103,7 +103,25 @@
     if (at !== t.remind_at) { t.remind_at = at; t.reminded_at = null; }
     const saved = touch('tasks', t);
     if (prev && prev.project_id !== t.project_id) for (const c of children(t.id)) touch('tasks', { ...c, project_id: t.project_id });
+    if (prev && (prev.due_date !== t.due_date || (prev.start_date || null) !== (t.start_date || null))) shiftAfter(prev);
     return saved;
+  }
+  // Gantt: spostando un task più avanti, quelli che ne dipendono lo seguono.
+  // L'app riceve cosa si è mosso (e com'era prima) per offrire Annulla.
+  let onShift = null;
+  function shiftAfter(prev) {
+    const P = window.RaptorPlan;
+    if (!P) return;
+    const moved = P.cascade(prev.id, tasks());
+    if (!moved.length) return;
+    const before = moved.map((m) => ({ id: m.id, start_date: data.tasks[m.id].start_date || null, due_date: data.tasks[m.id].due_date || null }));
+    for (const m of moved) {
+      const x = { ...data.tasks[m.id], start_date: m.start_date, due_date: m.due_date };
+      const at = M.computeRemindAt(x);
+      if (at !== x.remind_at) { x.remind_at = at; x.reminded_at = null; }
+      touch('tasks', x);
+    }
+    if (onShift) onShift(moved, before, { id: prev.id, start_date: prev.start_date || null, due_date: prev.due_date || null, due_time: prev.due_time || null });
   }
   function toggleDone(id) {
     const t = data.tasks[id];
@@ -124,6 +142,9 @@
     if (!t) return;
     for (const c of children(id)) touch('tasks', { ...c, deleted: 1 });
     touch('tasks', { ...t, deleted: 1 });
+    // Chi dipendeva da questo task non lo aspetta più.
+    const P = window.RaptorPlan;
+    if (P) for (const d of P.dependents(id, tasks())) touch('tasks', { ...d, deps: P.deps(d).filter((x) => x !== id) });
   }
   function saveProject(fields) {
     const prev = fields.id ? data.projects[fields.id] : null;
@@ -264,7 +285,7 @@
 
   window.RaptorStore = {
     isApp, native, api, fetchRaw, server, setServer, hasServer, sync, start, status: () => status,
-    tasks, projects, task, project, parent, children, saveTask, toggleDone, snooze, deleteTask, saveProject, deleteProject, describe,
+    tasks, projects, task, project, parent, children, saveTask, toggleDone, onShift: (fn) => { onShift = fn; }, snooze, deleteTask, saveProject, deleteProject, describe,
     takeNativeActions, scheduleNative,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     resetLocal() { localStorage.removeItem(KEY); data = load(); emit(); },

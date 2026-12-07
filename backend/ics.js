@@ -40,7 +40,9 @@ function build(tasks, projects, { name = 'Raptor', now = Date.now() } = {}) {
       const start = new Date(y, mo - 1, d, h, mi).getTime();
       L.push(`DTSTART:${stamp(start)}`, `DTEND:${stamp(start + 30 * 60000)}`);
     } else {
-      L.push(`DTSTART;VALUE=DATE:${day(t.due_date)}`, `DTEND;VALUE=DATE:${day(M.addDays(t.due_date, 1))}`, 'TRANSP:TRANSPARENT');
+      // Con una data di inizio (Gantt) l'evento copre tutti i giorni del task.
+      const from = t.start_date && t.start_date < t.due_date && !M.isRepeat(t.repeat) ? t.start_date : t.due_date;
+      L.push(`DTSTART;VALUE=DATE:${day(from)}`, `DTEND;VALUE=DATE:${day(M.addDays(t.due_date, 1))}`, 'TRANSP:TRANSPARENT');
     }
     const prio = { 1: '!1 ', 2: '!2 ', 3: '' }[t.priority] || '';
     L.push(`SUMMARY:${esc(prio + (t.title || 'Senza titolo'))}`);

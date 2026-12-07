@@ -401,3 +401,47 @@ test('kanban: le colonne viaggiano col progetto; il membro cambia solo quelle', 
   assert.equal(q.name, 'Officina');
   assert.equal(q.board.cols[2].name, 'Spedito');
 });
+
+test('dipendenze: pulizia, blocchi, giri e spostamento a cascata', () => {
+  const P = require('../public/js/plan.js');
+  assert.deepEqual(P.clean(['aaaaaaaa', 'aaaaaaaa', '../x', 'selfself1', 7], 'selfself1'), ['aaaaaaaa']);
+  assert.deepEqual(P.clean('["bbbbbbbb"]'), ['bbbbbbbb']);
+  assert.deepEqual(P.clean('rotto'), []);
+  assert.deepEqual(P.span({ due_date: '2026-03-10' }), { start: '2026-03-10', end: '2026-03-10' });
+  assert.deepEqual(P.span({ start_date: '2026-03-08', due_date: '2026-03-10' }), { start: '2026-03-08', end: '2026-03-10' });
+  assert.equal(P.span({}), null);
+  const tasks = [
+    { id: 'aaaaaaaa', status: 'todo', start_date: '2026-03-02', due_date: '2026-03-04' },
+    { id: 'bbbbbbbb', status: 'todo', start_date: '2026-03-05', due_date: '2026-03-06', deps: ['aaaaaaaa'] },
+    { id: 'cccccccc', status: 'todo', due_date: '2026-03-06', deps: ['bbbbbbbb'] },
+    { id: 'dddddddd', status: 'done', due_date: '2026-03-01', deps: ['aaaaaaaa'] },
+  ];
+  const get = (id) => tasks.find((t) => t.id === id);
+  assert.deepEqual(P.blockers(get('bbbbbbbb'), get).map((t) => t.id), ['aaaaaaaa']);
+  assert.equal(P.wouldCycle('aaaaaaaa', 'cccccccc', get), true);
+  assert.equal(P.wouldCycle('cccccccc', 'aaaaaaaa', get), false);
+  assert.equal(P.cascade('aaaaaaaa', tasks).length, 0);
+  // A finisce 3 giorni dopo: B si sposta di 2 (stessa durata), C lo segue, D è fatto
+  tasks[0].due_date = '2026-03-07';
+  assert.deepEqual(P.cascade('aaaaaaaa', tasks), [
+    { id: 'bbbbbbbb', start_date: '2026-03-07', due_date: '2026-03-08' },
+    { id: 'cccccccc', start_date: null, due_date: '2026-03-08' },
+  ]);
+  assert.equal(P.conflict(tasks[0], tasks[1]), true);
+});
+
+test('dipendenze: deps e inizio viaggiano con il task', async () => {
+  const a = client();
+  await a('/api/login', { body: { username: 'marco', password: 'password-lunga' } });
+  const now = Date.now() + 200000;
+  await a('/api/sync', { body: { since: 0, tasks: [
+    { id: 'dep-task1', title: 'Ordine', start_date: '2026-03-02', due_date: '2026-03-04', updated_at: now },
+    { id: 'dep-task2', title: 'Montaggio', due_date: '2026-03-06', deps: ['dep-task1', 'dep-task2', 'no!'], start_date: 'ieri', updated_at: now },
+  ] } });
+  const r = await a('/api/sync', { body: { since: 0 } });
+  const t1 = r.json.tasks.find((x) => x.id === 'dep-task1'), t2 = r.json.tasks.find((x) => x.id === 'dep-task2');
+  assert.equal(t1.start_date, '2026-03-02');
+  assert.deepEqual(t1.deps, []);
+  assert.deepEqual(t2.deps, ['dep-task1']);
+  assert.equal(t2.start_date, null);
+});
