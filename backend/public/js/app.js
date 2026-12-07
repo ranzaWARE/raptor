@@ -122,7 +122,7 @@
     const late = isLate(t);
     const p = S.project(t.project_id);
     const parts = [];
-    if (t.priority && t.status !== 'done') parts.push(`<span class="prio p${t.priority}" title="Priorità ${esc(M.PRIORITY_LABEL[t.priority].toLowerCase())}">!${t.priority}</span>`);
+    if (t.priority && t.status !== 'done') parts.push(`<span class="sr">Priorità ${esc(M.PRIORITY_LABEL[t.priority].toLowerCase())}</span>`);
     if (date && t.due_date) parts.push(`<span class="${late ? 'late' : ''}">${esc(relDate(t.due_date))}${t.due_time ? ' ' + esc(t.due_time) : ''}</span>`);
     else if (!date && time && t.due_time) parts.push(`<span class="tm ${late ? 'late' : ''}">${esc(t.due_time)}</span>`);
     const par = project ? S.parent(t) : null;
@@ -141,9 +141,11 @@
     if (t.notes) parts.push(`<span title="Ha delle note">${ic('notes')}<span class="sr">Note</span></span>`);
     return `<span class="meta">${parts.join('')}</span>`;
   }
+  // Priorità: un bordo colorato a sinistra (rosso alta, ambra media, blu bassa).
+  const prioCls = (t) => (t.priority && t.status !== 'done' ? 'prio' + t.priority : '');
   function rowHtml(t, opts) {
     const done = t.status === 'done';
-    return `<div class="row ${done ? 'done' : ''}" style="--c:${esc(color(t))}">
+    return `<div class="row ${done ? 'done' : ''} ${prioCls(t)}" style="--c:${esc(color(t))}">
       <button class="check" data-toggle="${t.id}" aria-pressed="${done}" aria-label="${done ? 'Segna da fare' : 'Segna come fatto'}: ${esc(t.title)}">${checkSvg}</button>
       <button class="open" data-open="${t.id}" data-drag="${t.id}"><span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, opts)}</button>
     </div>`;
@@ -166,7 +168,7 @@
     if (d.next) {
       const t = d.next;
       html += `<section><h2 class="secTitle"><i class="amber"></i>Adesso</h2>
-        <div class="hero" style="--c:${esc(color(t))}">
+        <div class="hero ${prioCls(t)}" style="--c:${esc(color(t))}">
           <button class="open" data-open="${t.id}">
             <span class="when"><span class="hm">${esc(t.due_time)}</span><span class="in">${esc(until(t.due_time))}</span></span>
             <span class="txt"><span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, { date: false, time: false })}</span>
@@ -280,7 +282,7 @@
       return `<div class="board">${cols.map(([st, items]) => `
         <section class="col" data-drop="status:${st}" aria-label="${STATUS[st]}">
           <div class="colHead"><h2><i class="st-${st}"></i>${STATUS[st]}</h2><span class="count">${items.length}</span></div>
-          ${items.map((t) => `<button class="card ${t.status === 'done' ? 'done' : ''}" data-open="${t.id}" data-drag="${t.id}">
+          ${items.map((t) => `<button class="card ${t.status === 'done' ? 'done' : ''} ${prioCls(t)}" data-open="${t.id}" data-drag="${t.id}">
             <span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, { project: false })}</button>`).join('')}
           <button class="addCol" data-new-status="${st}">+ Aggiungi</button>
         </section>`).join('')}</div>`;
@@ -384,7 +386,7 @@
     let h = `<div class="hRow"><h1>${heading}</h1>${right}</div>`;
     if (d) {
       const pct = d.total ? Math.round(d.done.length / d.total * 100) : 0;
-      h += `<div class="progress"><span>${d.done.length} di ${d.total} fatti</span><div class="track" role="progressbar" aria-label="Fatti oggi" aria-valuemin="0" aria-valuemax="${d.total}" aria-valuenow="${d.done.length}"><i style="width:${pct}%"></i></div></div>`;
+      h += `<button class="progress" data-act="stats" aria-label="${d.done.length} di ${d.total} fatti oggi: apri la tua settimana"><span>${d.done.length} di ${d.total} fatti</span><div class="track" role="progressbar" aria-label="Fatti oggi" aria-valuemin="0" aria-valuemax="${d.total}" aria-valuenow="${d.done.length}"><i style="width:${pct}%"></i></div>${ic('chart', 'pchart')}</button>`;
     }
     if (ui.tab === 'prossimi') h += ui.cal === 'month' ? monthHtml() : weekHtml();
     return h;
@@ -412,6 +414,7 @@
       : ui.tab === 'progetto' ? renderProgetto()
       : renderOggi()) + syncHtml();
     main.scrollTop = scroll;
+    if (selId) markSel(selId);
     const navTab = ui.tab === 'progetto' ? 'progetti' : ui.tab;
     for (const b of $$('.tabs button')) b.setAttribute('aria-current', b.dataset.tab === navTab ? 'page' : 'false');
     const d = today(), t0 = M.today();
@@ -419,7 +422,7 @@
     $('#nProssimi').textContent = open().filter((t) => t.due_date && t.due_date > t0).length;
     $('#nProgetti').textContent = S.projects().length;
     const p = ui.tab === 'progetto' ? currentProject() : null;
-    $('#composerHint').textContent = p ? `Nuovo task in ${p.name}…` : ui.tab === 'prossimi' && ui.sel ? `Nuovo task ${relDate(ui.sel).toLowerCase()}…` : 'Scrivi un task: domani alle 9 chiama Mario';
+    $('#quick').placeholder = p ? `Nuovo task in ${p.name}…` : ui.tab === 'prossimi' && ui.sel ? `Nuovo task ${relDate(ui.sel).toLowerCase()}…` : 'Scrivi un task: domani alle 9 chiama Mario';
     $('#settingsDot').hidden = !needsAttention();
   }
   function syncHtml() {
@@ -483,6 +486,7 @@
     if (a === 'projects') openProjects();
     if (a === 'compose') openTask(null, composeDefaults());
     if (a === 'intro') playIntro();
+    if (a === 'stats') openStats();
     if (a === 'lateToToday') {
       const moved = today().late.filter((x) => x.due_date < M.today()).map((x) => ({ id: x.id, due_date: x.due_date }));
       for (const m of moved) S.saveTask({ id: m.id, due_date: M.today() });
@@ -503,7 +507,48 @@
     if (ui.tab === 'oggi') return { due_date: M.today() };
     return {};
   }
-  $('#composer').addEventListener('click', () => openTask(null, composeDefaults()));
+  // ── Scrittura veloce nella barra in basso ───────────────────
+  // Si scrive lì: sopra compaiono i pezzi capiti (tocca per lasciarli nel
+  // titolo), Invio aggiunge. Il pulsante dei dettagli apre il pannello.
+  let qKeep = [];
+  const qParse = () => P.parse($('#quick').value, { projects: S.projects(), ignore: qKeep, newProjects: true, places: savedPlaces() });
+  function paintQuick() {
+    const text = $('#quick').value;
+    const box = $('#qParsed');
+    const r = text.trim() ? qParse() : null;
+    box.hidden = !r || !r.tokens.length;
+    if (box.hidden) { box.innerHTML = ''; return; }
+    box.innerHTML = r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}" data-qkeep="${esc(t.text)}" aria-label="${esc(t.label)}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('') +
+      `<span class="ptitle">${esc(r.title)}</span>`;
+  }
+  function quickSave() {
+    const text = $('#quick').value.trim();
+    if (!text) return openTask(null, composeDefaults());
+    const r = qParse();
+    const d = composeDefaults();
+    let project_id = r.project_id || d.project_id || null;
+    if (!r.project_id && r.project_name) {
+      const used = S.projects().map((p) => p.color);
+      project_id = S.saveProject({ name: r.project_name.charAt(0).toUpperCase() + r.project_name.slice(1), color: SWATCHES.find((c) => !used.includes(c)) || SWATCHES[0] }).id;
+    }
+    let due = r.due_date || d.due_date || null;
+    if (r.remind !== 'none' && !due) due = M.today();
+    const saved = S.saveTask({ title: r.title || text, due_date: due, due_time: due ? r.due_time : null, project_id, status: d.status || 'todo',
+      repeat: r.repeat, priority: r.priority || 0, remind: r.remind, remind_offset: r.remind_offset, place: r.place && Number.isFinite(r.place.lat) ? r.place : null });
+    $('#quick').value = ''; qKeep = []; paintQuick();
+    toast(`Aggiunto${saved.due_date ? ' a ' + relDate(saved.due_date).toLowerCase() + (saved.due_time ? ' ' + saved.due_time : '') : ''}: ${saved.title}`, 'Apri', () => openTask(S.task(saved.id)));
+    if (r.place && !Number.isFinite(r.place.lat)) setTimeout(() => toast(`Luogo «${r.place.name}» da impostare: apri il task`, 'Apri', () => openTask(S.task(saved.id))), 2600);
+  }
+  $('#quick').addEventListener('input', paintQuick);
+  $('#quick').addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('#quick').value = ''; qKeep = []; paintQuick(); $('#quick').blur(); } });
+  $('#composer').addEventListener('submit', (e) => { e.preventDefault(); quickSave(); });
+  $('#qParsed').addEventListener('click', (e) => { const b = e.target.closest('[data-qkeep]'); if (b) { qKeep.push(b.dataset.qkeep); paintQuick(); $('#quick').focus(); } });
+  // Dettagli: il pannello completo con quello che hai già scritto.
+  $('#qMore').addEventListener('click', () => {
+    const text = $('#quick').value;
+    openTask(null, composeDefaults());
+    if (text.trim()) { $('#fTitle').value = text; keepText = [...qKeep]; liveParse(); $('#quick').value = ''; qKeep = []; paintQuick(); }
+  });
   function closeSearch() {
     $('#searchBox').classList.remove('on');
     $('#btnSearch').setAttribute('aria-expanded', 'false');
@@ -518,7 +563,6 @@
   });
   $('#q').addEventListener('input', (e) => { ui.q = e.target.value; paintFilters(); render(); });
   $('#btnSettings').addEventListener('click', openSettings);
-  $('#btnStats').addEventListener('click', () => openStats());
 
   // ── L'ingresso di Raptor all'apertura ───────────────────────
   // Corre dentro, frena, ruggisce e saluta; poi lascia il posto all'app.
@@ -648,8 +692,83 @@
     if (kind === 'date' && v !== t.due_date) { S.saveTask({ id, due_date: v }); toast(`Spostato a ${relDate(v)}`); }
   }
 
+  // ── Swipe sulle righe (dito) ────────────────────────────────
+  // Verso destra: fatto. Verso sinistra: Rimanda. Lo scorrimento verticale
+  // resta della pagina; la pressione lunga resta per trascinare.
+  const sw = { row: null, id: null, x: 0, y: 0, dx: 0, on: false };
+  document.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    const row = e.target.closest('.list .row');
+    if (!row || row.closest('dialog')) return;
+    const id = row.querySelector('[data-toggle]')?.dataset.toggle;
+    if (id) Object.assign(sw, { row, id, x: e.clientX, y: e.clientY, dx: 0, on: false });
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (!sw.row || drag.active) return;
+    const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+    if (!sw.on) {
+      if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { sw.row = null; return; }
+      if (Math.abs(dx) < 14 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      sw.on = true;
+      cancelDrag();
+      sw.row.classList.add('swiping');
+    }
+    sw.dx = dx;
+    const w = sw.row.offsetWidth;
+    const far = Math.abs(dx) > Math.min(110, w * 0.3);
+    sw.row.style.setProperty('--sx', `${Math.max(-w * 0.6, Math.min(w * 0.6, dx))}px`);
+    sw.row.classList.toggle('swR', dx > 0);
+    sw.row.classList.toggle('swL', dx < 0);
+    if (far !== sw.row.classList.contains('far')) { sw.row.classList.toggle('far', far); if (far) navigator.vibrate?.(8); }
+  });
+  function endSwipe(apply) {
+    const { row, id, dx, on } = sw;
+    sw.row = null;
+    if (!row || !on) return;
+    const far = Math.abs(dx) > Math.min(110, row.offsetWidth * 0.3);
+    row.classList.remove('swiping', 'swR', 'swL', 'far');
+    row.style.removeProperty('--sx');
+    drag.justDropped = true;
+    setTimeout(() => { drag.justDropped = false; }, 80);
+    if (!apply || !far || !S.task(id)) return;
+    if (dx > 0) toggle(id); else openSnooze(S.task(id));
+  }
+  document.addEventListener('pointerup', () => endSwipe(true));
+  document.addEventListener('pointercancel', () => endSwipe(false));
+
+  // Rimanda veloce, dallo swipe: le stesse scelte del pannello del task.
+  function openSnooze(t) {
+    const body = $('#sideBody');
+    body.onchange = null;
+    const opts = snoozeOptions(t);
+    body.innerHTML = head('Rimanda') + `<p class="hint">${esc(t.title || 'Senza titolo')}</p>
+      <div class="snoozeBig">${opts.map((o, i) => `<button class="btn" data-sn="${i}">${o.label}<small>${esc(relDate(o.due_date))}${o.due_time ? ' ' + esc(o.due_time) : ''}</small></button>`).join('')}
+      <button class="btn" data-sn="none">Senza data<small>Toglie la scadenza</small></button></div>`;
+    body.onclick = (e) => {
+      const b = e.target.closest('[data-sn]');
+      if (!b) return;
+      const prev = { id: t.id, due_date: t.due_date, due_time: t.due_time };
+      const o = b.dataset.sn === 'none' ? { due_date: null, due_time: null } : opts[Number(b.dataset.sn)];
+      S.saveTask({ id: t.id, due_date: o.due_date, due_time: o.due_date ? o.due_time || null : null });
+      side.close();
+      toast(o.due_date ? `Rimandato a ${relDate(o.due_date).toLowerCase()}${o.due_time ? ' ' + o.due_time : ''}` : 'Data tolta', 'Annulla', () => S.saveTask(prev));
+    };
+    if (!side.open) side.showModal();
+  }
+
   // ── Pannello del task ───────────────────────────────────────
   const sheet = $('#taskSheet');
+  const wideMq = matchMedia('(min-width: 1100px)');
+  const wide = () => wideMq.matches;
+  const modalOpen = () => [...document.querySelectorAll('dialog[open]')].some((d) => d.matches(':modal'));
+  // Nella vista a due colonne il task aperto resta evidenziato nell'elenco.
+  let selId = null;
+  function markSel(id) {
+    selId = id || null;
+    for (const x of document.querySelectorAll('.sel')) x.classList.toggle('sel', false);
+    if (!selId || !document.body.classList.contains('split')) return;
+    document.querySelector(`[data-open="${CSS.escape(selId)}"]`)?.closest('.row, .card, .hero')?.classList.add('sel');
+  }
   const form = $('#taskForm');
   let editing = null;
   let fRemind = 'none', fOffset = 0, fStatus = 'todo', fPriority = 0, fPlace = null;
@@ -735,7 +854,10 @@
     $('#fParsed').innerHTML = '';
     saveLabel();
     paintSubs();
-    if (!sheet.open) sheet.showModal();
+    // Sul PC largo il pannello sta a destra e l'elenco resta usabile.
+    if (sheet.open && sheet.matches(':modal') === wide()) sheet.close();
+    if (!sheet.open) { if (wide()) { sheet.show(); document.body.classList.add('split'); } else sheet.showModal(); }
+    markSel(t && t.id);
     sheet.scrollTop = 0;
     if (!t) setTimeout(() => $('#fTitle').focus(), 50);
   }
@@ -891,6 +1013,7 @@
   });
   for (const b of $$('[data-close]', sheet)) b.addEventListener('click', () => sheet.close());
   sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
+  sheet.addEventListener('close', () => { document.body.classList.remove('split'); markSel(null); });
   $('#fDelete').addEventListener('click', () => {
     if (!editing) return;
     const id = editing.id;
@@ -1108,8 +1231,10 @@
     body.onchange = null; body.onclick = null;
     await refreshPush();
     const theme = localStorage.getItem('raptor.theme') || 'auto';
+    const grp = (t) => `<h3 class="setGroup">${t}</h3>`;
     let html = head('Impostazioni') + '<div class="setList">';
 
+    html += grp('Account');
     // Account / server
     if (S.isApp) {
       const srv = S.server();
@@ -1132,6 +1257,7 @@
       html += `<div class="setRow"><div class="txt"><b>${esc(ui.user.displayName)}</b><small>${esc(ui.user.username)} · ${ui.user.source === 'oidc' ? 'SSO' : 'account locale'}</small></div><button class="btn sm" data-s="logout">Esci</button></div>`;
     }
 
+    html += grp('Notifiche');
     // Notifiche
     if (S.isApp) {
       const st = nativeStatus() || {};
@@ -1148,23 +1274,26 @@
       html += `<div class="setRow"><div class="txt"><b>Notifiche</b><small>Questo browser non supporta le notifiche push, oppure la pagina non è in HTTPS con un certificato valido.</small></div></div>`;
     }
 
-    // Collega l'app (dal browser)
-    if (!S.isApp && ui.user) {
-      html += `<div class="setRow"><div class="txt"><b>Collega l'app Android</b><small>Nell'app: Impostazioni › Server. Con un account locale bastano utente e password; con SSO crea qui un codice e incollalo nell'app.</small></div><button class="btn sm" data-s="newDevice">Crea codice</button></div><div id="deviceOut"></div><div id="devices"></div>`;
-    }
-
+    html += grp('Aspetto');
     // Aspetto
     html += `<div class="setRow"><div class="txt"><b>Tema</b></div><div class="seg" role="group" aria-label="Tema" id="themeSeg">
       ${[['auto', 'Automatico'], ['light', 'Chiaro'], ['dark', 'Scuro']].map(([v, l]) => `<button data-theme-v="${v}" aria-pressed="${theme === v}">${l}</button>`).join('')}</div></div>`;
     html += `<div class="setRow"><div class="txt"><b>Raptor all'apertura</b><small>Entra correndo, ruggisce e ti saluta.</small></div><div class="seg" role="group" aria-label="Raptor all'apertura" id="introSeg">
       ${[['on', 'Sì'], ['off', 'No']].map(([v, l]) => `<button data-intro-v="${v}" aria-pressed="${(localStorage.getItem('raptor.intro') || 'on') === v}">${l}</button>`).join('')}</div></div>`;
-    html += `<div class="setRow"><div class="txt"><b>Progetti</b><small>${S.projects().length} progetti</small></div><button class="btn sm" data-s="projects">Gestisci</button></div>`;
+    html += grp('Organizza');
+    html += `<div class="setRow"><div class="txt"><b>Progetti</b><small>${S.projects().length} ${S.projects().length === 1 ? 'progetto' : 'progetti'}</small></div><button class="btn sm" data-s="projects">Gestisci</button></div>`;
+    html += `<div class="setRow"><div class="txt"><b>La tua settimana</b><small>Task fatti, giorni di fila, pomodori.</small></div><button class="btn sm" data-s="stats">Apri</button></div>`;
+    if (!S.isApp) html += `<div class="setRow"><div class="txt"><b>Scorciatoie da tastiera</b><small>N nuovo task, / cerca, 1 2 3 schede, ? aiuto.</small></div><button class="btn sm" data-s="keys">Mostra</button></div>`;
+    html += grp('Integrazioni');
+    if (!S.isApp || S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Calendario (Outlook, Google)</b><small>Un link da aggiungere come calendario da Internet: mostra i task con una data. Solo lettura, si aggiorna da solo.</small></div><div class="btns" id="calBtns"><button class="btn sm" data-s="calNew">Crea link</button></div></div><div id="calOut"></div>`;
     if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Task via email</b><small>Scrivi o inoltra una mail a Raptor: l'oggetto diventa il task.</small></div><button class="btn sm" data-s="mail">Imposta</button></div>`;
     html += `<div class="setRow"><div class="txt"><b>Importa da Todoist</b><small>Da file CSV${S.hasServer() ? ' o direttamente dal tuo account' : ''}.</small></div><button class="btn sm" data-s="import">Importa</button></div>`;
-    html += `<div class="setRow"><div class="txt"><b>La tua settimana</b><small>Task fatti, giorni di fila, pomodori.</small></div><button class="btn sm" data-s="stats">Apri</button></div>`;
-    if (!S.isApp || S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Calendario (Outlook, Google)</b><small>Un link da aggiungere come calendario da Internet: mostra i task con una data. Solo lettura, si aggiorna da solo.</small></div><div class="btns" id="calBtns"><button class="btn sm" data-s="calNew">Crea link</button></div></div><div id="calOut"></div>`;
-    if (!S.isApp) html += `<div class="setRow"><div class="txt"><b>Scorciatoie da tastiera</b><small>N nuovo task, / cerca, 1 2 3 schede, ? aiuto.</small></div><button class="btn sm" data-s="keys">Mostra</button></div>`;
+    // Collega l'app (dal browser)
+    if (!S.isApp && ui.user) {
+      html += `<div class="setRow"><div class="txt"><b>Collega l'app Android</b><small>Nell'app: Impostazioni › Server. Con un account locale bastano utente e password; con SSO crea qui un codice e incollalo nell'app.</small></div><button class="btn sm" data-s="newDevice">Crea codice</button></div><div id="deviceOut"></div><div id="devices"></div>`;
+    }
 
+    html += grp('Sistema');
     if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Utenti</b><small>Amministrazione degli account locali.</small></div><button class="btn sm" data-s="users">Gestisci</button></div>`;
     if (S.isApp && S.native?.canUpdate?.()) html += `<div class="setRow"><div class="txt"><b>Raptor ${esc(S.native.appVersion())}</b><small>Si aggiorna da solo quando esce una versione nuova.</small></div><button class="btn sm" data-s="checkUpdate">Controlla</button></div>`;
     else html += `<div class="setRow"><div class="txt"><small>Raptor ${esc(S.native?.appVersion?.() || '')}</small></div></div>`;
@@ -1460,27 +1589,34 @@
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const voiceOk = () => !!(S.native?.listen || SR);
   let rec = null;
+  let voiceTarget = 'sheet';
   function voiceText(text) {
     $('#fMic').classList.remove('on');
+    $('#qMic').classList.remove('on');
     if (!text) return;
-    const inp = $('#fTitle');
+    const inp = voiceTarget === 'quick' ? $('#quick') : $('#fTitle');
     inp.value = (inp.value.trim() ? inp.value.trim() + ' ' : '') + text;
-    liveParse();
+    if (voiceTarget === 'quick') paintQuick(); else liveParse();
     inp.focus();
   }
   window.raptorVoice = (text) => { if (text === null) toast('Riconoscimento vocale non disponibile'); voiceText(text); };
-  $('#fMic').addEventListener('click', () => {
-    if (S.native?.listen) { $('#fMic').classList.add('on'); return S.native.listen(); }
+  $('#qMic').hidden = !voiceOk();
+  $('#qMic').addEventListener('click', () => startVoice('quick'));
+  $('#fMic').addEventListener('click', () => startVoice('sheet'));
+  function startVoice(target) {
+    voiceTarget = target;
+    const btn = target === 'quick' ? $('#qMic') : $('#fMic');
+    if (S.native?.listen) { btn.classList.add('on'); return S.native.listen(); }
     if (!SR) return;
     if (rec) { rec.stop(); return; }
     rec = new SR();
     rec.lang = 'it-IT'; rec.interimResults = false; rec.maxAlternatives = 1;
     rec.onresult = (e) => voiceText(e.results[0][0].transcript);
     rec.onerror = (e) => { if (e.error !== 'aborted' && e.error !== 'no-speech') toast('Dettatura: ' + (e.error === 'not-allowed' ? 'microfono non consentito' : e.error)); };
-    rec.onend = () => { rec = null; $('#fMic').classList.remove('on'); };
-    $('#fMic').classList.add('on');
+    rec.onend = () => { rec = null; btn.classList.remove('on'); };
+    btn.classList.add('on');
     rec.start();
-  });
+  }
   // Dal + del widget Android
   window.raptorCompose = () => { if (!sheet.open) openTask(null, { due_date: M.today() }); };
 
@@ -1656,7 +1792,7 @@
   }
 
   // ── Scorciatoie da tastiera (web) ───────────────────────────
-  const KEYS = [['N', 'Nuovo task'], ['/', 'Cerca'], ['1 2 3', 'Oggi, Prossimi, Progetti'], ['S', 'Statistiche della settimana'],
+  const KEYS = [['N', 'Scrivi nella barra (Invio aggiunge, Esc pulisce)'], ['/', 'Cerca'], ['1 2 3', 'Oggi, Prossimi, Progetti'], ['S', 'Statistiche della settimana'],
     ['P', 'Ferma o riprendi il pomodoro'], ['G', 'Vai a oggi nel calendario'], ['Esc', 'Chiudi pannello o ricerca'], ['Ctrl Invio', 'Salva il task'], ['?', 'Questo aiuto']];
   function openKeys() {
     const body = $('#sideBody');
@@ -1668,11 +1804,12 @@
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && sheet.open) { e.preventDefault(); form.requestSubmit(); return; }
     const el = e.target;
     const typing = el.closest && (el.closest('input,textarea,select,[contenteditable]'));
-    if (e.key === 'Escape' && !document.querySelector('dialog[open]') && $('#searchBox').classList.contains('on')) { closeSearch(); render(); return; }
-    if (typing || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]') || document.querySelector('.alarmOverlay')) return;
+    if (e.key === 'Escape' && sheet.open && !sheet.matches(':modal') && !modalOpen()) { sheet.close(); return; }
+    if (e.key === 'Escape' && !modalOpen() && $('#searchBox').classList.contains('on')) { closeSearch(); render(); return; }
+    if (typing || e.ctrlKey || e.metaKey || e.altKey || modalOpen() || document.querySelector('.alarmOverlay')) return;
     const k = e.key.toLowerCase();
     const act = {
-      n: () => openTask(null, composeDefaults()),
+      n: () => $('#quick').focus(),
       '+': () => openTask(null, composeDefaults()),
       '/': () => $('#btnSearch').click(),
       f: () => $('#btnSearch').click(),

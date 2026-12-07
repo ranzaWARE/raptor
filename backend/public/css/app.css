@@ -390,3 +390,58 @@ kbd{ font: inherit; font-size: 12px; font-weight: 600; min-width: 26px; text-ali
 .quick{ grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .sheet.isNew:not(.show-place) .more-place{ display: none; }
 .sync.off, .syncState.off{ color: var(--warn); }
+
+/* ── Swipe sulle righe ─────────────────────────────────── */
+.list .row{ position: relative; overflow: hidden; touch-action: pan-y; }
+.row.swiping > *{ transform: translateX(var(--sx, 0)); background: var(--surface-raised); position: relative; z-index: 1; }
+.row.swiping .check{ border-radius: 8px 0 0 8px; }
+.row.swiping::before{ position: absolute; inset: 0; display: flex; align-items: center; padding: 0 18px; font-size: 14px; font-weight: 700; color: #fff; opacity: .55; transition: opacity .1s; }
+.row.swiping.far::before{ opacity: 1; }
+.row.swR::before{ content: "✓  Fatto"; background: var(--auror-success); justify-content: flex-start; }
+.row.swL::before{ content: "Rimanda  ›"; background: var(--auror-brand-dark); justify-content: flex-end; }
+.snoozeBig{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.snoozeBig .btn{ flex-direction: column; gap: 2px; min-height: 64px; }
+.snoozeBig .btn small{ font-weight: 400; font-size: 12px; color: var(--text-muted); }
+
+/* ── Impostazioni a gruppi ─────────────────────────────── */
+.setGroup{ margin: 18px 0 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--kick); }
+.setList > .setGroup:first-child{ margin-top: 4px; }
+.setGroup + .setRow, .setGroup + form, .setGroup + * { border-top: 0; }
+.row.swiping{ padding-right: 0; }
+.row.swiping .open{ padding-right: 12px; }
+
+/* ── Priorità come bordo ───────────────────────────────── */
+.prio1{ --pc: #d64545; } .prio2{ --pc: #d98c00; } .prio3{ --pc: #2f6f9f; }
+.row.prio1, .row.prio2, .row.prio3, .card.prio1, .card.prio2, .card.prio3, .hero.prio1, .hero.prio2, .hero.prio3{ box-shadow: inset 4px 0 0 var(--pc); }
+
+/* ── Barra «fatti» che apre la settimana ───────────────── */
+button.progress{ width: 100%; border: 0; background: transparent; padding: 6px 0; margin-top: 8px; font: inherit; font-size: 13px; color: var(--text-muted); text-align: left; cursor: pointer; border-radius: 8px; }
+button.progress:hover .track{ background: var(--border); }
+button.progress .pchart{ width: 16px; height: 16px; opacity: .7; }
+
+/* ── Barra di scrittura veloce ─────────────────────────── */
+.composer{ padding: 0 6px 0 4px; gap: 4px; }
+.composer:focus-within{ border-color: var(--accent); box-shadow: var(--shadow-md), var(--focus-ring); }
+.qInput{ flex: 1; min-width: 0; height: 100%; border: 0; background: transparent; font-size: 16px; padding: 0 10px; outline: none; }
+.qInput::placeholder{ color: var(--text-muted); }
+.qBtn{ width: 38px; height: 42px; flex: none; border: 0; border-radius: 9px; background: transparent; color: var(--text-muted); display: flex; align-items: center; justify-content: center; padding: 0; }
+.qBtn:hover{ background: var(--surface-sunken); color: var(--text); }
+.qBtn.on{ background: var(--accent); color: var(--text-on-accent); animation: pulse 1s infinite; }
+.composer .plus{ border: 0; padding: 0; }
+.qParsed{ pointer-events: auto; max-width: 760px; margin: 0 auto 8px; display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 6px; border-radius: 12px; background: var(--surface-raised); border: 1px solid var(--border-soft); box-shadow: var(--shadow-sm); }
+.qParsed .pchip{ flex: none; }
+.qParsed .ptitle{ flex: none; font-size: 13px; font-weight: 600; color: var(--text-secondary); padding: 0 6px; white-space: nowrap; }
+
+/* ── PC largo: elenco a sinistra, task a destra ────────── */
+@media (min-width: 1100px){
+  body.split .app{ padding-right: 460px; }
+  body.split .dock{ right: 460px; }
+  body.split .tabs{ right: 460px; }
+  dialog.sheet.task[open]:not(:modal){ overflow-y: auto; position: fixed; inset: 0 0 0 auto; margin: 0; width: 460px; max-width: 460px; height: 100%; max-height: 100%; border-radius: 0; border: 0; border-left: 1px solid var(--border); box-shadow: -8px 0 24px rgba(17,24,39,.06); z-index: 20; animation: none; transform: none; }
+  dialog.sheet.task[open]:not(:modal) .grab{ display: none; }
+  .row.sel, .card.sel, .hero.sel{ outline: 2px solid var(--accent); outline-offset: -1px; }
+}
+.pchip.k-priority{ background: rgba(214,69,69,.12); color: #9b2c2c; }
+.pchip.k-place{ background: rgba(91,140,90,.16); color: #2f5a2e; }
+[data-theme="dark"] .pchip.k-priority{ color: #f3a3a3; }
+[data-theme="dark"] .pchip.k-place{ color: #a8d5a7; }
