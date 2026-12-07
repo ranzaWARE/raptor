@@ -344,3 +344,60 @@ test('luogo del task: validato e restituito come oggetto', async () => {
   const r = await c('/api/sync', { body: { since: 0, tasks: [{ id: 'place-task-1', title: 'Latte', place: { name: 'Casa', lat: 45.4, lng: 11.1 }, updated_at: Date.now() }] } });
   assert.equal(r.json.tasks.find((x) => x.id === 'place-task-1').place.name, 'Casa');
 });
+
+test('kanban: colonne pulite, posto del task, regole e raccolta', () => {
+  const B = require('../public/js/board.js');
+  assert.equal(B.clean(null), null);
+  assert.equal(B.clean({ cols: [] }), null);
+  const b = B.clean({ cols: [{ id: 'todo', name: ' Da fare ', status: 'todo' }, { id: 'todo', name: 'x'.repeat(80), status: 'boh', limit: 500, pull: 'late',
+    rules: { due: 'tomorrow', priority: 1, remind: 'notify', subs: ['Controlla', '', 'Firma'], subsDone: true, hack: 1 } }, { id: 'ok', name: 'Fatto', status: 'done' }] });
+  assert.equal(b.cols.length, 3);
+  assert.equal(b.cols[0].name, 'Da fare');
+  assert.notEqual(b.cols[1].id, 'todo');
+  assert.equal(b.cols[1].name.length, 40);
+  assert.equal(b.cols[1].status, 'todo');
+  assert.equal(b.cols[1].limit, 99);
+  assert.deepEqual(b.cols[1].rules, { due: 'tomorrow', priority: 1, remind: 'notify', subsDone: true, subs: ['Controlla', 'Firma'] });
+  const list = [
+    { id: 'todo', status: 'todo' }, { id: 'rev', status: 'doing', pull: 'late', rules: { priority: 1 } },
+    { id: 'doing', status: 'doing' }, { id: 'done', status: 'done' },
+  ];
+  // il task sta nella sua colonna se lo stato combacia, altrimenti nella prima giusta
+  assert.equal(B.colOf({ col: 'rev', status: 'doing' }, list).id, 'rev');
+  assert.equal(B.colOf({ col: 'rev', status: 'done' }, list).id, 'done');
+  assert.equal(B.colOf({ status: 'doing' }, list).id, 'doing');
+  assert.equal(B.colOf({ status: 'doing' }, list.filter((c) => c.id !== 'doing')).id, 'rev');
+  assert.equal(B.colOf({ status: 'done' }, [{ id: 'a', status: 'todo' }]), null);
+  const t0 = '2026-03-10';
+  assert.deepEqual(B.entryPatch({ due_date: null, priority: 0, remind: 'none' }, { rules: { due: '+3', priority: 2, remind: 'alarm' } }, t0), { due_date: '2026-03-13', priority: 2, remind: 'alarm' });
+  assert.deepEqual(B.entryPatch({ due_date: null, remind: 'none' }, { rules: { remind: 'notify' } }, t0), { remind: 'notify', due_date: t0 });
+  assert.deepEqual(B.entryPatch({ due_date: t0, due_time: '09:00', priority: 2 }, { rules: { due: 'none', priority: 2 } }, t0), { due_date: null, due_time: null });
+  // raccolta: i task in ritardo vanno in «rev», una volta lì ci restano
+  assert.equal(B.pullTarget({ status: 'todo', due_date: '2026-03-09' }, list, t0).id, 'rev');
+  assert.equal(B.pullTarget({ status: 'doing', col: 'rev', due_date: '2026-03-09' }, list, t0), null);
+  assert.equal(B.pullTarget({ status: 'todo', due_date: t0 }, list, t0), null);
+  assert.equal(B.pullTarget({ status: 'done', due_date: '2026-03-01' }, list, t0), null);
+});
+
+test('kanban: le colonne viaggiano col progetto; il membro cambia solo quelle', async () => {
+  const a = client(), b = client();
+  await a('/api/login', { body: { username: 'marco', password: 'password-lunga' } });
+  await b('/api/login', { body: { username: 'collega', password: 'password-lunga' } });
+  const now = Date.now() + 100000;
+  const board = { cols: [{ id: 'todo', name: 'Da fare', status: 'todo' }, { id: 'c4', name: 'Verifica', status: 'doing', rules: { priority: 1 } }, { id: 'done', name: 'Fatto', status: 'done' }] };
+  await a('/api/sync', { body: { since: 0, projects: [{ id: 'board-p1', name: 'Officina', board, updated_at: now }],
+    tasks: [{ id: 'board-t1', title: 'Collaudo', project_id: 'board-p1', status: 'doing', col: 'c4', updated_at: now }, { id: 'board-t2', title: 'x', col: '../hack', updated_at: now }] } });
+  let r = await a('/api/sync', { body: { since: 0 } });
+  const p = r.json.projects.find((x) => x.id === 'board-p1');
+  assert.equal(p.board.cols[1].name, 'Verifica');
+  assert.deepEqual(p.board.cols[1].rules, { priority: 1 });
+  assert.equal(r.json.tasks.find((x) => x.id === 'board-t1').col, 'c4');
+  assert.equal(r.json.tasks.find((x) => x.id === 'board-t2').col, null);
+  await a('/api/projects/board-p1/members', { body: { username: 'collega' } });
+  const nb = { cols: [...board.cols.slice(0, 2), { id: 'c5', name: 'Spedito', status: 'done' }] };
+  await b('/api/sync', { body: { since: 0, projects: [{ id: 'board-p1', name: 'Rinominato', color: '#000000', board: nb, updated_at: now + 10 }] } });
+  r = await a('/api/sync', { body: { since: 0 } });
+  const q = r.json.projects.find((x) => x.id === 'board-p1');
+  assert.equal(q.name, 'Officina');
+  assert.equal(q.board.cols[2].name, 'Spedito');
+});

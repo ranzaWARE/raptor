@@ -6,6 +6,7 @@
 (function () {
   const S = window.RaptorStore;
   const M = window.RaptorModel;
+  const B = window.RaptorBoard;
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -33,6 +34,8 @@
     check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+    more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
+    bolt: '<path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H13z"/>',
   };
   const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`;
   const checkSvg = '<span><svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg></span>';
@@ -277,18 +280,27 @@
     const p = currentProject();
     const mine = S.tasks().filter((t) => inProject(t, p.id) && !isSub(t));
     if (ui.projView === 'kanban') {
-      const cols = [
-        ['todo', mine.filter((t) => t.status === 'todo').sort(byDue)],
-        ['doing', mine.filter((t) => t.status === 'doing').sort(byDue)],
-        ['done', mine.filter((t) => t.status === 'done').sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0)).slice(0, 30)],
-      ];
-      return `<div class="board">${cols.map(([st, items]) => `
-        <section class="col" data-drop="status:${st}" aria-label="${STATUS[st]}">
-          <div class="colHead"><h2><i class="st-${st}"></i>${STATUS[st]}</h2><span class="count">${items.length}</span></div>
-          ${items.map((t) => `<button class="card ${t.status === 'done' ? 'done' : ''} ${prioCls(t)}" data-open="${t.id}" data-drag="${t.id}">
-            <span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, { project: false })}</button>`).join('')}
-          <button class="addCol" data-new-status="${st}">+ Aggiungi</button>
-        </section>`).join('')}</div>`;
+      // Colonne del progetto (modificabili); «Senza progetto» ha quelle di base.
+      const real = S.project(p.id);
+      const list = B.cols(real);
+      const by = new Map(list.map((c) => [c.id, []]));
+      for (const t of mine) { const c = B.colOf(t, list); if (c) by.get(c.id).push(t); }
+      const card = (t) => `<button class="card ${t.status === 'done' ? 'done' : ''} ${prioCls(t)}" data-open="${t.id}" data-drag="${t.id}">
+            <span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, { project: false })}</button>`;
+      return `<div class="board">${list.map((c) => {
+        const all = by.get(c.id);
+        const items = c.status === 'done' ? all.sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0)).slice(0, 30) : all.sort(byDue);
+        const auto = B.describe(c);
+        const full = c.limit && all.length > c.limit;
+        return `<section class="col" data-drop="col:${esc(c.id)}" aria-label="${esc(c.name)}">
+          <div class="colHead"><h2><i class="st-${c.status}"></i><span class="cn">${esc(c.name)}</span></h2>
+            <span class="count ${full ? 'full' : ''}" title="${c.limit ? `Limite: ${c.limit}` : ''}">${all.length}${c.limit ? '/' + c.limit : ''}</span>
+            ${real ? `<button class="colEdit" data-coledit="${esc(c.id)}" aria-label="Modifica colonna ${esc(c.name)}">${ic('more')}</button>` : ''}</div>
+          ${auto.length ? `<button class="colAuto" data-coledit="${esc(c.id)}" aria-label="Regole di ${esc(c.name)}">${ic('bolt')}<span>${esc(cap(auto.join(', ')))}</span></button>` : ''}
+          ${items.map(card).join('')}
+          <button class="addCol" data-new-col="${esc(c.id)}">+ Aggiungi</button>
+        </section>`;
+      }).join('')}${real && list.length < B.MAX_COLS ? '<button class="colNew" data-act="colNew">+ Colonna</button>' : ''}</div>`;
     }
     const o = mine.filter((t) => t.status !== 'done'), t0 = M.today();
     const done = mine.filter((t) => t.status === 'done').sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0)).slice(0, 50);
@@ -469,7 +481,7 @@
   // ── Eventi principali ───────────────────────────────────────
   document.addEventListener('click', (e) => {
     if (drag.justDropped) return;
-    const t = e.target.closest('[data-toggle],[data-open],[data-tab],[data-proj],[data-act],[data-day],[data-goday],[data-cal],[data-projview],[data-new-status],[data-new-date]');
+    const t = e.target.closest('[data-toggle],[data-open],[data-tab],[data-proj],[data-act],[data-day],[data-goday],[data-cal],[data-projview],[data-new-status],[data-new-date],[data-new-col],[data-coledit]');
     if (!t || t.closest('dialog') || t.closest('#intro')) return;
     if (t.dataset.toggle) return toggle(t.dataset.toggle);
     if (t.dataset.open) return openTask(S.task(t.dataset.open));
@@ -480,6 +492,11 @@
     if (t.dataset.cal) { ui.cal = t.dataset.cal; save('raptor.cal', ui.cal); if (ui.cal === 'week' && ui.sel && (ui.sel <= M.today() || ui.sel > M.addDays(M.today(), 7))) ui.sel = null; return render(); }
     if (t.dataset.projview) { ui.projView = t.dataset.projview; save('raptor.projView', ui.projView); return render(); }
     if (t.dataset.newStatus) return openTask(null, { status: t.dataset.newStatus });
+    if (t.dataset.newCol) {
+      const c = B.cols(S.project(ui.project)).find((x) => x.id === t.dataset.newCol);
+      return openTask(null, { status: c ? c.status : 'todo', col: t.dataset.newCol });
+    }
+    if (t.dataset.coledit) return openColEdit(ui.project, t.dataset.coledit);
     if (t.dataset.newDate) return openTask(null, { due_date: t.dataset.newDate });
     const a = t.dataset.act;
     if (a === 'toggleDone') { ui.showDone = !ui.showDone; render(); }
@@ -487,6 +504,7 @@
     if (a === 'allDays') { ui.sel = null; render(); }
     if (a === 'back') go('progetti');
     if (a === 'projects') openProjects();
+    if (a === 'colNew') addColumn(ui.project);
     if (a === 'compose') openTask(null, composeDefaults());
     if (a === 'intro') playIntro();
     if (a === 'stats') openStats();
@@ -688,11 +706,180 @@
     const t = S.task(id);
     if (!t || !target) return;
     const [kind, v] = target.split(':');
+    if (kind === 'col') return moveToCol(id, v);
     if (kind === 'status' && v !== t.status) {
       if (v === 'done') maybeUndo(S.toggleDone(id));
       else S.saveTask({ id, status: v });
     }
     if (kind === 'date' && v !== t.due_date) { S.saveTask({ id, due_date: v }); toast(`Spostato a ${relDate(v)}`); }
+  }
+
+  // ── Kanban: spostare tra colonne, regole automatiche ───────
+  // Entrando in una colonna il task prende lo stato della colonna e le sue
+  // regole (scadenza, priorità, avviso, sottotask). Annulla rimette tutto.
+  const SNAP = ['status', 'col', 'due_date', 'due_time', 'priority', 'remind', 'remind_offset'];
+  const sameProject = (a, b) => (a.project_id || null) === (b.project_id || null);
+  function moveToCol(id, colId, opts = {}) {
+    const t = S.task(id);
+    if (!t) return null;
+    const list = B.cols(S.project(t.project_id));
+    const c = list.find((x) => x.id === colId);
+    if (!c) return null;
+    const from = B.colOf(t, list);
+    if (from && from.id === c.id && !opts.force) return null;
+    const prev = Object.fromEntries(SNAP.map((k) => [k, t[k] ?? null]));
+    const kidsPrev = S.children(id).map((k) => ({ id: k.id, status: k.status }));
+    const patch = B.entryPatch(t, c, M.today());
+    let saved;
+    if (c.status === 'done' && t.status !== 'done') {
+      S.saveTask({ id, col: c.id, ...patch });
+      if (!opts.quiet) roar();
+      saved = S.toggleDone(id);
+    } else saved = S.saveTask({ id, col: c.id, ...patch, status: c.status });
+    const r = c.rules || {};
+    if (r.subsDone) for (const k of S.children(id)) if (k.status !== 'done') S.saveTask({ id: k.id, status: 'done' });
+    const added = [];
+    if (r.subs) {
+      const have = new Set(S.children(id).map((k) => fold(k.title)));
+      for (const title of r.subs) {
+        if (have.has(fold(title))) continue;
+        have.add(fold(title));
+        added.push(S.saveTask({ parent_id: id, project_id: t.project_id, title, status: 'todo', position: Date.now() + added.length }).id);
+      }
+    }
+    if (opts.quiet) return saved;
+    const undo = () => {
+      S.saveTask({ id, ...prev });
+      for (const k of kidsPrev) if (S.task(k.id) && S.task(k.id).status !== k.status) S.saveTask(k);
+      for (const k of added) S.deleteTask(k);
+    };
+    const n = S.tasks().filter((x) => sameProject(x, t) && !isSub(x) && B.colOf(x, list)?.id === c.id).length;
+    const over = c.limit && n > c.limit ? ` · ${n} su ${c.limit}, oltre il limite` : '';
+    const ruled = Object.keys(patch).length || r.subsDone || added.length;
+    if (saved.status === 'done') toast(`Fatto: ${t.title}${over}`, 'Annulla', undo);
+    else if (c.status === 'done') toast(`Prossima volta: ${relDate(saved.due_date)}`, 'Annulla', undo);
+    else if (ruled || over) toast(`In «${c.name}»${ruled ? ': ' + B.describe({ rules: c.rules }).join(', ') : ''}${over}`, 'Annulla', undo);
+    return saved;
+  }
+
+  // «Raccogli qui da sola»: dopo ogni modifica, all'avvio e al ritorno
+  // nell'app, i task che ne hanno diritto vanno nella colonna che li raccoglie.
+  let pullTimer = null;
+  const schedulePull = () => { clearTimeout(pullTimer); pullTimer = setTimeout(autoPull, 400); };
+  function autoPull() {
+    const t0 = M.today();
+    for (const p of S.projects()) {
+      const list = B.cols(p);
+      if (!list.some((c) => c.pull)) continue;
+      for (const t of S.tasks()) {
+        if (t.project_id !== p.id || t.status === 'done' || isSub(t)) continue;
+        const c = B.pullTarget(t, list, t0);
+        if (c) moveToCol(t.id, c.id, { quiet: true });
+      }
+    }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) schedulePull(); });
+
+  // ── Modifica delle colonne ──────────────────────────────────
+  const boardOf = (pid) => { const p = S.project(pid); return p ? { cols: B.cols(p).map((c) => ({ ...c, rules: { ...c.rules } })) } : null; };
+  const saveBoard = (pid, b) => S.saveProject({ id: pid, board: B.clean(b) });
+  const tasksInCol = (pid, cid) => {
+    const list = B.cols(S.project(pid));
+    return S.tasks().filter((t) => t.project_id === pid && !isSub(t) && B.colOf(t, list)?.id === cid);
+  };
+  function addColumn(pid) {
+    const b = boardOf(pid);
+    if (!b) return;
+    if (b.cols.length >= B.MAX_COLS) return toast(`Al massimo ${B.MAX_COLS} colonne`);
+    const id = B.newId(b.cols);
+    const at = b.cols.findIndex((c) => c.status === 'done');
+    b.cols.splice(at < 0 ? b.cols.length : at, 0, { id, name: 'Nuova colonna', status: 'doing', limit: 0, pull: '', rules: {} });
+    saveBoard(pid, b);
+    openColEdit(pid, id, true);
+  }
+  function openColEdit(pid, cid, fresh = false) {
+    const body = $('#sideBody');
+    const opt = (list, cur) => list.map(([v, l]) => `<option value="${v}" ${String(cur ?? '') === v ? 'selected' : ''}>${l}</option>`).join('');
+    const draw = () => {
+      const b = boardOf(pid);
+      const i = b ? b.cols.findIndex((c) => c.id === cid) : -1;
+      if (i < 0) return side.close();
+      const c = b.cols[i], r = c.rules;
+      body.innerHTML = head('Colonna') + `<form class="setList colForm" novalidate>
+        <label class="field"><span>Nome</span><input class="inp" name="name" maxlength="40" value="${esc(c.name)}" autocomplete="off"></label>
+        <div class="field"><span>I task in questa colonna sono</span><div class="seg" role="group" aria-label="Stato">${B.STATUS.map((st) => `<button type="button" data-cst="${st}" aria-pressed="${c.status === st}">${STATUS[st]}</button>`).join('')}</div></div>
+        <label class="field"><span>Limite di task (0 = nessuno)</span><input class="inp" name="limit" type="number" min="0" max="99" inputmode="numeric" value="${c.limit || 0}"></label>
+        <h3 class="setGroup">${ic('bolt')}Quando un task entra qui</h3>
+        <div class="grid2">
+          <label class="field"><span>Scadenza</span><select class="inp" name="due">${opt([['', 'Non cambiare'], ['today', 'Oggi'], ['tomorrow', 'Domani'], ['+3', 'Tra 3 giorni'], ['+7', 'Tra una settimana'], ['none', 'Togli la data']], r.due)}</select></label>
+          <label class="field"><span>Priorità</span><select class="inp" name="priority">${opt([['', 'Non cambiare'], ['1', 'Alta'], ['2', 'Media'], ['3', 'Bassa'], ['0', 'Nessuna']], r.priority)}</select></label>
+        </div>
+        <label class="field"><span>Avviso</span><select class="inp" name="remind">${opt([['', 'Non cambiare'], ['notify', 'Notifica'], ['alarm', 'Sveglia'], ['none', 'Nessuno']], r.remind)}</select></label>
+        <label class="field"><span>Aggiungi sottotask (uno per riga)</span><textarea class="inp" name="subs" rows="3" placeholder="Es. Controllare il preventivo">${esc((r.subs || []).join('\n'))}</textarea></label>
+        <label class="chkRow"><input type="checkbox" name="subsDone" ${r.subsDone ? 'checked' : ''}> Segna come fatti i sottotask</label>
+        <h3 class="setGroup">Raccogli qui da sola</h3>
+        <label class="field"><span class="sr">Raccogli qui da sola</span><select class="inp" name="pull">${opt([['', 'No'], ['late', 'I task in ritardo'], ['today', 'I task in scadenza oggi o in ritardo']], c.pull)}</select></label>
+        <p class="hint">Le regole valgono quando sposti un task qui, quando lo crei con «+ Aggiungi» in questa colonna e quando la colonna lo raccoglie da sola.</p>
+        <div class="colMove"><button type="button" class="btn sm grow" data-cmove="-1" ${i === 0 ? 'disabled' : ''}>${ic('left')}A sinistra</button><button type="button" class="btn sm grow" data-cmove="1" ${i === b.cols.length - 1 ? 'disabled' : ''}>A destra${ic('right')}</button></div>
+        <button type="button" class="btn danger" data-cdel ${b.cols.length < 2 ? 'disabled' : ''}>Elimina colonna</button>
+      </form>`;
+    };
+    const update = (fn) => {
+      const b = boardOf(pid);
+      const c = b && b.cols.find((x) => x.id === cid);
+      if (c) { fn(c, b); saveBoard(pid, b); }
+    };
+    const setRule = (c, k, v) => { if (v === '' || v === false) delete c.rules[k]; else c.rules[k] = v; };
+    const apply = (el) => update((c) => {
+      const n = el.name;
+      if (n === 'name') c.name = el.value.trim() || 'Colonna';
+      if (n === 'limit') c.limit = Math.max(0, Math.min(99, Math.round(Number(el.value)) || 0));
+      if (n === 'pull') c.pull = el.value;
+      if (n === 'due' || n === 'remind') setRule(c, n, el.value);
+      if (n === 'priority') setRule(c, n, el.value === '' ? '' : Number(el.value));
+      if (n === 'subs') { const l = el.value.split('\n').map((x) => x.trim()).filter(Boolean); setRule(c, n, l.length ? l : ''); }
+      if (n === 'subsDone') setRule(c, n, el.checked);
+    });
+    let typing = null;
+    body.oninput = (e) => {
+      if (!['name', 'limit', 'subs'].includes(e.target.name)) return;
+      clearTimeout(typing);
+      typing = setTimeout(() => apply(e.target), 400);
+    };
+    body.onchange = (e) => { if (e.target.name) { clearTimeout(typing); apply(e.target); } };
+    body.onclick = (e) => {
+      const st = e.target.closest('[data-cst]');
+      if (st) {
+        // Cambia lo stato della colonna: i task che ci sono la seguono.
+        const inside = tasksInCol(pid, cid);
+        update((c) => { c.status = st.dataset.cst; });
+        for (const t of inside) {
+          if (t.status === st.dataset.cst) S.saveTask({ id: t.id, col: cid });
+          else if (st.dataset.cst === 'done') { S.saveTask({ id: t.id, col: cid }); S.toggleDone(t.id); }
+          else S.saveTask({ id: t.id, col: cid, status: st.dataset.cst });
+        }
+        return draw();
+      }
+      const mv = e.target.closest('[data-cmove]');
+      if (mv) {
+        update((c, b) => { const i = b.cols.indexOf(c), j = i + Number(mv.dataset.cmove); if (j >= 0 && j < b.cols.length) { b.cols.splice(i, 1); b.cols.splice(j, 0, c); } });
+        return draw();
+      }
+      if (e.target.closest('[data-cdel]')) {
+        const b = boardOf(pid);
+        const c = b && b.cols.find((x) => x.id === cid);
+        if (!c || b.cols.length < 2) return;
+        const n = tasksInCol(pid, cid).length;
+        if (n && !confirm(`Eliminare la colonna «${c.name}»? I suoi ${n} task vanno nella prima colonna con lo stesso stato.`)) return;
+        b.cols = b.cols.filter((x) => x !== c);
+        saveBoard(pid, b);
+        side.close();
+        toast(`Colonna «${c.name}» eliminata`);
+      }
+    };
+    draw();
+    if (!side.open) side.showModal();
+    if (fresh) { const n = $('[name="name"]', body); n.focus(); n.select(); }
   }
 
   // ── Swipe sulle righe (dito) ────────────────────────────────
@@ -805,6 +992,7 @@
   }
   const form = $('#taskForm');
   let editing = null;
+  let newCol = null; // nuovo task creato dentro una colonna del Kanban
   let fRemind = 'none', fOffset = 0, fStatus = 'todo', fPriority = 0, fPlace = null;
   // Inserimento a parole: cosa ha riconosciuto, cosa resta testo, cosa è stato cambiato a mano.
   const P = window.RaptorParse;
@@ -849,6 +1037,7 @@
   // cambiarli. Un task esistente: tutti i campi, Rimanda e Segna come fatto.
   function openTask(t, defaults = {}) {
     editing = t;
+    newCol = t ? null : defaults.col || null;
     const v = t || { title: '', notes: '', due_date: defaults.due_date ?? null, due_time: null, project_id: defaults.project_id ?? (ui.tab === 'progetto' && ui.project !== 'none' ? ui.project : null), status: defaults.status || 'todo', repeat: 'none', remind: 'none', remind_offset: 0 };
     const par = t && S.parent(t);
     sheet.className = 'sheet task ' + (t ? 'isEdit' : 'isNew') + (par ? ' isSub' : '');
@@ -1078,13 +1267,15 @@
       remind: fRemind, remind_offset: fRemind === 'none' ? 0 : fOffset,
     };
     if (editing) fields.id = editing.id;
+    else if (newCol) fields.col = newCol;
     return fields;
   }
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const fields = formFields();
     if (!fields) return $('#fTitle').focus();
-    const saved = S.saveTask(fields);
+    let saved = S.saveTask(fields);
+    if (!fields.id && fields.col) saved = moveToCol(saved.id, fields.col, { force: true, quiet: true }) || saved;
     sheet.close();
     if (fPlace && !Number.isFinite(fPlace.lat)) toast(`Luogo «${fPlace.name}» non impostato: apri il task e tocca Qui`);
     else if (saved.place && S.isApp) { const st = nativeStatus(); if (st && !st.backgroundLocation) toast('Per gli avvisi ad app chiusa consenti la posizione «sempre»', 'Consenti', () => S.native.requestLocation()); }
@@ -1945,6 +2136,8 @@
       if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(refreshPush).then(render).catch(() => {});
     }
     S.onChange(render);
+    S.onChange(schedulePull);
+    schedulePull();
     S.start();
     render();
     if (S.native?.takeCompose?.()) setTimeout(() => window.raptorCompose(), 50);
