@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 const Board = require('./public/js/board.js');
+const Plan = require('./public/js/plan.js');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'data', 'raptor.db');
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
@@ -91,8 +92,9 @@ if (!db.prepare('PRAGMA table_info(tasks)').all().some((c) => c.name === 'parent
 // Pomodoro (secondi): colonne aggiunte dopo, come parent_id.
 // place: luogo del promemoria per luogo (JSON: name, lat, lng, radius, on).
 // col: colonna del Kanban dove sta il task; board: le colonne del progetto (JSON).
+// start_date: inizio per il Gantt; deps: id dei task da cui dipende (JSON).
 for (const [table, col, def] of [['tasks', 'priority', 'INTEGER NOT NULL DEFAULT 0'], ['tasks', 'time_spent', 'INTEGER NOT NULL DEFAULT 0'], ['tasks', 'place', 'TEXT'],
-  ['tasks', 'col', 'TEXT'], ['projects', 'board', 'TEXT']]) {
+  ['tasks', 'col', 'TEXT'], ['projects', 'board', 'TEXT'], ['tasks', 'start_date', 'TEXT'], ['tasks', 'deps', 'TEXT']]) {
   if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
 }
 db.exec('CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(user_id, parent_id) WHERE parent_id IS NOT NULL');
@@ -235,6 +237,8 @@ function cleanTask(t) {
     position: Number.isFinite(Number(t.position)) ? Number(t.position) : 0,
     due_date: date(t.due_date),
     due_time: time(t.due_time),
+    start_date: date(t.start_date),
+    deps: (() => { const d = Plan.clean(t.deps, t.id); return d.length ? JSON.stringify(d) : null; })(),
     repeat: isRepeatValue(t.repeat) ? t.repeat : 'none',
     priority: [0, 1, 2, 3].includes(Number(t.priority)) ? Number(t.priority) : 0,
     place: cleanPlace(t.place),
@@ -271,7 +275,7 @@ let lastRev = Math.max(
 const nextRev = () => (lastRev = Math.max(Date.now(), lastRev + 1));
 const currentRev = () => lastRev;
 
-const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'repeat', 'priority', 'time_spent', 'place', 'col', 'remind',
+const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'start_date', 'deps', 'repeat', 'priority', 'time_spent', 'place', 'col', 'remind',
   'remind_offset', 'remind_at', 'reminded_at', 'completed_at', 'created_at', 'updated_at', 'deleted'];
 const PROJECT_COLS = ['name', 'color', 'position', 'board', 'updated_at', 'deleted'];
 
@@ -384,6 +388,7 @@ function stripUser(r) {
   const { user_id, rev, ...rest } = r;
   if (typeof rest.place === 'string') { try { rest.place = JSON.parse(rest.place); } catch { rest.place = null; } }
   if (typeof rest.board === 'string') rest.board = Board.clean(rest.board);
+  if ('deps' in rest) rest.deps = Plan.clean(rest.deps, rest.id);
   return rest;
 }
 

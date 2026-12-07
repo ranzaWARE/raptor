@@ -94,6 +94,16 @@
         <button type="button" class="iconBtn" id="fSubAdd" aria-label="Aggiungi sottotask"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
     </div>
+    <div class="field" id="fDepsBox" hidden>
+      <span class="lbl" id="lblDeps">Dipende da</span>
+      <div class="subs" id="fDeps"></div>
+      <div class="subAdd">
+        <label class="sr" for="fDepFind">Cerca un task che va fatto prima</label>
+        <input class="inp" id="fDepFind" placeholder="Aggiungi un task che va fatto prima" maxlength="200" autocomplete="off" enterkeyhint="search">
+      </div>
+      <div class="depRes" id="fDepRes" hidden></div>
+      <p class="depNext" id="fDepNext" hidden></p>
+    </div>
     <div class="field more-when">
       <span>Quando</span>
       <div class="offs" id="quickDates">
@@ -106,6 +116,7 @@
         <label class="field"><span class="sr">Data</span><input class="inp" type="date" id="fDate" aria-label="Data"></label>
         <label class="field"><span class="sr">Ora</span><input class="inp" type="time" id="fTime" aria-label="Ora"></label>
       </div>
+      <label class="field startF"><span>Inizio, se dura più giorni (per il Gantt)</span><input class="inp" type="date" id="fStart"></label>
     </div>
     <div class="grid2 more-project more-repeat">
       <label class="field more-project"><span>Progetto</span><select class="inp" id="fProject"></select></label>
@@ -172,6 +183,7 @@
 
 <script src="js/model.js"></script>
 <script src="js/board.js"></script>
+<script src="js/plan.js"></script>
 <script src="js/store.js"></script>
 <script src="js/parse.js"></script>
 <script src="js/importer.js"></script>
