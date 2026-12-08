@@ -690,19 +690,25 @@
       a.push(t);
       byDay.set(t.due_date, a);
     }
+    // Sveglie accese, da oggi in poi: nel giorno in cui suonano.
+    const alarms = S.alarms().filter((a) => a.enabled && /^\d\d:\d\d$/.test(a.time || '')).sort((a, b) => a.time.localeCompare(b.time));
+    const alarmsOn = (d, s) => s < t0 ? [] : alarms.filter((a) => (a.days ? String(a.days).includes(String(M.isoDow(d))) && s !== a.skip : (a.date || M.onceDate(a.time)) === s));
     let cells = '';
     for (let i = 0; i < weeks * 7; i++) {
       const d = new Date(y, m, 1 - lead + i), s = M.ymd(d);
+      const als = alarmsOn(d, s);
       const evs = eventsOn(s);
       const all = (byDay.get(s) || []).sort((a, b) => (a.status === 'done') - (b.status === 'done') || byDue(a, b));
-      const total = evs.length + all.length;
+      const total = als.length + evs.length + all.length;
       const cut = total > paneMax ? paneMax - 1 : paneMax;
-      const evCut = Math.min(evs.length, cut);
-      const evHtml = evs.slice(0, evCut).map(({ e, o }) => `<button class="cpTask cpEv ${inkOn(evColor(e))} ${o.first ? '' : 'cont'} ${o.last ? '' : 'more'} ${d.getDay() === 1 ? 'wk' : ''}" data-open-ev="${esc(e.id)}" data-ev-day="${esc(o.start)}" style="--c:${esc(evColor(e))}" title="${esc((e.title || 'Evento') + ' · ' + evWhen(e, o) + (e.location ? ' · ' + e.location : ''))}">${e.start_time && o.first ? `<span class="tm">${esc(e.start_time)}</span>` : ''}${esc(e.title || 'Evento')}</button>`).join('');
+      const alCut = Math.min(als.length, cut);
+      const evCut = Math.min(evs.length, cut - alCut);
+      const alHtml = als.slice(0, alCut).map((a) => `<button class="cpTask cpAl" data-open-alarm="${esc(a.id)}" title="${esc('Sveglia ' + a.time + (a.label ? ' · ' + a.label : ''))}">${ic('alarm')}<span class="tm">${esc(a.time)}</span>${esc(a.label || 'Sveglia')}</button>`).join('');
+      const evHtml = evs.slice(0, evCut).map(({ e, o }) => `<button class="cpTask cpEv ${inkOn(evColor(e))} ${o.first ? '' : 'cont'} ${o.last ? '' : 'more'} ${d.getDay() === 1 ? 'wk' : ''}" data-open-ev="${esc(e.id)}" data-ev-day="${esc(o.start)}" style="--c:${esc(evColor(e))}" title="${esc((e.title || 'Evento') + ' · ' + evWhen(e, o) + (e.location ? ' · ' + e.location : ''))}">${ic('cal')}${e.start_time && o.first ? `<span class="tm">${esc(e.start_time)}</span>` : ''}${esc(e.title || 'Evento')}</button>`).join('');
       const cls = ['cpCell', d.getMonth() !== m && 'out', s === t0 && 'today', s < t0 && 'past', d.getDay() % 6 === 0 && 'we', ui.tab === 'prossimi' && ui.sel === s && 'sel'].filter(Boolean).join(' ');
       cells += `<div class="${cls}" data-drop="date:${s}">
         <div class="cpTop"><button class="cpNum" data-goday="${s}" aria-label="${esc(cap(longDate(s)))}">${d.getDate()}</button><button class="cpAdd" data-new-date="${s}" aria-label="Nuovo task ${esc(longDate(s))}">${ic('plus')}</button></div>
-        ${evHtml}${all.slice(0, cut - evCut).map((t) => `<button class="cpTask ${inkOn(color(t))} ${t.status === 'done' ? 'done' : ''} ${isLate(t) ? 'late' : ''}" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${t.due_time ? `<span class="tm">${esc(t.due_time)}</span>` : ''}${esc(t.title || 'Senza titolo')}</button>`).join('')}
+        ${alHtml}${evHtml}${all.slice(0, cut - alCut - evCut).map((t) => `<button class="cpTask ${inkOn(color(t))} ${t.status === 'done' ? 'done' : ''} ${isLate(t) ? 'late' : ''}" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${ic('check')}${t.due_time ? `<span class="tm">${esc(t.due_time)}</span>` : ''}${esc(t.title || 'Senza titolo')}</button>`).join('')}
         ${total > cut ? `<button class="cpMore" data-goday="${s}">+${total - cut} altri</button>` : ''}
       </div>`;
     }
@@ -712,7 +718,7 @@
       <div class="cpDays" aria-hidden="true"><span>Lun</span><span>Mar</span><span>Mer</span><span>Gio</span><span>Ven</span><span>Sab</span><span>Dom</span></div>
       <div class="cpGrid" style="grid-template-rows: repeat(${weeks}, minmax(0, 1fr))">${cells}</div>
       <div class="cpTray" data-drop="date:"><div class="cpTrayHead">Senza data · ${nodate.length}<small>trascina su un giorno per pianificare</small></div>
-        <div class="cpTrayList">${nodate.slice(0, 24).map((t) => `<button class="cpTask ${inkOn(color(t))}" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${esc(t.title || 'Senza titolo')}</button>`).join('') || '<span class="railHint">Tutto ha una data</span>'}</div></div>`;
+        <div class="cpTrayList">${nodate.slice(0, 24).map((t) => `<button class="cpTask ${inkOn(color(t))}" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${ic('check')}${esc(t.title || 'Senza titolo')}</button>`).join('') || '<span class="railHint">Tutto ha una data</span>'}</div></div>`;
   }
   let paneTimer = null;
   window.addEventListener('resize', () => { clearTimeout(paneTimer); paneTimer = setTimeout(() => { if (desk()) renderPane(); }, 150); });
@@ -836,7 +842,6 @@
       : ui.tab === 'progetto' ? renderProgetto()
       : renderOggi()) + syncHtml();
     main.scrollTop = scroll;
-    if (selId) markSel(selId);
     const navTab = ui.tab === 'progetto' ? 'progetti' : ui.tab;
     for (const b of $$('.tabs button')) b.setAttribute('aria-current', b.dataset.tab === navTab ? 'page' : 'false');
     const d = today(), t0 = M.today();
@@ -1442,18 +1447,8 @@
 
   // ── Pannello del task ───────────────────────────────────────
   const sheet = $('#taskSheet');
-  const wideMq = matchMedia('(min-width: 1100px)');
   deskMq.addEventListener('change', () => render());
-  const wide = () => wideMq.matches;
   const modalOpen = () => [...document.querySelectorAll('dialog[open]')].some((d) => d.matches(':modal'));
-  // Nella vista a due colonne il task aperto resta evidenziato nell'elenco.
-  let selId = null;
-  function markSel(id) {
-    selId = id || null;
-    for (const x of document.querySelectorAll('.sel')) x.classList.toggle('sel', false);
-    if (!selId || !document.body.classList.contains('split')) return;
-    document.querySelector(`[data-open="${CSS.escape(selId)}"]`)?.closest('.row, .card, .hero')?.classList.add('sel');
-  }
   const form = $('#taskForm');
   let editing = null;
   let newCol = null; // nuovo task creato dentro una colonna del Kanban
@@ -1546,11 +1541,8 @@
     saveLabel();
     paintSubs();
     paintDeps();
-    // Sul PC largo il pannello sta a destra e l'elenco resta usabile.
-    if (sheet.open && sheet.matches(':modal') === wide()) sheet.close();
-    // Un task nuovo si scrive in sovraimpressione; uno esistente, sul PC, si apre di lato.
-    if (!sheet.open) { if (wide() && t) { sheet.show(); document.body.classList.add('split'); } else sheet.showModal(); }
-    markSel(t && t.id);
+    // Sempre in sovraimpressione, centrato sopra a tutto (come gli eventi).
+    if (!sheet.open) sheet.showModal();
     sheet.scrollTop = 0;
     if (!t) setTimeout(() => $('#fTitle').focus(), 50);
   }
@@ -1813,7 +1805,6 @@
   });
   for (const b of $$('[data-close]', sheet)) b.addEventListener('click', () => sheet.close());
   sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
-  sheet.addEventListener('close', () => { document.body.classList.remove('split'); markSel(null); });
   function deleteWithUndo(id) {
     const kids = S.children(id).map((k) => k.id);
     S.deleteTask(id);
@@ -2685,7 +2676,6 @@
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && sheet.open) { e.preventDefault(); form.requestSubmit(); return; }
     const el = e.target;
     const typing = el.closest && (el.closest('input,textarea,select,[contenteditable]'));
-    if (e.key === 'Escape' && sheet.open && !sheet.matches(':modal') && !modalOpen()) { sheet.close(); return; }
     if (e.key === 'Escape' && !modalOpen() && $('#searchBox').classList.contains('on')) { closeSearch(); render(); return; }
     if (typing || e.ctrlKey || e.metaKey || e.altKey || modalOpen() || document.querySelector('.alarmOverlay')) return;
     const k = e.key.toLowerCase();

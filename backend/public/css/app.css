@@ -474,15 +474,6 @@ button.progress .pchart{ width: 16px; height: 16px; opacity: .7; }
 .pchip.is-past, [data-theme] .pchip.is-past{ color: var(--danger); }
 .qParsed .ptitle{ flex: none; font-size: 13px; font-weight: 600; color: var(--text-secondary); padding: 0 6px; white-space: nowrap; }
 
-/* ── PC largo: elenco a sinistra, task a destra ────────── */
-@media (min-width: 1100px){
-  body.split .app{ padding-right: 460px; }
-  body.split .dock{ right: 460px; }
-  body.split .tabs{ right: 460px; }
-  dialog.sheet.task[open]:not(:modal){ overflow-y: auto; position: fixed; inset: 0 0 0 auto; margin: 0; width: 460px; max-width: 460px; height: 100%; max-height: 100%; border-radius: 0; border: 0; border-left: 1px solid var(--border); box-shadow: -8px 0 24px rgba(17,24,39,.06); z-index: 20; animation: none; transform: none; }
-  dialog.sheet.task[open]:not(:modal) .grab{ display: none; }
-  .row.sel, .card.sel, .hero.sel{ outline: 2px solid var(--accent); outline-offset: -1px; }
-}
 .pchip.k-priority{ background: rgba(214,69,69,.12); color: #9b2c2c; }
 .pchip.k-place{ background: rgba(91,140,90,.16); color: #2f5a2e; }
 [data-theme="dark"] .pchip.k-priority{ color: #f3a3a3; }
@@ -696,10 +687,6 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
   .dock{ grid-area: dock; position: static; padding: 0 0 10px; background: none; }
   .dock > :not([hidden]){ margin-top: 10px; }
   .tabs{ display: none; }
-  body.split .app{ padding-right: 0; }
-  body.split .dock, body.split .tabs{ right: auto; }
-  /* Il pannello parte sotto l'header flottante (z-index 50), altrimenti la X resta coperta. */
-  dialog.sheet.task[open]:not(:modal){ width: min(var(--calW), 620px); max-width: 620px; top: 58px; height: calc(100% - 58px); max-height: calc(100% - 58px); }
   .toast{ left: calc(var(--railW) + var(--midW) / 2); bottom: 96px; }
   body.selecting .toast{ bottom: 150px; }
   body.wideBoard .toast{ left: calc(var(--railW) + (100vw - var(--railW)) / 2); }
@@ -825,6 +812,9 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
   /* Eventi squadrati, task a pillola. Un evento di più giorni è una barra
      continua: il titolo si ripete solo all'inizio di ogni settimana. */
   .cpTask.cpEv{ cursor: pointer; border-radius: 4px; }
+  /* Icona a sinistra: spunta = task, calendario = evento, sveglia = sveglia. */
+  .cpTask > svg.i{ width: 12px; height: 12px; margin: -2px 4px 0 -1px; vertical-align: middle; stroke-width: 2.4; opacity: .9; }
+  .cpTask.cpAl{ cursor: pointer; background: var(--inverse-surface); color: var(--text-on-inverse); }
   .cpTask.cpEv.cont{ margin-left: -5px; width: calc(100% + 5px); border-top-left-radius: 0; border-bottom-left-radius: 0; }
   .cpTask.cpEv.cont:not(.wk){ color: transparent; }
   .cpTask.cpEv.more{ margin-right: -5px; width: calc(100% + 5px); border-top-right-radius: 0; border-bottom-right-radius: 0; }
