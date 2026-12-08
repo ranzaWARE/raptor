@@ -634,3 +634,14 @@ test('sveglie: saltare più giorni della serie', () => {
   assert.equal(db.cleanAlarm({ id: 'x', time: '06:45', days: '12345', skip: '2026-12-10,boh,2026-12-09' }).skip, '2026-12-09,2026-12-10');
   assert.equal(db.cleanAlarm({ id: 'x', time: '06:45', days: '', skip: '2026-12-10' }).skip, null);
 });
+
+test('task: scadenza (entro quando) separata dalla data', async () => {
+  assert.equal(db.cleanTask({ id: 'x', title: 'a', deadline: '2026-12-20' }).deadline, '2026-12-20');
+  assert.equal(db.cleanTask({ id: 'x', title: 'a', deadline: 'boh' }).deadline, null);
+  const c = asUser('marco');
+  await c('/api/sync', { body: { since: 0, tasks: [{ id: 'dl-task-1', title: 'Dichiarazione', deadline: '2026-12-20', updated_at: Date.now() }] } });
+  const r = await c('/api/sync', { body: { since: 0 } });
+  const t = r.json.tasks.find((x) => x.id === 'dl-task-1');
+  assert.equal(t.deadline, '2026-12-20');
+  assert.equal(t.due_date, null);
+});

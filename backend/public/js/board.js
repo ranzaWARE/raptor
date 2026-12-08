@@ -113,7 +113,7 @@
   }
 
   // Le regole della colonna in parole, per l'intestazione e i messaggi.
-  const DUE_LABEL = { today: 'scadenza oggi', tomorrow: 'scadenza domani', '+3': 'scadenza tra 3 giorni', '+7': 'scadenza tra una settimana', none: 'senza data' };
+  const DUE_LABEL = { today: 'data oggi', tomorrow: 'data domani', '+3': 'data tra 3 giorni', '+7': 'data tra una settimana', none: 'senza data' };
   const PRIO_LABEL = { 0: 'senza priorità', 1: 'priorità alta', 2: 'priorità media', 3: 'priorità bassa' };
   const REMIND_LABEL = { none: 'senza avviso', notify: 'notifica', alarm: 'sveglia' };
   function describe(col) {

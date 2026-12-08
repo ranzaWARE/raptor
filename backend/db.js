@@ -93,8 +93,10 @@ if (!db.prepare('PRAGMA table_info(tasks)').all().some((c) => c.name === 'parent
 // place: luogo del promemoria per luogo (JSON: name, lat, lng, radius, on).
 // col: colonna del Kanban dove sta il task; board: le colonne del progetto (JSON).
 // start_date: inizio per il Gantt; deps: id dei task da cui dipende (JSON).
+// deadline: entro quando va fatto (diverso da due_date, il giorno in cui lo si fa).
 for (const [table, col, def] of [['tasks', 'priority', 'INTEGER NOT NULL DEFAULT 0'], ['tasks', 'time_spent', 'INTEGER NOT NULL DEFAULT 0'], ['tasks', 'place', 'TEXT'],
-  ['tasks', 'col', 'TEXT'], ['projects', 'board', 'TEXT'], ['tasks', 'start_date', 'TEXT'], ['tasks', 'deps', 'TEXT']]) {
+  ['tasks', 'col', 'TEXT'], ['projects', 'board', 'TEXT'], ['tasks', 'start_date', 'TEXT'], ['tasks', 'deps', 'TEXT'],
+  ['tasks', 'deadline', 'TEXT']]) {
   if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
 }
 db.exec('CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(user_id, parent_id) WHERE parent_id IS NOT NULL');
@@ -280,6 +282,7 @@ function cleanTask(t) {
     due_date: date(t.due_date),
     due_time: time(t.due_time),
     start_date: date(t.start_date),
+    deadline: date(t.deadline),
     deps: (() => { const d = Plan.clean(t.deps, t.id); return d.length ? JSON.stringify(d) : null; })(),
     repeat: isRepeatValue(t.repeat) ? t.repeat : 'none',
     priority: [0, 1, 2, 3].includes(Number(t.priority)) ? Number(t.priority) : 0,
@@ -365,7 +368,7 @@ let lastRev = Math.max(
 const nextRev = () => (lastRev = Math.max(Date.now(), lastRev + 1));
 const currentRev = () => lastRev;
 
-const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'start_date', 'deps', 'repeat', 'priority', 'time_spent', 'place', 'col', 'remind',
+const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'start_date', 'deadline', 'deps', 'repeat', 'priority', 'time_spent', 'place', 'col', 'remind',
   'remind_offset', 'remind_at', 'reminded_at', 'completed_at', 'created_at', 'updated_at', 'deleted'];
 const PROJECT_COLS = ['name', 'color', 'position', 'board', 'updated_at', 'deleted'];
 const EVENT_COLS = ['title', 'notes', 'location', 'start_date', 'start_time', 'end_date', 'end_time', 'repeat', 'color', 'remind', 'remind_offset', 'skip', 'created_at', 'updated_at', 'deleted'];
