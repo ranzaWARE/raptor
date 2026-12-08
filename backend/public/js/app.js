@@ -146,6 +146,12 @@
   };
   // In ritardo: scaduto ieri o prima, oppure oggi con l'ora già passata.
   const isLate = (t) => t.status !== 'done' && !!t.due_date && (t.due_date < M.today() || (t.due_date === M.today() && !!t.due_time && t.due_time < nowHm()));
+  // Scadenza (entro quando): «late» se passata, «soon» se mancano 3 giorni o meno.
+  function dlState(t) {
+    if (!t.deadline || t.status === 'done') return '';
+    const t0 = M.today();
+    return t.deadline < t0 ? 'late' : t.deadline <= M.addDays(t0, 3) ? 'soon' : 'ok';
+  }
   const inProject = (t, id) => (id === 'none' ? !S.project(t.project_id) : t.project_id === id);
 
   function today() {
@@ -170,6 +176,8 @@
     if (bl.length) parts.push(`<span class="blk" title="Aspetta: ${esc(bl.map((b) => b.title).join(', '))}">${ic('lock')}<span class="bt">Dopo ${esc(bl[0].title || 'Senza titolo')}</span>${bl.length > 1 ? ' +' + (bl.length - 1) : ''}</span>`);
     if (date && t.due_date) parts.push(`<span class="${late ? 'late' : ''}">${esc(relDate(t.due_date))}${t.due_time ? ' ' + esc(t.due_time) : ''}</span>`);
     else if (!date && time && t.due_time) parts.push(`<span class="tm ${late ? 'late' : ''}">${esc(t.due_time)}</span>`);
+    const dl = dlState(t);
+    if (dl) parts.push(`<span class="dl ${dl}" title="Scadenza ${esc(longDate(t.deadline))}">${ic('flag')}entro ${esc(relDate(t.deadline).toLowerCase())}</span>`);
     const par = project ? S.parent(t) : null;
     if (par) parts.push(`<span class="par">${ic('sub')}${esc(par.title || 'Senza titolo')}</span>`);
     else if (project && p) parts.push(`<span><i class="pdot" style="background:${esc(p.color)}"></i>${esc(p.name)}</span>`);
@@ -233,6 +241,10 @@
         </div></section>`;
     }
     html += section(d.next || d.late.length ? 'Poi oggi' : 'Oggi', d.rest, { cls: 'amber', meta: { date: false, quick: 'tomorrow' } });
+    // Scadenze vicine o passate dei task non già in elenco oggi.
+    const shown = new Set([...d.late, ...d.todayAll].map((t) => t.id));
+    const dls = open().filter((t) => !shown.has(t.id) && ['late', 'soon'].includes(dlState(t))).sort((a, b) => a.deadline.localeCompare(b.deadline));
+    html += section('Scadenze vicine', dls, { cls: 'late', meta: { quick: 'today' } });
     if (!d.late.length && !d.todayAll.length) html += clearHtml(d.done.length > 0);
     const nodate = open().filter((t) => !t.due_date && !isSub(t)).sort(byDue);
     if (nodate.length) {
@@ -690,6 +702,12 @@
       a.push(t);
       byDay.set(t.due_date, a);
     }
+    // Scadenze (entro quando) dei task aperti, nel loro giorno.
+    const dlByDay = new Map();
+    for (const t of open()) {
+      if (!t.deadline || t.deadline === t.due_date) continue;
+      dlByDay.set(t.deadline, [...(dlByDay.get(t.deadline) || []), t]);
+    }
     // Sveglie accese, da oggi in poi: nel giorno in cui suonano.
     const alarms = S.alarms().filter((a) => a.enabled && /^\d\d:\d\d$/.test(a.time || '')).sort((a, b) => a.time.localeCompare(b.time));
     const alarmsOn = (d, s) => s < t0 ? [] : alarms.filter((a) => (a.days ? String(a.days).includes(String(M.isoDow(d))) && !M.skipList(a.skip).includes(s) : (a.date || M.onceDate(a.time)) === s));
@@ -699,7 +717,8 @@
       const als = alarmsOn(d, s);
       const evs = eventsOn(s);
       const all = (byDay.get(s) || []).sort((a, b) => (a.status === 'done') - (b.status === 'done') || byDue(a, b));
-      const total = als.length + evs.length + all.length;
+      const dls = dlByDay.get(s) || [];
+      const total = als.length + evs.length + all.length + dls.length;
       const cut = total > paneMax ? paneMax - 1 : paneMax;
       const alCut = Math.min(als.length, cut);
       const evCut = Math.min(evs.length, cut - alCut);
@@ -708,7 +727,7 @@
       const cls = ['cpCell', d.getMonth() !== m && 'out', s === t0 && 'today', s < t0 && 'past', d.getDay() % 6 === 0 && 'we', ui.tab === 'prossimi' && ui.sel === s && 'sel'].filter(Boolean).join(' ');
       cells += `<div class="${cls}" data-drop="date:${s}">
         <div class="cpTop"><button class="cpNum" data-goday="${s}" aria-label="${esc(cap(longDate(s)))}">${d.getDate()}</button><button class="cpAdd" data-new-date="${s}" aria-label="Nuovo task ${esc(longDate(s))}">${ic('plus')}</button></div>
-        ${alHtml}${evHtml}${all.slice(0, cut - alCut - evCut).map((t) => `<button class="cpTask ${inkOn(color(t))} ${t.status === 'done' ? 'done' : ''} ${isLate(t) ? 'late' : ''}" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${ic('check')}${t.due_time ? `<span class="tm">${esc(t.due_time)}</span>` : ''}${esc(t.title || 'Senza titolo')}</button>`).join('')}
+        ${alHtml}${evHtml}${all.slice(0, cut - alCut - evCut).map((t) => `<button class="cpTask ${inkOn(color(t))} ${t.status === 'done' ? 'done' : ''} ${isLate(t) ? 'late' : ''}" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${ic('check')}${t.due_time ? `<span class="tm">${esc(t.due_time)}</span>` : ''}${esc(t.title || 'Senza titolo')}</button>`).join('')}${dls.slice(0, Math.max(0, cut - alCut - evCut - all.length)).map((t) => `<button class="cpTask ${dlState(t) === 'late' ? 'late' : inkOn(color(t))}" data-open="${t.id}" style="--c:${esc(color(t))}" title="${esc('Scadenza: ' + t.title)}">${ic('flag')}Entro: ${esc(t.title || 'Senza titolo')}</button>`).join('')}
         ${total > cut ? `<button class="cpMore" data-goday="${s}">+${total - cut} altri</button>` : ''}
       </div>`;
     }
@@ -1278,14 +1297,14 @@
         <label class="field"><span>Limite di task (0 = nessuno)</span><input class="inp" name="limit" type="number" min="0" max="99" inputmode="numeric" value="${c.limit || 0}"></label>
         <h3 class="setGroup">${ic('bolt')}Quando un task entra qui</h3>
         <div class="grid2">
-          <label class="field"><span>Scadenza</span><select class="inp" name="due">${opt([['', 'Non cambiare'], ['today', 'Oggi'], ['tomorrow', 'Domani'], ['+3', 'Tra 3 giorni'], ['+7', 'Tra una settimana'], ['none', 'Togli la data']], r.due)}</select></label>
+          <label class="field"><span>Data</span><select class="inp" name="due">${opt([['', 'Non cambiare'], ['today', 'Oggi'], ['tomorrow', 'Domani'], ['+3', 'Tra 3 giorni'], ['+7', 'Tra una settimana'], ['none', 'Togli la data']], r.due)}</select></label>
           <label class="field"><span>Priorità</span><select class="inp" name="priority">${opt([['', 'Non cambiare'], ['1', 'Alta'], ['2', 'Media'], ['3', 'Bassa'], ['0', 'Nessuna']], r.priority)}</select></label>
         </div>
         <label class="field"><span>Avviso</span><select class="inp" name="remind">${opt([['', 'Non cambiare'], ['notify', 'Notifica'], ['alarm', 'Sveglia'], ['none', 'Nessuno']], r.remind)}</select></label>
         <label class="field"><span>Aggiungi sottotask (uno per riga)</span><textarea class="inp" name="subs" rows="3" placeholder="Es. Controllare il preventivo">${esc((r.subs || []).join('\n'))}</textarea></label>
         <label class="chkRow"><input type="checkbox" name="subsDone" ${r.subsDone ? 'checked' : ''}> Segna come fatti i sottotask</label>
         <h3 class="setGroup">Raccogli qui da sola</h3>
-        <label class="field"><span class="sr">Raccogli qui da sola</span><select class="inp" name="pull">${opt([['', 'No'], ['late', 'I task in ritardo'], ['today', 'I task in scadenza oggi o in ritardo']], c.pull)}</select></label>
+        <label class="field"><span class="sr">Raccogli qui da sola</span><select class="inp" name="pull">${opt([['', 'No'], ['late', 'I task in ritardo'], ['today', 'I task di oggi o in ritardo']], c.pull)}</select></label>
         <p class="hint">Le regole valgono quando sposti un task qui, quando lo crei con «+ Aggiungi» in questa colonna e quando la colonna lo raccoglie da sola.</p>
         <div class="colMove"><button type="button" class="btn sm grow" data-cmove="-1" ${i === 0 ? 'disabled' : ''}>${ic('left')}A sinistra</button><button type="button" class="btn sm grow" data-cmove="1" ${i === b.cols.length - 1 ? 'disabled' : ''}>A destra${ic('right')}</button></div>
         <button type="button" class="btn danger" data-cdel ${b.cols.length < 2 ? 'disabled' : ''}>Elimina colonna</button>
@@ -1432,7 +1451,7 @@
     const opts = snoozeOptions(t);
     body.innerHTML = head('Rimanda') + `<p class="hint">${esc(t.title || 'Senza titolo')}</p>
       <div class="snoozeBig">${opts.map((o, i) => `<button class="btn" data-sn="${i}">${o.label}<small>${esc(relDate(o.due_date))}${o.due_time ? ' ' + esc(o.due_time) : ''}</small></button>`).join('')}
-      <button class="btn" data-sn="none">Senza data<small>Toglie la scadenza</small></button></div>`;
+      <button class="btn" data-sn="none">Senza data<small>Toglie la data</small></button></div>`;
     body.onclick = (e) => {
       const b = e.target.closest('[data-sn]');
       if (!b) return;
@@ -1517,6 +1536,7 @@
     $('#fDate').value = v.due_date || '';
     $('#fTime').value = v.due_time || '';
     $('#fStart').value = v.start_date || '';
+    $('#fDeadline').value = v.deadline || '';
     $('#fDepFind').value = '';
     $('#fDepRes').hidden = true;
     $('#fProject').innerHTML = '<option value="">Nessun progetto</option>' + S.projects().map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
@@ -1857,7 +1877,7 @@
     let start = $('#fStart').value || null;
     if (start && due && start >= due) start = null;
     const fields = {
-      title, notes: $('#fNotes').value, due_date: due, due_time: due ? $('#fTime').value || null : null, start_date: start,
+      title, notes: $('#fNotes').value, due_date: due, due_time: due ? $('#fTime').value || null : null, start_date: start, deadline: $('#fDeadline').value || null,
       project_id: $('#fProject').value || newProjectFromText(), repeat: $('#fRepeat').value, status: fStatus, priority: fPriority,
       place: fPlace && Number.isFinite(fPlace.lat) ? fPlace : null,
       remind: fRemind, remind_offset: fRemind === 'none' ? 0 : fOffset,
@@ -2639,7 +2659,7 @@
   // ── Conflitti di sincronizzazione ───────────────────────────
   // Stesso campo cambiato su due dispositivi: il server tiene il più recente,
   // qui si vede cosa è rimasto e si può scegliere l'altro valore.
-  const FIELD = { title: 'Titolo', notes: 'Note', status: 'Stato', due_date: 'Scadenza', due_time: 'Ora', start_date: 'Inizio', project_id: 'Progetto', parent_id: 'Task padre',
+  const FIELD = { title: 'Titolo', notes: 'Note', status: 'Stato', due_date: 'Data', due_time: 'Ora', deadline: 'Scadenza', start_date: 'Inizio', project_id: 'Progetto', parent_id: 'Task padre',
     priority: 'Priorità', repeat: 'Ripeti', place: 'Luogo', deps: 'Dipende da', remind: 'Promemoria', remind_offset: 'Anticipo promemoria', col: 'Colonna', time_spent: 'Tempo',
     deleted: 'Cancellato', name: 'Nome', color: 'Colore', board: 'Colonne' };
   function conflictBarHtml() {
@@ -2780,7 +2800,7 @@
   }
   const dateLabel = (d) => (d ? relDate(d).toLowerCase() : 'senza data');
   const dateOpts = (fn) => [[M.today(), 'Oggi'], [M.addDays(M.today(), 1), 'Domani'], [nextMonday(), 'Lunedì'], [M.addDays(M.today(), 7), 'Tra una settimana'], [null, 'Senza data']]
-    .map(([d, l]) => ({ label: l, sub: d ? cap(longDate(d)) : 'Toglie la scadenza', run: () => fn(d) }));
+    .map(([d, l]) => ({ label: l, sub: d ? cap(longDate(d)) : 'Toglie la data', run: () => fn(d) }));
   const projOpts = (fn) => [{ id: null, name: 'Nessun progetto', color: NO_PROJECT }, ...S.projects()].map((p) => ({ label: p.name, dot: p.color, run: () => fn(p) }));
   const prioOpts = (fn) => [[1, 'Alta'], [2, 'Media'], [3, 'Bassa'], [0, 'Nessuna']].map(([n, l]) => ({ label: l, dot: n ? M.PRIORITY_COLOR?.[n] : null, run: () => fn(n, l) }));
   const setDue = (t, d) => S.saveTask({ id: t.id, due_date: d, due_time: d ? t.due_time : null });

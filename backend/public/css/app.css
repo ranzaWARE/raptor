@@ -121,6 +121,8 @@ svg.i{ width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; 
 .meta .late{ color: var(--danger); font-weight: 700; }
 .meta svg.i{ width: 15px; height: 15px; stroke-width: 2.2; }
 .meta .al{ color: var(--warn); }
+.meta .dl.soon{ color: var(--warn); font-weight: 700; }
+.meta .dl.late{ color: var(--danger); font-weight: 700; }
 .meta .nt{ color: var(--auror-river); }
 [data-theme="dark"] .meta .nt{ color: #7fb3dc; }
 [data-theme="dark"] .meta .al{ color: #f0a54a; }
