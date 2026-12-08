@@ -29,7 +29,15 @@
     } catch {}
     return { ...emptyKinds(), since: 0, dirty: emptyKinds(), base: emptyKinds(), conflicts: [], lastSync: 0 };
   }
-  function persist() { localStorage.setItem(KEY, JSON.stringify(data)); }
+  // Spazio del browser pieno (circa 5 MB): la modifica resta in memoria e
+  // si sincronizza lo stesso; l'interfaccia avvisa una volta.
+  let storageFull = false;
+  function persist() {
+    try { localStorage.setItem(KEY, JSON.stringify(data)); storageFull = false; } catch (e) {
+      console.warn('persist', e);
+      if (!storageFull) { storageFull = true; window.dispatchEvent(new Event('raptor-storage-full')); }
+    }
+  }
 
   function server() {
     if (!isApp) return { url: '', token: null };
@@ -53,11 +61,19 @@
     if (!s) throw new Error('Nessun server collegato');
     const headers = { ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) };
     if (s.token) headers.Authorization = 'Bearer ' + s.token;
-    const res = await fetch(s.url + path, {
-      method: opts.method || (opts.body ? 'POST' : 'GET'),
-      headers, body: opts.body ? JSON.stringify(opts.body) : undefined,
-      credentials: s.token ? 'omit' : 'same-origin',
-    });
+    // Una rete appesa non deve bloccare per sempre la sincronizzazione.
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), opts.timeout || 20000);
+    let res;
+    try {
+      res = await fetch(s.url + path, {
+        method: opts.method || (opts.body ? 'POST' : 'GET'),
+        headers, body: opts.body ? JSON.stringify(opts.body) : undefined,
+        credentials: s.token ? 'omit' : 'same-origin', signal: ctrl.signal,
+      });
+    } catch (e) {
+      throw e.name === 'AbortError' ? new Error('Il server non risponde') : e;
+    } finally { clearTimeout(timer); }
     const json = await res.json().catch(() => ({}));
     if (res.status === 401 && !isApp && !path.startsWith('/api/login')) { location.href = '/login.html'; throw new Error('Sessione scaduta'); }
     if (!res.ok) throw Object.assign(new Error(json.error || `Errore ${res.status}`), { status: res.status });
@@ -193,11 +209,23 @@
   }
   function deleteAlarm(id) { const a = data.alarms[id]; if (a) touch('alarms', { ...a, deleted: 1 }); }
 
+  // Un'azione può toccare più righe (sottotask, cascata del Gantt): si salva,
+  // si ridisegna e si riprogrammano gli avvisi una volta sola, alla fine.
+  let flushQueued = false;
   function changed() {
-    persist();
-    emit();
-    scheduleNative();
     if (hasServer()) { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 700); }
+    if (flushQueued) return;
+    flushQueued = true;
+    queueMicrotask(() => { flushQueued = false; persist(); emit(); scheduleNative(); });
+  }
+  // Cancellazioni già sincronizzate e vecchie di 30 giorni: il server le
+  // conserva, sul dispositivo non servono più.
+  function dropOldTombstones() {
+    const old = Date.now() - 30 * 86400000;
+    for (const k of KINDS) for (const id in data[k]) {
+      const r = data[k][id];
+      if (r.deleted && !data.dirty[k][id] && (r.updated_at || 0) < old) { delete data[k][id]; delete data.base[k][id]; }
+    }
   }
   function emit() { for (const fn of listeners) try { fn(); } catch (e) { console.error(e); } }
 
@@ -235,6 +263,7 @@
         data.conflicts = data.conflicts.slice(-100);
         data.since = res.rev || data.since;
         data.lastSync = Date.now();
+        dropOldTombstones();
         status = { ...status, lastSync: data.lastSync, error: null, online: true };
         persist();
         emit();
@@ -348,6 +377,7 @@
   }
 
   function start() {
+    if (!hasServer()) { dropOldTombstones(); persist(); }
     tellNativeServer();
     takeNativeActions();
     scheduleNative();
@@ -371,7 +401,9 @@
       if (useOther) {
         const v = c.kept === 'mine' ? c.theirs : c.mine;
         const row = data[c.kind][c.id];
-        if (row) touch(c.kind, { ...row, [c.field]: c.field === 'deps' && typeof v === 'string' ? JSON.parse(v) : v });
+        let val = v;
+        if (c.field === 'deps' && typeof v === 'string') { try { val = JSON.parse(v); } catch { val = []; } }
+        if (row) touch(c.kind, { ...row, [c.field]: val });
       }
       persist(); emit();
     },

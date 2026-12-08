@@ -10,22 +10,21 @@
    Both SIL Open Font License; see fonts/*-OFL.txt. */
 @font-face{
   font-family: "Space Grotesk";
-  src: url("../fonts/SpaceGrotesk%5Bwght%5D.ttf") format("truetype-variations"),
-       url("../fonts/SpaceGrotesk%5Bwght%5D.ttf") format("truetype");
+  src: url("../fonts/SpaceGrotesk%5Bwght%5D.woff2") format("woff2");
   font-weight: 300 700;
   font-style: normal;
   font-display: swap;
 }
 @font-face{
   font-family: "Space Mono";
-  src: url("../fonts/SpaceMono-Regular.ttf") format("truetype");
+  src: url("../fonts/SpaceMono-Regular.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
 }
 @font-face{
   font-family: "Space Mono";
-  src: url("../fonts/SpaceMono-Bold.ttf") format("truetype");
+  src: url("../fonts/SpaceMono-Bold.woff2") format("woff2");
   font-weight: 700;
   font-style: normal;
   font-display: swap;

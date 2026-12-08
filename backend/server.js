@@ -407,12 +407,20 @@ app.use(express.static(path.join(__dirname, 'public'), {
   setHeaders(res, p) { if (p.endsWith('sw.js') || p.endsWith('.html')) res.set('Cache-Control', 'no-cache'); },
 }));
 
+// Errori non previsti (JSON malformato, DB): una risposta JSON, senza stack.
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = err.status || err.statusCode || 500;
+  if (status >= 500) console.error('[raptor]', req.method, req.path, err);
+  res.status(status).json({ error: status === 400 ? 'Richiesta non valida' : status === 413 ? 'Dati troppo grandi' : 'Errore del server' });
+});
+
 // ── Avvio ────────────────────────────────────────────────────
 function start() {
   push.init();
   push.startScheduler();
   mail.start();
-  setInterval(() => db.purgeAttachments(), 6 * 3600000).unref();
+  setInterval(() => { db.purgeAttachments(); db.purgeTombstones(); }, 6 * 3600000).unref();
   http.createServer(app).listen(PORT, () => console.log(`[raptor] HTTP su :${PORT}`));
   if (HAS_CERTS) {
     https.createServer({ cert: fs.readFileSync(CERT_PATH), key: fs.readFileSync(KEY_PATH) }, app)
