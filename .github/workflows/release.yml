@@ -71,6 +71,10 @@ jobs:
         with:
           context: backend
           push: true
+          # Manifest semplice, senza attestazioni: WUD confronta il digest di
+          # :latest e con l'indice OCI + «unknown/unknown» non vede gli aggiornamenti.
+          provenance: false
+          sbom: false
           tags: |
             ghcr.io/ranzaware/raptor:latest
             ghcr.io/ranzaware/raptor:${{ env.V }}
