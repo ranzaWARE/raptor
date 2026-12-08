@@ -674,7 +674,10 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 @media (min-width: 1280px){
   :root{ --railW: clamp(200px, 15vw, 240px); --midW: clamp(430px, 33vw, 600px); --calW: calc(100vw - var(--railW) - var(--midW)); }
   .app{ display: grid; grid-template-columns: var(--railW) var(--midW) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; grid-template-areas: "head head head" "rail top cal" "rail main cal" "rail dock cal"; }
-  body.wideBoard .app{ grid-template-columns: var(--railW) minmax(0, 1fr) 0; }
+  /* Kanban/Gantt a tutta larghezza: due colonne sole, così la card arriva
+     allo stesso bordo destro dell'header (una terza colonna da 0 lasciava
+     comunque lo spazio tra le colonne). */
+  body.wideBoard .app{ grid-template-columns: var(--railW) minmax(0, 1fr); grid-template-areas: "head head" "rail top" "rail main" "rail dock"; }
   body.wideBoard .top > *{ max-width: none; }
   body.wideBoard .calPane{ display: none; }
   /* Il titolo della pagina è nella barra: sopra l'elenco resta solo quello
