@@ -695,7 +695,8 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
   .tabs{ display: none; }
   body.split .app{ padding-right: 0; }
   body.split .dock, body.split .tabs{ right: auto; }
-  dialog.sheet.task[open]:not(:modal){ width: min(var(--calW), 620px); max-width: 620px; }
+  /* Il pannello parte sotto l'header flottante (z-index 50), altrimenti la X resta coperta. */
+  dialog.sheet.task[open]:not(:modal){ width: min(var(--calW), 620px); max-width: 620px; top: 58px; height: calc(100% - 58px); max-height: calc(100% - 58px); }
   .toast{ left: calc(var(--railW) + var(--midW) / 2); bottom: 96px; }
   body.selecting .toast{ bottom: 150px; }
   body.wideBoard .toast{ left: calc(var(--railW) + (100vw - var(--railW)) / 2); }
