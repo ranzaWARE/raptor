@@ -2051,7 +2051,7 @@
 
     html += grp('Calendario e sveglie');
     { const n = S.alarms().filter(alarmOn).length;
-      html += `<div class="setRow"><div class="txt"><b>Sveglie</b><small>${n ? (n === 1 ? '1 attiva' : n + ' attive') : 'Nessuna attiva'}${S.isApp ? '' : ' · a schermo intero nell\'app Android'}</small></div><div class="btns"><button class="btn sm" data-s="alarms">Apri</button></div></div>`; }
+      html += `<div class="setRow"><div class="txt"><b>Sveglie</b><small>${n ? (n === 1 ? '1 attiva' : n + ' attive') : 'Nessuna attiva'}${S.isApp ? '' : ' · suonano solo sul telefono'}</small></div><div class="btns"><button class="btn sm" data-s="alarms">Apri</button></div></div>`; }
     html += grp('Notifiche');
     // Notifiche
     if (S.isApp) {
@@ -3091,7 +3091,7 @@
           <label class="switch"><input type="checkbox" data-al-on="${esc(a.id)}" ${at ? 'checked' : ''} aria-label="Sveglia delle ${esc(a.time)} ${at ? 'attiva' : 'spenta'}"><span></span></label>
         </div>`; }).join('') || `<div class="empty">${rap('dorme')}<b>Nessuna sveglia</b>Aggiungine una: suona a schermo intero anche a telefono bloccato.</div>`}
         <button class="btn primary" data-al-new>+ Nuova sveglia</button>
-        <p class="hint">${S.isApp ? 'Le sveglie suonano dal telefono anche ad app chiusa, senza rete e in modalità silenziosa.' : "Nel browser la sveglia suona solo a pagina aperta, o come notifica se le notifiche sono attive. La sveglia vera, a schermo intero, è nell'app Android."}</p>
+        <p class="hint">${S.isApp ? 'Le sveglie suonano dal telefono anche ad app chiusa, senza rete e in modalità silenziosa.' : "Le sveglie suonano solo sul telefono, nell'app Android collegata a questo server. Da qui le prepari e le cambi."}</p>
       </div>`;
     };
     draw();
@@ -3213,11 +3213,9 @@
     if (S.isApp) return;
     const now = Date.now();
     const due = S.tasks().filter((t) => t.remind !== 'none' && t.status !== 'done' && t.remind_at && t.remind_at > lastCheck && t.remind_at <= now);
-    const clocks = S.alarms().filter((a) => { const at = M.nextAlarm(a, lastCheck); return at && at <= now; });
     const evs = S.events().map((e) => ({ e, r: M.eventReminders(e, lastCheck, 2, 1)[0] })).filter((x) => x.r && x.r.at <= now);
     lastCheck = now;
     if (pushState.subscribed) return;
-    for (const a of clocks) showAlarm(clockAlarm(a));
     for (const { e, r } of evs) {
       const x = eventAlarm(e, r.start);
       if (e.remind === 'alarm') showAlarm(x);
@@ -3246,7 +3244,6 @@
       }
     } catch {}
   }
-  const clockAlarm = (a) => ({ kind: 'clock', id: a.id, title: a.label || 'Sveglia', body: M.daysLabel(a.days), snooze: a.snooze || 10 });
   const eventAlarm = (e, start) => ({ kind: 'event', id: e.id, title: e.title || 'Evento', body: S.describeEvent(e, start), snooze: 10 });
   // Sveglia o evento: niente «fatto», solo posticipa (qui, nella pagina) o spegni.
   function showOther(x) {
@@ -3294,8 +3291,7 @@
   // Messaggi dal service worker (sveglia arrivata via push, azioni)
   navigator.serviceWorker?.addEventListener('message', (e) => {
     const m = e.data || {};
-    if (m.type === 'alarm' && m.alarmId) { const a = S.alarm(m.alarmId); showAlarm(a ? clockAlarm(a) : { kind: 'clock', id: m.alarmId, title: m.title, body: m.body, snooze: 10 }); }
-    else if (m.type === 'alarm' && m.eventId) { const e = S.event(m.eventId); showAlarm(e ? eventAlarm(e) : { kind: 'event', id: m.eventId, title: m.title, body: m.body, snooze: 10 }); }
+    if (m.type === 'alarm' && m.eventId) { const e = S.event(m.eventId); showAlarm(e ? eventAlarm(e) : { kind: 'event', id: m.eventId, title: m.title, body: m.body, snooze: 10 }); }
     else if (m.type === 'alarm') { S.sync().then(() => showAlarm(S.task(m.taskId) || { id: m.taskId, title: m.title })); }
     if (m.type === 'sync') S.sync();
   });

@@ -559,7 +559,7 @@ test('model: prossima sveglia, giorni, salta e una volta sola', () => {
   assert.equal(M.daysLabel(''), 'Una volta');
 });
 
-test('push e ICS: eventi e sveglie', async () => {
+test('push e ICS: eventi sì, sveglie no (solo telefono)', async () => {
   const u = db.getUserByUsername('marco');
   const now = Date.now();
   const hm = (ms) => { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
@@ -570,7 +570,7 @@ test('push e ICS: eventi e sveglie', async () => {
     events: [{ id: 'push-event-1', title: 'Call', start_date: ymd, start_time: hm(soon), remind: 'notify', remind_offset: 0, location: 'Teams', updated_at: now }],
   });
   const due = push.dueOthers(now, now + 2 * 60000).filter((x) => x.user === u.id);
-  assert.ok(due.some((x) => x.payload.alarmId === 'push-alarm-1' && x.payload.alarm));
+  assert.ok(!due.some((x) => x.payload.alarmId));            // le sveglie suonano solo sul telefono
   assert.ok(due.some((x) => x.payload.eventId === 'push-event-1' && /Teams/.test(x.payload.body)));
   assert.equal(push.dueOthers(now + 3 * 60000, now + 4 * 60000).filter((x) => x.user === u.id).length, 0);
 

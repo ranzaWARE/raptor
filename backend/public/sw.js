@@ -40,7 +40,7 @@ self.addEventListener('push', (e) => {
     await self.registration.showNotification(d.title || 'Raptor', opts);
     if (alarm) {
       const cs = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-      for (const c of cs) c.postMessage({ type: 'alarm', taskId: d.taskId, alarmId: d.alarmId, eventId: d.eventId, title: d.title, body: d.body });
+      for (const c of cs) c.postMessage({ type: 'alarm', taskId: d.taskId, eventId: d.eventId, title: d.title, body: d.body });
     }
   })());
 });

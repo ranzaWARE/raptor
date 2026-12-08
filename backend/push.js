@@ -54,16 +54,13 @@ function describe(t) {
   return parts.join(' · ') || 'Promemoria';
 }
 
-// Eventi e sveglie non hanno uno stato «inviato» sul server: si guarda cosa
+// Le sveglie suonano solo sul telefono: qui solo i promemoria degli eventi.
+// Gli eventi non hanno uno stato «inviato» sul server: si guarda cosa
 // cade tra il controllo precedente e adesso. Dopo un riavvio si riparte da ora.
 const M = require('./public/js/model.js');
 let lastTick = Date.now();
 function dueOthers(from, now) {
   const out = [];
-  for (const a of db.liveAlarms()) {
-    const at = M.nextAlarm(a, from);
-    if (at && at <= now) out.push({ user: a.user_id, payload: { title: a.label || 'Sveglia', body: 'Sveglia delle ' + a.time, tag: `alarm-${a.id}`, alarmId: a.id, alarm: true } });
-  }
   for (const e of db.liveEventsWithReminders()) {
     const r = M.eventReminders(e, from, 2, 1)[0];
     if (r && r.at <= now) {
