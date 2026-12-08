@@ -52,11 +52,13 @@
 
   // Parti del giorno con le ore di Todoist.
   const PARTI = 'mattina|mattino|mattinata|pomeriggio|sera|serata|notte|nottata';
-  const PARTE_CONN = '(?:in\\s+|di\\s+|la\\s+|al\\s+|del\\s+|nel\\s+|nella\\s+)?';
+  const PARTE_CONN_LIST = 'in|di|la|al|del|nel|nella';
+  const PARTE_CONN = `(?:(?:${PARTE_CONN_LIST})\\s+)?`;
   // Un gruppo con lo spazio iniziale: la sua lunghezza serve a lasciarla nel titolo.
   const PARTE = `(\\s+${PARTE_CONN}(?:${PARTI}))`;
+  const TITLE_HEAD = new RegExp(`^(?:[,;:\\-–]\\s*|(?:e|ed|di(?!\\s+(?:${PARTI}))|che)\\s+)+`, 'i');
   const PARTE_ORA = { mattina: [9, 0], pomeriggio: [12, 0], sera: [19, 0], notte: [22, 0] };
-  const partOf = (s) => { if (!s) return null; const f = fold(s).trim().replace(/^(?:in|di|la|al|del|nel|nella)\s+/, ''); return { mattino: 'mattina', mattinata: 'mattina', serata: 'sera', nottata: 'notte' }[f] || f; };
+  const partOf = (s) => { if (!s) return null; const f = fold(s).trim().replace(new RegExp(`^(?:${PARTE_CONN_LIST})\\s+`), ''); return { mattino: 'mattina', mattinata: 'mattina', serata: 'sera', nottata: 'notte' }[f] || f; };
   const CONN = `(?:(?:entro|per|fino\\s+a|da|di|il|lo|la|nel|nella)\\s+|l${AP}\\s*){0,2}`;
 
   const OFFSET = `(?:${NUM}\\s*(minuti|minuto|min|m|ore|ora|h|giorni|giorno)|(mezz${AP}|un${AP})\\s*ora|(il|un)\\s+giorno)\\s+prima`;
@@ -135,6 +137,7 @@
     // «alle 18», «alle diciotto e mezza», «dalle 10 alle 12» (conta l'inizio)
     { kind: 'time', re: (() => {
       const ORA = `(?:\\d{1,2}|${ORE_PAROLE})`;
+      // Minuti: gruppo «m» per «:30», «me» per «e mezza»; senza nome nella fine dell'intervallo.
       const MIN = (n) => `(?:\\s*[:.]\\s*(${n ? `?<${n}>` : '?:'}\\d{2})|\\s+e\\s+(${n ? `?<${n}e>` : '?:'}mezza|mezzo|un\\s+quarto|tre\\s+quarti|\\d{1,2}))?`;
       // L'intervallo solo dopo «dalle».
       const DAL = `(?<=(?<![${W}])dal(?:le|l${AP})\\s*${ORA}${MIN()})`;
@@ -149,7 +152,7 @@
       else if (g.me) { const f = fold(g.me); min = /^mezz/.test(f) ? 30 : f === 'un quarto' ? 15 : f === 'tre quarti' ? 45 : Number(f); }
       return { h: num(g.h), min };
     } },
-    // «nel pomeriggio», «in serata»: senza giorno vale oggi, o domani se già passata.
+    // «nel pomeriggio», «in serata» (niente «di»: «turno di notte» resta testo): senza giorno vale oggi, o domani se già passata.
     { kind: 'part', re: rx(`(?:nel|nella|in|al)\\s+(${PARTI})`), get: (m) => ({ part: partOf(m[1]) }) },
     { kind: 'time', re: rx('(\\d{1,2}):(\\d{2})'), get: (m) => ({ h: Number(m[1]), min: Number(m[2]) }) },
     { kind: 'time', re: rx('(?:(?:a|verso|per)\\s+)?(mezzogiorno|mezzanotte)'), get: (m) => (fold(m[1]) === 'mezzogiorno' ? { h: 12, min: 0 } : { h: 23, min: 59 }) },
@@ -284,6 +287,7 @@
 
     const T = first.time?.v || first.date?.v.hour;
     // Orologio a 24 ore: con un'ora scritta la parte del giorno non conta e resta nel titolo.
+    // Eccezione come Todoist: «ogni sera alle 9» = ogni giorno alle 9 (la parte resta nella ripetizione).
     if (T) {
       for (const k of ['date', 'repeat']) if (first[k]?.v.partLen) first[k].end -= first[k].v.partLen;
       delete first.part;
@@ -340,7 +344,7 @@
       priority: () => 'Priorità ' + ['', 'alta', 'media', 'bassa'][out.priority],
       place: () => (out.place.on === 'leave' ? 'Uscendo da ' : 'Arrivando a ') + out.place.name + (out.place.lat == null ? ' (da impostare)' : ''),
       remind: () => (out.remind === 'alarm' ? 'Sveglia' : 'Notifica') + ' ' + OFFSET_LABEL(out.remind_offset),
-      part: () => (first.time ? first.part.v.part.charAt(0).toUpperCase() + first.part.v.part.slice(1) : label.time()),
+      part: () => label.time(),
       offset: () => (first.remind ? OFFSET_LABEL(out.remind_offset) : 'Notifica ' + OFFSET_LABEL(out.remind_offset)),
       project: () => (out.project_id ? out.project_name : `Nuovo progetto «${out.project_name.charAt(0).toUpperCase() + out.project_name.slice(1)}»`),
     };
@@ -364,7 +368,7 @@
     t = t.replace(/\s+/g, ' ').trim();
     if (out.tokens.length) {
       t = t.replace(/\s+([,.;:!?])/g, '$1').replace(/([,;:])(?=[,;:])/g, '');
-      t = t.replace(new RegExp(`^(?:[,;:\\-–]\\s*|(?:e|ed|di(?!\\s+(?:${PARTI}))|che)\\s+)+`, 'i'), '').replace(/(?:\s*[,;:\-–]|\s+(?:e|ed|di|da|a|il|la|per|entro|alle|con|che))+$/i, '').trim();
+      t = t.replace(TITLE_HEAD, '').replace(/(?:\s*[,;:\-–]|\s+(?:e|ed|di|da|a|il|la|per|entro|alle|con|che))+$/i, '').trim();
       if (t) t = t.charAt(0).toUpperCase() + t.slice(1);
     }
     // Solo istruzioni: sveglie e promemoria hanno un titolo, il resto resta vuoto (non si crea).

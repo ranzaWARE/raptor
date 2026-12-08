@@ -139,6 +139,15 @@ test('orologio a 24 ore: niente +12', () => {
   assert.deepEqual([r.due_time, r.title], ['06:00', 'Di sera palestra']);
   assert.deepEqual([p8('domani sera alle 9 cena').due_time, p8('domani sera alle 9 cena').title], ['09:00', 'Sera cena']);
   assert.equal(p8('alle 18 palestra').due_time, '18:00');
+  const c = (text, want) => { const r = p8(text); assert.deepEqual([r.due_date, r.due_time, r.repeat, r.title], want, text); };
+  c('lunedì sera alle 9 cena', ['2026-12-14', '09:00', 'none', 'Sera cena']);
+  c('15 dicembre sera alle 9 cena', ['2026-12-15', '09:00', 'none', 'Sera cena']);
+  c('ogni lunedì sera alle 9 cena', ['2026-12-14', '09:00', 'weekly', 'Sera cena']);
+  c('tutti i giorni alle 9 di sera cena', ['2026-12-09', '09:00', 'daily', 'Di sera cena']);
+  // Come Todoist: «ogni sera alle 9» è ogni giorno alle 9.
+  c('ogni sera alle 9 cena', ['2026-12-09', '09:00', 'daily', 'Cena']);
+  c('ogni mattina alle 7 corsa', ['2026-12-09', '07:00', 'daily', 'Corsa']);
+  c('ogni sera cena', ['2026-12-08', '19:00', 'daily', 'Cena']);
 });
 
 test('«prossimo»: il giorno della settimana dopo', () => {
