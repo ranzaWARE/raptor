@@ -794,13 +794,17 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 }
 
 /* ── Eventi del calendario ───────────────────────────────── */
-.evRow{ border-left: 4px solid var(--c); background: color-mix(in srgb, var(--c) 7%, var(--surface-raised)); padding-left: 0; }
+/* Regola Auror (.dsChip): rettangoli smussati pieni del colore, testo
+   bianco o nero secondo il contrasto. Mai barre colorate a lato. */
+.evRow{ background: var(--surface-raised); }
 .evRow.now{ border-color: var(--c); box-shadow: 0 0 0 1px var(--c) inset; }
-.evMark{ width: 42px; height: 48px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--c); }
-.evMark svg.i{ width: 20px; height: 20px; }
-.evRow .meta .tm{ font-weight: 600; }
+.evMark{ width: 34px; height: 34px; margin: 0 8px 0 8px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 9px; background: var(--c); }
+.evMark.onDark{ color: var(--ink-on-dark); }
+.evMark.onLight{ color: var(--ink-on-light); }
+.evMark svg.i{ width: 18px; height: 18px; }
+.evRow .meta .tm{ font-weight: 600; color: var(--text); }
 .meta .loc{ display: inline-flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.nowPill{ margin-left: 8px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--c); vertical-align: 2px; }
+.nowPill{ margin-left: 8px; padding: 1px 6px; border-radius: 5px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; background: var(--c); color: #fff; vertical-align: 2px; }
 .secTitle i.ev{ background: #0f766e; border-radius: 50%; }
 .dots i.ev{ border-radius: 50%; }
 .addRow{ display: flex; gap: 8px; }
@@ -814,6 +818,24 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .swatches{ display: flex; flex-wrap: wrap; gap: 8px; }
 .swatch{ width: 32px; height: 32px; border-radius: 50%; border: 2px solid var(--surface-raised); background: var(--c); box-shadow: 0 0 0 1px var(--border); padding: 0; }
 .swatch[aria-pressed="true"]{ box-shadow: 0 0 0 2px var(--text); }
+.cpIc, .cpBox{ display: none; }
+@media (min-width: 1280px){
+  .cpTask.cpEv{ cursor: pointer; }
+  /* A · forma: eventi rettangoli squadrati, task a pillola */
+  [data-ev="a"] .cpTask.cpEv{ border-radius: 3px; }
+  [data-ev="a"] .cpTask:not(.cpEv){ border-radius: 999px; }
+  /* B · simbolo dentro: icona calendario negli eventi, casella vuota nei task */
+  [data-ev="b"] .cpIc{ display: inline-block; width: 12px; height: 12px; vertical-align: -2px; margin-right: 4px; stroke-width: 2.4; }
+  [data-ev="b"] .cpBox{ display: inline-block; width: 9px; height: 9px; border: 1.6px solid currentColor; border-radius: 2px; margin-right: 5px; vertical-align: -1px; opacity: .9; }
+  /* C · tono: eventi pieni ma chiari (testo scuro), task pieni saturi */
+  [data-ev="c"] .cpTask.cpEv{ background: color-mix(in srgb, var(--c) 30%, var(--surface-raised)); color: var(--text); }
+  /* D · barra: gli eventi di più giorni sono una barra continua in cima */
+  [data-ev="d"] .cpTask.cpEv{ border-radius: 4px; }
+  [data-ev="d"] .cpTask.cpEv.cont{ margin-left: -5px; width: calc(100% + 5px); border-top-left-radius: 0; border-bottom-left-radius: 0; color: transparent; }
+  [data-ev="d"] .cpTask.cpEv.more{ margin-right: -5px; width: calc(100% + 5px); border-top-right-radius: 0; border-bottom-right-radius: 0; }
+  [data-ev="d"] .cpTask.cpEv.cont.more{ width: calc(100% + 10px); }
+  [data-ev="d"] .cpTask:not(.cpEv){ border-radius: 999px; }
+}
 
 /* ── Sveglie ─────────────────────────────────────────────── */
 .nextAlarm{ display: flex; align-items: center; gap: 8px; width: 100%; margin: 0 0 14px; min-height: 40px; padding: 0 12px; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--surface-raised); color: var(--text-secondary); font-size: 14px; text-align: left; }
@@ -841,7 +863,4 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
   .railAlarms{ display: flex; flex-direction: column; gap: 2px; margin-bottom: 12px; }
   .railItem.alarm b{ font-family: var(--auror-mono); font-size: 13px; color: var(--text); font-weight: 400; }
   .railItem.alarm.off b, .railItem.alarm.off span{ color: var(--text-muted); text-decoration: line-through; }
-  .cpTask.cpEv{ background: color-mix(in srgb, var(--c) 16%, var(--surface-raised)); color: var(--text); border-left: 3px solid var(--c); cursor: pointer; font-weight: 600; }
-  .cpTask.cpEv.cont{ border-top-left-radius: 0; border-bottom-left-radius: 0; }
-  .cpTask.cpEv.more{ border-top-right-radius: 0; border-bottom-right-radius: 0; }
 }
