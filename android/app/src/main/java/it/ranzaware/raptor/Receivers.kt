@@ -11,6 +11,10 @@ class ReminderReceiver : BroadcastReceiver() {
         val item = Reminders.Item.from(intent) ?: return
         Reminders.remove(ctx, item.id)
         Reminders.show(ctx, item)
+        // Sveglia che si ripete: si programma subito la prossima volta.
+        if (item.kind == "clock" && !item.isSnoozed) {
+            Reminders.nextAlarm(item, maxOf(System.currentTimeMillis(), item.at) + 1000)?.let { Reminders.add(ctx, item.copy(at = it)) }
+        }
     }
 }
 
@@ -25,7 +29,14 @@ class ActionReceiver : BroadcastReceiver() {
                 Reminders.queueAction(ctx, JSONObject().put("type", "done").put("id", item.id))
             }
             Reminders.ACTION_SNOOZE -> {
-                val at = System.currentTimeMillis() + Reminders.SNOOZE_MIN * 60_000L
+                val at = System.currentTimeMillis() + item.snooze * 60_000L
+                if (!item.isTask) {
+                    // Sveglia o evento: suona di nuovo tra poco, con un id a parte
+                    // per non togliere la prossima volta già programmata.
+                    val id = if (item.isSnoozed) item.id else item.id + Reminders.SNOOZED
+                    Reminders.add(ctx, item.copy(id = id, at = at))
+                    return
+                }
                 Reminders.add(ctx, item.copy(at = at))
                 Reminders.queueAction(ctx, JSONObject().put("type", "snooze").put("id", item.id).put("at", at))
             }

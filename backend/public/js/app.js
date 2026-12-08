@@ -216,8 +216,10 @@
   // ── Oggi ────────────────────────────────────────────────────
   function renderOggi() {
     const d = today();
-    let html = '<div class="list">';
+    let html = '<div class="list">' + nextAlarmHtml();
     const movable = d.late.filter((t) => t.due_date < M.today());
+    const evToday = eventsOn(M.today()).filter((x) => M.eventSpan(x.e, x.o.start).end > Date.now() || !x.e.start_time);
+    html += eventsSection('Agenda di oggi', evToday);
     html += section('In ritardo', d.late, { cls: 'late', meta: { quick: 'tomorrow' }, action: movable.length ? '<button class="secAct" data-act="lateToToday">Sposta a oggi</button>' : '' });
     if (d.next) {
       const t = d.next;
@@ -261,20 +263,27 @@
     if (ui.sel) {
       const all = S.tasks().filter((t) => t.due_date === ui.sel);
       const items = [...all.filter((t) => t.status !== 'done').sort(byDue), ...all.filter((t) => t.status === 'done')];
+      const evs = eventsOn(ui.sel);
       html += `<section><h2 class="secTitle amber"><i></i>${esc(dayLabel(ui.sel))}${ui.sel === t0 ? ' · oggi' : ''}<button class="secAct" data-act="allDays">Tutti i giorni</button></h2>
-        <div class="rows">${items.map((t) => rowHtml(t, { date: false })).join('') || `<div class="free">${rap('dorme')}<span>Giorno libero</span></div>`}
-        <button class="addCol" data-new-date="${ui.sel}">+ Aggiungi a questo giorno</button></div></section>`;
+        <div class="rows">${evs.map(eventRowHtml).join('')}${items.map((t) => rowHtml(t, { date: false })).join('') || (evs.length ? '' : `<div class="free">${rap('dorme')}<span>Giorno libero</span></div>`)}
+        <div class="addRow"><button class="addCol" data-new-date="${ui.sel}">+ Task</button><button class="addCol" data-new-ev="${ui.sel}">+ Evento</button></div></div></section>`;
       return html + '</div>';
     }
     const future = open().filter((t) => t.due_date && t.due_date > t0).sort(byDue);
-    const days = [...new Set(future.map((t) => t.due_date))];
-    for (const d of days) html += section(esc(dayLabel(d)), future.filter((t) => t.due_date === d), { cls: d === M.addDays(t0, 1) ? 'amber' : '', meta: { date: false }, count: false });
+    // Gli eventi entrano nell'agenda dei prossimi 60 giorni.
+    const days = [...new Set([...future.map((t) => t.due_date), ...eventDaysIn(M.addDays(t0, 1), M.addDays(t0, 60))])].sort();
+    for (const d of days) {
+      const evs = eventsOn(d), ts = future.filter((t) => t.due_date === d);
+      html += `<section><h2 class="secTitle ${d === M.addDays(t0, 1) ? 'amber' : ''}"><i></i>${esc(dayLabel(d))}</h2>
+        <div class="rows">${evs.map(eventRowHtml).join('')}${ts.map((t) => rowHtml(t, { date: false })).join('')}</div></section>`;
+    }
     html += section('Senza data', open().filter((t) => !t.due_date).sort(byDue), { cls: 'muted' });
     if (!days.length && !open().some((t) => !t.due_date)) html += emptyHtml('aspetta', 'Niente in arrivo', 'Scrivi un task qui sotto: «venerdì alle 9 riunione».');
     return html + '</div>';
   }
   function dotsFor(s) {
-    return open().filter((t) => t.due_date === s).slice(0, 3).map((t) => `<i style="--c:${esc(color(t))}"></i>`).join('');
+    const ev = eventsOn(s).slice(0, 2).map(({ e }) => `<i class="ev" style="--c:${esc(evColor(e))}"></i>`);
+    return [...ev, ...open().filter((t) => t.due_date === s).slice(0, 3 - ev.length).map((t) => `<i style="--c:${esc(color(t))}"></i>`)].join('');
   }
   function weekHtml() {
     const t0 = M.today();
@@ -660,6 +669,8 @@
     }).join('');
     $('#rail').innerHTML = `<div class="railSec"><span>Progetti</span><button class="railAdd" data-act="projects" aria-label="Gestisci progetti">${ic('plus')}</button></div>
       <div class="railProj">${projs || '<p class="railHint">Nessun progetto</p>'}</div>
+      <div class="railSec"><span>Sveglie</span><button class="railAdd" data-act="newAlarm" aria-label="Nuova sveglia">${ic('plus')}</button></div>
+      <div class="railAlarms">${S.alarms().map((a) => { const at = M.nextAlarm(a); return `<button class="railItem alarm ${at ? '' : 'off'}" data-open-alarm="${esc(a.id)}" title="${esc(at ? 'Suona ' + inLabel(at) : 'Spenta')}"><b>${esc(a.time)}</b><span>${esc(a.label || M.daysLabel(a.days))}</span></button>`; }).join('') || '<p class="railHint">Nessuna sveglia</p>'}</div>
       <div class="railDay"><div class="kick"><i class="amber"></i>${esc(cap(longDate(t0)))}</div>
         ${d.late.length + d.todayAll.length ? residentHtml() : ''}${progressHtml(d)}</div>`;
   }
@@ -682,13 +693,17 @@
     let cells = '';
     for (let i = 0; i < weeks * 7; i++) {
       const d = new Date(y, m, 1 - lead + i), s = M.ymd(d);
+      const evs = eventsOn(s);
       const all = (byDay.get(s) || []).sort((a, b) => (a.status === 'done') - (b.status === 'done') || byDue(a, b));
-      const cut = all.length > paneMax ? paneMax - 1 : paneMax;
+      const total = evs.length + all.length;
+      const cut = total > paneMax ? paneMax - 1 : paneMax;
+      const evCut = Math.min(evs.length, cut);
+      const evHtml = evs.slice(0, evCut).map(({ e, o }) => `<button class="cpTask cpEv ${inkOn(evColor(e))} ${o.first ? '' : 'cont'} ${o.last ? '' : 'more'} ${d.getDay() === 1 ? 'wk' : ''}" data-open-ev="${esc(e.id)}" style="--c:${esc(evColor(e))}" title="${esc((e.title || 'Evento') + ' · ' + evWhen(e, o) + (e.location ? ' · ' + e.location : ''))}">${e.start_time && o.first ? `<span class="tm">${esc(e.start_time)}</span>` : ''}${esc(e.title || 'Evento')}</button>`).join('');
       const cls = ['cpCell', d.getMonth() !== m && 'out', s === t0 && 'today', s < t0 && 'past', d.getDay() % 6 === 0 && 'we', ui.tab === 'prossimi' && ui.sel === s && 'sel'].filter(Boolean).join(' ');
       cells += `<div class="${cls}" data-drop="date:${s}">
         <div class="cpTop"><button class="cpNum" data-goday="${s}" aria-label="${esc(cap(longDate(s)))}">${d.getDate()}</button><button class="cpAdd" data-new-date="${s}" aria-label="Nuovo task ${esc(longDate(s))}">${ic('plus')}</button></div>
-        ${all.slice(0, cut).map((t) => `<button class="cpTask ${inkOn(color(t))} ${t.status === 'done' ? 'done' : ''} ${isLate(t) ? 'late' : ''}" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${t.due_time ? `<span class="tm">${esc(t.due_time)}</span>` : ''}${esc(t.title || 'Senza titolo')}</button>`).join('')}
-        ${all.length > cut ? `<button class="cpMore" data-goday="${s}">+${all.length - cut} altri</button>` : ''}
+        ${evHtml}${all.slice(0, cut - evCut).map((t) => `<button class="cpTask ${inkOn(color(t))} ${t.status === 'done' ? 'done' : ''} ${isLate(t) ? 'late' : ''}" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${t.due_time ? `<span class="tm">${esc(t.due_time)}</span>` : ''}${esc(t.title || 'Senza titolo')}</button>`).join('')}
+        ${total > cut ? `<button class="cpMore" data-goday="${s}">+${total - cut} altri</button>` : ''}
       </div>`;
     }
     const nodate = open().filter((t) => !t.due_date && !isSub(t)).sort(byDue);
@@ -881,8 +896,11 @@
     // Selezione multipla: con task selezionati (o Ctrl/⌘) un tocco seleziona.
     const pk = e.target.closest('#main [data-open], #main [data-toggle]');
     if (pk && (sel.size || ((e.ctrlKey || e.metaKey) && !S.isApp))) { e.preventDefault(); return pick(pk.dataset.open || pk.dataset.toggle); }
-    const t = e.target.closest('[data-quick],[data-toggle],[data-open],[data-tab],[data-proj],[data-act],[data-day],[data-goday],[data-cal],[data-projview],[data-new-status],[data-new-date],[data-new-col],[data-coledit]');
+    const t = e.target.closest('[data-open-ev],[data-new-ev],[data-open-alarm],[data-quick],[data-toggle],[data-open],[data-tab],[data-proj],[data-act],[data-day],[data-goday],[data-cal],[data-projview],[data-new-status],[data-new-date],[data-new-col],[data-coledit]');
     if (!t || t.closest('dialog') || t.closest('#intro')) return;
+    if (t.dataset.openEv) return openEvent(S.event(t.dataset.openEv));
+    if (t.dataset.newEv) return openEvent(null, { start_date: t.dataset.newEv, end_date: t.dataset.newEv });
+    if (t.dataset.openAlarm) return openAlarm(S.alarm(t.dataset.openAlarm));
     if (t.dataset.quick) { const [k, id] = t.dataset.quick.split(':'); return quickDate(id, k); }
     if (t.dataset.toggle) return toggle(t.dataset.toggle);
     if (t.dataset.open) return openTask(S.task(t.dataset.open));
@@ -914,6 +932,9 @@
     if (a === 'search') $('#btnSearch').click();
     if (a === 'conflicts') openConflicts();
     if (a === 'newTask') openTask(null, composeDefaults());
+    if (a === 'alarms') openAlarms();
+    if (a === 'newAlarm') openAlarm(null);
+    if (a === 'newEvent') openEvent(null, { start_date: composeDefaults().due_date || M.today() });
     if (a === 'theme') setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
     if (a === 'paneToday' || a === 'panePrev' || a === 'paneNext') {
       const now = new Date(), cur = ui.pane || { y: now.getFullYear(), m: now.getMonth() };
@@ -958,14 +979,16 @@
     const text = $('#quick').value;
     const box = $('#qParsed');
     const r = text.trim() ? qParse() : null;
-    box.hidden = !r || !r.tokens.length;
+    const kind = /^\s*(sveglia|evento|appuntamento)\b/i.exec(text);
+    box.hidden = !r || (!r.tokens.length && !kind);
     if (box.hidden) { box.innerHTML = ''; return; }
-    box.innerHTML = r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}" data-qkeep="${esc(t.text)}" aria-label="${esc(t.label)}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('') +
+    box.innerHTML = (kind ? `<span class="pchip k-kind">${ic(kind[1].toLowerCase() === 'sveglia' ? 'alarm' : 'cal')}${kind[1].toLowerCase() === 'sveglia' ? 'Nuova sveglia' : 'Nuovo evento'}</span>` : '') + r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}" data-qkeep="${esc(t.text)}" aria-label="${esc(t.label)}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('') +
       `<span class="ptitle">${esc(r.title)}</span>`;
   }
   function quickSave() {
     const text = $('#quick').value.trim();
     if (!text) return openTask(null, composeDefaults());
+    if (quickOther(text)) return;
     const r = qParse();
     const d = composeDefaults();
     let project_id = r.project_id || d.project_id || null;
@@ -1528,6 +1551,19 @@
     if (!t) setTimeout(() => $('#fTitle').focus(), 50);
   }
 
+  // Dal pannello del nuovo task si passa a evento o sveglia con quello già scritto.
+  $('#fKind').addEventListener('click', (e) => {
+    const k = e.target.closest('[data-kind]')?.dataset.kind;
+    if (!k || k === 'task') return;
+    const text = $('#fTitle').value.trim();
+    const r = text ? P.parse(text, { projects: [], ignore: [] }) : {};
+    const time = $('#fTime').value || r.due_time || null;
+    const date = $('#fDate').value || r.due_date || composeDefaults().due_date || M.today();
+    sheet.close();
+    if (k === 'event') openEvent(null, { title: r.title || '', start_date: date, end_date: date, start_time: time, end_time: time ? addHour(time) : null });
+    else openAlarm(null, { time: time || '07:00', label: r.title && r.title !== 'Sveglia' ? r.title : '' });
+  });
+
   // ── Sottotask, dentro il pannello del task padre ────────────
   function paintSubs() {
     if (!editing || $('#fSubsBox').hidden) return;
@@ -2013,6 +2049,9 @@
       html += `<div class="setRow"><div class="txt"><b>${esc(ui.user.displayName)}</b><small>${esc(ui.user.username)} · ${ui.user.source === 'oidc' ? 'SSO' : 'account locale'}</small></div><button class="btn sm" data-s="logout">Esci</button></div>`;
     }
 
+    html += grp('Calendario e sveglie');
+    { const n = S.alarms().filter(alarmOn).length;
+      html += `<div class="setRow"><div class="txt"><b>Sveglie</b><small>${n ? (n === 1 ? '1 attiva' : n + ' attive') : 'Nessuna attiva'}${S.isApp ? '' : ' · suonano solo sul telefono'}</small></div><div class="btns"><button class="btn sm" data-s="alarms">Apri</button></div></div>`; }
     html += grp('Notifiche');
     // Notifiche
     if (S.isApp) {
@@ -2083,6 +2122,7 @@
       const s = b.dataset.s;
       try {
         if (s === 'logout') { await S.api('/api/logout', { body: {} }); S.resetLocal(); location.href = '/login.html'; }
+        if (s === 'alarms') return openAlarms();
         if (s === 'syncNow') { await S.sync(); openSettings(); }
         if (s === 'tips') { side.close(); openTips(); }
         if (s === 'unlink' && confirm('Scollegare il server? I task restano sul telefono.')) { S.setServer(null); openSettings(); }
@@ -2611,7 +2651,7 @@
   }
 
   // ── Scorciatoie da tastiera (web) ───────────────────────────
-  const KEYS = [['Ctrl K', 'Barra comandi: cerca, crea, sposta'], ['Ctrl clic', 'Seleziona più task'], ['N', 'Nuovo task'], ['/', 'Cerca'], ['1 2 3', 'Oggi, Prossimi, Progetti'], ['S', 'Statistiche della settimana'],
+  const KEYS = [['Ctrl K', 'Barra comandi: cerca, crea, sposta'], ['Ctrl clic', 'Seleziona più task'], ['N', 'Nuovo task'], ['E', 'Nuovo evento'], ['A', 'Sveglie'], ['/', 'Cerca'], ['1 2 3', 'Oggi, Prossimi, Progetti'], ['S', 'Statistiche della settimana'],
     ['P', 'Ferma o riprendi il pomodoro'], ['G', 'Vai a oggi nel calendario'], ['Esc', 'Chiudi pannello o ricerca'], ['Ctrl Invio', 'Salva il task'], ['?', 'Questo aiuto']];
   function openKeys() {
     const body = $('#sideBody');
@@ -2632,6 +2672,8 @@
     const act = {
       n: () => (desk() ? openTask(null, composeDefaults()) : $('#quick').focus()),
       '+': () => openTask(null, composeDefaults()),
+      e: () => openEvent(null, { start_date: composeDefaults().due_date || M.today() }),
+      a: openAlarms,
       '/': () => $('#btnSearch').click(),
       f: () => $('#btnSearch').click(),
       1: () => go('oggi', { sel: null }), 2: () => go('prossimi'), 3: () => go('progetti', { sel: null }),
@@ -2748,6 +2790,9 @@
   function cmdCommands() {
     return [
       { label: 'Nuovo task', hint: 'N', icon: 'plus', run: () => openTask(null, composeDefaults()) },
+      { label: 'Nuovo evento', hint: 'E', icon: 'cal', run: () => openEvent(null, { start_date: composeDefaults().due_date || M.today() }) },
+      { label: 'Nuova sveglia', icon: 'alarm', run: () => openAlarm(null) },
+      { label: 'Sveglie', icon: 'alarm', run: openAlarms },
       { label: 'Vai a Oggi', hint: '1', icon: 'sun', run: () => go('oggi', { sel: null }) },
       { label: 'Vai a Prossimi', hint: '2', icon: 'cal', run: () => go('prossimi') },
       { label: 'Vai a Progetti', hint: '3', icon: 'folder', run: () => go('progetti', { sel: null }) },
@@ -2893,6 +2938,272 @@
     toastTimer = setTimeout(() => el.remove(), action ? 5000 : 2500);
   }
 
+  // ── Eventi del calendario ───────────────────────────────────
+  // Un evento non si spunta: sta nel calendario con inizio, fine e luogo.
+  const EV_COLOR = '#0f766e';
+  const evColor = (e) => e.color || EV_COLOR;
+  // Prima quelli di tutto il giorno (o già iniziati ieri), poi per orario.
+  const evKey = ({ e, o }) => (e.start_time && o.first ? e.start_time : '');
+  function eventsOn(day) {
+    const out = [];
+    for (const e of S.events()) { const o = M.occursOn(e, day); if (o) out.push({ e, o }); }
+    return out.sort((a, b) => evKey(a).localeCompare(evKey(b)) || (a.e.title || '').localeCompare(b.e.title || ''));
+  }
+  // Giorni con eventi tra from e to (per l'agenda di Prossimi).
+  function eventDaysIn(from, to) {
+    const days = new Set();
+    for (const e of S.events()) for (const d of M.eventDays(e, from, to)) days.add(d.date);
+    return days;
+  }
+  function evWhen(e, o) {
+    const multi = M.evEnd(e) !== e.start_date;
+    if (!e.start_time) return multi ? `Tutto il giorno${o.last ? ' · ultimo giorno' : ''}` : 'Tutto il giorno';
+    if (multi) return o.first ? `Dalle ${e.start_time}` : o.last ? (e.end_time ? `Fino alle ${e.end_time}` : 'Ultimo giorno') : 'Tutto il giorno';
+    return e.start_time + (e.end_time ? '–' + e.end_time : '');
+  }
+  const evNow = (e, o) => { const sp = M.eventSpan(e, o.start); const n = Date.now(); return n >= sp.start && n < sp.end; };
+  function eventRowHtml({ e, o }) {
+    const parts = [`<span class="tm">${esc(evWhen(e, o))}</span>`];
+    if (e.location) parts.push(`<span class="loc">${ic('pin')}${esc(e.location)}</span>`);
+    if (M.isRepeat(e.repeat)) parts.push(`<span title="${esc(M.repeatLabel(e.repeat))}">${ic('repeat')}<span class="sr">${esc(M.repeatLabel(e.repeat))}</span></span>`);
+    if (e.remind === 'alarm') parts.push(`<span class="al">${ic('alarm')}<span class="sr">Sveglia</span></span>`);
+    if (e.remind === 'notify') parts.push(`<span class="nt">${ic('bell')}<span class="sr">Notifica</span></span>`);
+    const now = !!e.start_time && o.date === M.today() && evNow(e, o);
+    return `<div class="row evRow ${now ? 'now' : ''}" style="--c:${esc(evColor(e))}">
+      <span class="evMark ${inkOn(evColor(e))}" aria-hidden="true">${ic('cal')}</span>
+      <button class="open" data-open-ev="${esc(e.id)}"><span class="ttl">${esc(e.title || 'Evento')}${now ? '<span class="nowPill">Adesso</span>' : ''}</span><span class="meta">${parts.join('')}</span></button>
+    </div>`;
+  }
+  const eventsSection = (label, list, cls = '') => list.length ? `<section><h2 class="secTitle ${cls}"><i class="ev"></i>${label}</h2>
+    <div class="rows">${list.map(eventRowHtml).join('')}</div></section>` : '';
+
+  const evForm = { remind: 'none', offset: 0, color: null };
+  function openEvent(ev, defaults = {}) {
+    const body = $('#sideBody');
+    body.onchange = null; body.onclick = null; body.oninput = null;
+    const v = ev || { title: '', start_date: M.today(), start_time: null, end_date: null, end_time: null, location: '', repeat: 'none', remind: 'none', remind_offset: 0, color: null, notes: '', ...defaults };
+    Object.assign(evForm, { remind: v.remind || 'none', offset: v.remind_offset || 0, color: v.color || null });
+    const allDay = !v.start_time && !defaults.timed;
+    const reps = REPEATS.includes(v.repeat) || !M.isRepeat(v.repeat) ? REPEATS : [...REPEATS, v.repeat];
+    body.innerHTML = head(ev ? 'Evento' : 'Nuovo evento') + `<form class="setList evForm ${allDay ? 'allDay' : ''}" id="evForm" novalidate>
+      <label class="sr" for="evTitle">Titolo</label>
+      <input class="inp title" id="evTitle" name="title" placeholder="Es. Dentista, Riunione con Rossi" maxlength="500" autocomplete="off" value="${esc(v.title)}">
+      <label class="chkRow"><input type="checkbox" name="allDay" ${allDay ? 'checked' : ''}> Tutto il giorno</label>
+      <div class="evGrid">
+        <label class="field"><span>Inizio</span><input class="inp" type="date" name="start_date" value="${esc(v.start_date || M.today())}" required></label>
+        <label class="field evT"><span>Ora</span><input class="inp" type="time" name="start_time" value="${esc(v.start_time || '')}"></label>
+        <label class="field"><span>Fine</span><input class="inp" type="date" name="end_date" value="${esc(v.end_date || v.start_date || M.today())}"></label>
+        <label class="field evT"><span>Ora</span><input class="inp" type="time" name="end_time" value="${esc(v.end_time || '')}"></label>
+      </div>
+      <label class="field"><span>Luogo</span><input class="inp" name="location" maxlength="300" placeholder="Indirizzo, sala, link della call" value="${esc(v.location || '')}"></label>
+      <label class="field"><span>Ripeti</span><select class="inp" name="repeat">${reps.map((r) => `<option value="${esc(r)}" ${r === (v.repeat || 'none') ? 'selected' : ''}>${esc(M.repeatLabel(r))}</option>`).join('')}</select></label>
+      <div class="field"><span class="lbl" id="lblEvRemind">Promemoria</span>
+        <div class="seg" role="group" aria-labelledby="lblEvRemind" id="evRemind">
+          <button type="button" data-v="none">Nessuno</button><button type="button" data-v="notify">${ic('bell')}Notifica</button><button type="button" data-v="alarm">${ic('alarm')}Sveglia</button>
+        </div>
+        <div class="offs" id="evOffs"></div>
+      </div>
+      <div class="field"><span class="lbl">Colore</span><div class="swatches" id="evColors"></div></div>
+      <label class="field"><span>Note</span><textarea class="inp" name="notes" maxlength="20000">${esc(v.notes || '')}</textarea></label>
+      <p class="hint warn" id="evErr" hidden></p>
+      <div class="btns">${ev ? '<button type="button" class="btn danger" data-ev-del>Elimina</button>' : ''}<button type="submit" class="btn primary grow">Salva</button></div>
+    </form>`;
+    const f = $('#evForm', body);
+    const paint = () => {
+      setSeg($('#evRemind', body), evForm.remind);
+      const offs = $('#evOffs', body);
+      offs.hidden = evForm.remind === 'none';
+      offs.innerHTML = M.OFFSETS.map(([o, l]) => `<button type="button" class="chip" data-ev-off="${o}" aria-pressed="${o === evForm.offset}">${l}</button>`).join('');
+      $('#evColors', body).innerHTML = [null, ...SWATCHES.filter((c) => c !== EV_COLOR)].map((c) => `<button type="button" class="swatch" data-ev-color="${c || ''}" style="--c:${c || EV_COLOR}" aria-pressed="${(c || null) === evForm.color}" aria-label="${c ? 'Colore ' + c : 'Colore predefinito'}"></button>`).join('');
+    };
+    paint();
+    body.onclick = (e) => {
+      const r = e.target.closest('#evRemind button');
+      if (r) { evForm.remind = r.dataset.v; paint(); return; }
+      const o = e.target.closest('[data-ev-off]');
+      if (o) { evForm.offset = Number(o.dataset.evOff); paint(); return; }
+      const c = e.target.closest('[data-ev-color]');
+      if (c) { evForm.color = c.dataset.evColor || null; paint(); return; }
+      if (e.target.closest('[data-ev-del]')) {
+        const id = ev.id;
+        S.deleteEvent(id);
+        side.close();
+        toast(`Evento eliminato: ${ev.title || 'Evento'}`, 'Annulla', () => S.saveEvent({ id, deleted: 0 }));
+      }
+    };
+    body.onchange = (e) => {
+      const n = e.target.name;
+      if (n === 'allDay') { f.classList.toggle('allDay', e.target.checked); if (!e.target.checked && !f.start_time.value) { f.start_time.value = nextHour(); f.end_time.value = addHour(f.start_time.value); } }
+      if (n === 'start_date' && (!f.end_date.value || f.end_date.value < f.start_date.value)) f.end_date.value = f.start_date.value;
+      if (n === 'start_time' && f.start_time.value && (!f.end_time.value || (f.end_date.value <= f.start_date.value && f.end_time.value <= f.start_time.value))) f.end_time.value = addHour(f.start_time.value);
+    };
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      const title = f.title.value.trim();
+      const err = $('#evErr', body);
+      if (!title) { f.title.focus(); return; }
+      if (!f.start_date.value) { err.hidden = false; err.textContent = 'Manca la data di inizio.'; return; }
+      const all = f.allDay.checked;
+      const end = f.end_date.value && f.end_date.value > f.start_date.value ? f.end_date.value : null;
+      if (!all && f.start_time.value && f.end_time.value && !end && f.end_time.value < f.start_time.value) { err.hidden = false; err.textContent = 'La fine viene prima dell\'inizio.'; return; }
+      const saved = S.saveEvent({ ...(ev ? { id: ev.id } : {}), title, start_date: f.start_date.value, end_date: end,
+        start_time: all ? null : f.start_time.value || null, end_time: all ? null : f.end_time.value || null,
+        location: f.location.value.trim(), repeat: f.repeat.value, notes: f.notes.value, remind: evForm.remind, remind_offset: evForm.offset, color: evForm.color });
+      side.close();
+      if (saved.remind !== 'none' && S.isApp) ensureNativePermissions(saved.remind === 'alarm');
+      toast(`${ev ? 'Evento salvato' : 'Evento aggiunto'}: ${relDate(saved.start_date).toLowerCase()}${saved.start_time ? ' ' + saved.start_time : ''}`);
+    };
+    if (!side.open) side.showModal();
+    if (!ev) setTimeout(() => f.title.focus(), 50);
+  }
+  const nextHour = () => pad((new Date().getHours() + 1) % 24) + ':00';
+  const addHour = (hm) => { const [h, m] = hm.split(':').map(Number); return pad(Math.min(23, h + 1)) + ':' + pad(h + 1 > 23 ? 59 : m); };
+
+  // ── Sveglie ─────────────────────────────────────────────────
+  // Suonano a schermo intero nell'app Android, anche ad app chiusa; nel
+  // browser solo a pagina aperta o con le notifiche push attive.
+  function inLabel(at) {
+    const min = Math.round((at - Date.now()) / 60000);
+    if (min < 60) return `tra ${Math.max(1, min)} min`;
+    if (min < 24 * 60) return `tra ${Math.floor(min / 60)} h${min % 60 ? ' ' + (min % 60) + ' min' : ''}`;
+    const d = new Date(at), s = M.ymd(d);
+    return `${s === M.addDays(M.today(), 1) ? 'domani' : longDate(s)} alle ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+  function nextAlarmOverall() {
+    let best = null;
+    for (const a of S.alarms()) { const at = M.nextAlarm(a); if (at && (!best || at < best.at)) best = { a, at }; }
+    return best;
+  }
+  function nextAlarmHtml() {
+    const n = nextAlarmOverall();
+    if (!n) return '';
+    return `<button class="nextAlarm" data-act="alarms">${ic('alarm')}<span>Sveglia <b>${esc(n.a.time)}</b> ${esc(inLabel(n.at))}${n.a.label ? ' · ' + esc(n.a.label) : ''}</span></button>`;
+  }
+  const alarmOn = (a) => !!M.nextAlarm(a);
+  function openAlarms() {
+    const body = $('#sideBody');
+    body.onchange = null; body.onclick = null; body.oninput = null;
+    const draw = () => {
+      const list = S.alarms();
+      body.innerHTML = head('Sveglie') + `<div class="setList">
+        ${list.map((a) => { const at = M.nextAlarm(a); return `<div class="alRow ${at ? '' : 'off'}">
+          <button class="alOpen" data-al-open="${esc(a.id)}"><span class="alTime">${esc(a.time)}</span><span class="alTxt"><b>${esc(a.label || 'Sveglia')}</b><small>${esc(M.daysLabel(a.days))}${at ? ' · ' + esc(inLabel(at)) : ' · spenta'}${a.skip ? ' · salta ' + esc(longDate(a.skip)) : ''}</small></span></button>
+          <label class="switch"><input type="checkbox" data-al-on="${esc(a.id)}" ${at ? 'checked' : ''} aria-label="Sveglia delle ${esc(a.time)} ${at ? 'attiva' : 'spenta'}"><span></span></label>
+        </div>`; }).join('') || `<div class="empty">${rap('dorme')}<b>Nessuna sveglia</b>Aggiungine una: suona a schermo intero anche a telefono bloccato.</div>`}
+        <button class="btn primary" data-al-new>+ Nuova sveglia</button>
+        <p class="hint">${S.isApp ? 'Le sveglie suonano dal telefono anche ad app chiusa, senza rete e in modalità silenziosa.' : "Le sveglie suonano solo sul telefono, nell'app Android collegata a questo server. Da qui le prepari e le cambi."}</p>
+      </div>`;
+    };
+    draw();
+    body.onclick = (e) => {
+      const o = e.target.closest('[data-al-open]');
+      if (o) return openAlarm(S.alarm(o.dataset.alOpen));
+      if (e.target.closest('[data-al-new]')) return openAlarm(null);
+    };
+    body.onchange = (e) => {
+      const c = e.target.closest('[data-al-on]');
+      if (!c) return;
+      const a = S.saveAlarm({ id: c.dataset.alOn, enabled: c.checked ? 1 : 0 });
+      const at = M.nextAlarm(a);
+      if (at) { toast(`Sveglia ${inLabel(at)}`); if (S.isApp) ensureNativePermissions(true); }
+      draw();
+    };
+    if (!side.open) side.showModal();
+  }
+  function openAlarm(al, defaults = {}) {
+    const body = $('#sideBody');
+    body.onchange = null; body.onclick = null; body.oninput = null;
+    const v = al || { time: defaults.time || '07:00', label: defaults.label || '', days: defaults.days || '', snooze: 10, skip: null };
+    let days = v.days || '';
+    let skip = v.skip || null;
+    body.innerHTML = head(al ? 'Sveglia' : 'Nuova sveglia') + `<form class="setList alForm" id="alForm" novalidate>
+      <label class="sr" for="alTime">Ora</label>
+      <input class="inp alBig" type="time" id="alTime" name="time" value="${esc(v.time)}" required>
+      <label class="field"><span>Nome</span><input class="inp" name="label" maxlength="200" placeholder="Sveglia" value="${esc(v.label || '')}"></label>
+      <div class="field"><span class="lbl" id="lblAlDays">Ripeti</span>
+        <div class="days" role="group" aria-labelledby="lblAlDays" id="alDays"></div>
+        <div class="offs" id="alPresets">
+          <button type="button" class="chip" data-al-days="">Una volta</button><button type="button" class="chip" data-al-days="12345">Feriali</button><button type="button" class="chip" data-al-days="1234567">Ogni giorno</button><button type="button" class="chip" data-al-days="67">Fine settimana</button>
+        </div>
+      </div>
+      <label class="field"><span>Posticipa di</span><select class="inp" name="snooze">${[5, 10, 15, 20, 30].map((m) => `<option value="${m}" ${m === (v.snooze || 10) ? 'selected' : ''}>${m} minuti</option>`).join('')}</select></label>
+      <div id="alSkip"></div>
+      <p class="hint" id="alHint"></p>
+      <div class="btns">${al ? '<button type="button" class="btn danger" data-al-del>Elimina</button>' : ''}<button type="submit" class="btn primary grow">Salva</button></div>
+    </form>`;
+    const f = $('#alForm', body);
+    const draft = () => ({ ...v, time: f.time.value || '07:00', days, skip, enabled: 1, date: days ? null : M.onceDate(f.time.value || '07:00') });
+    const paint = () => {
+      $('#alDays', body).innerHTML = [1, 2, 3, 4, 5, 6, 7].map((n) => `<button type="button" data-al-day="${n}" aria-pressed="${days.includes(String(n))}" aria-label="${['', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica'][n]}">${M.DOW_SHORT[n]}</button>`).join('');
+      for (const b of $$('[data-al-days]', body)) b.setAttribute('aria-pressed', String(b.dataset.alDays === days));
+      if (skip && !days) skip = null;
+      const next = M.nextAlarm({ ...draft(), skip: null });
+      const nextS = next && M.ymd(new Date(next));
+      $('#alSkip', body).innerHTML = al && days && next ? (skip ? `<button type="button" class="btn sm" data-al-skip="">Non saltare ${esc(longDate(skip))}</button>`
+        : `<button type="button" class="btn sm" data-al-skip="${nextS}">Salta la prossima (${esc(longDate(nextS))})</button>`) : '';
+      const at = M.nextAlarm(draft());
+      $('#alHint', body).textContent = at ? `Suona ${inLabel(at)}.` : '';
+    };
+    paint();
+    body.onclick = (e) => {
+      const d = e.target.closest('[data-al-day]');
+      if (d) { const n = d.dataset.alDay; days = days.includes(n) ? days.replace(n, '') : [...days + n].sort().join(''); paint(); return; }
+      const p = e.target.closest('[data-al-days]');
+      if (p) { days = p.dataset.alDays; paint(); return; }
+      const sk = e.target.closest('[data-al-skip]');
+      if (sk) { skip = sk.dataset.alSkip || null; paint(); return; }
+      if (e.target.closest('[data-al-del]')) {
+        const id = al.id;
+        S.deleteAlarm(id);
+        toast(`Sveglia delle ${al.time} eliminata`, 'Annulla', () => S.saveAlarm({ id, deleted: 0 }));
+        openAlarms();
+      }
+    };
+    body.oninput = (e) => { if (e.target.name === 'time') paint(); };
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      if (!f.time.value) return f.time.focus();
+      const saved = S.saveAlarm({ ...(al ? { id: al.id } : {}), time: f.time.value, label: f.label.value.trim(), days, skip, snooze: Number(f.snooze.value) || 10, enabled: 1, date: null });
+      const at = M.nextAlarm(saved);
+      if (S.isApp) ensureNativePermissions(true);
+      if (at) toast(`Sveglia ${inLabel(at)}`);
+      openAlarms();
+    };
+    if (!side.open) side.showModal();
+  }
+
+  // Dalla barra veloce: «sveglia alle 7 giorni feriali», «evento venerdì
+  // dalle 10 alle 12 riunione». Restituisce true se l'ha gestita.
+  function quickOther(text) {
+    const m = /^\s*(sveglia|evento|appuntamento)\b[\s:,-]*/i.exec(text);
+    if (!m) return false;
+    const kind = m[1].toLowerCase() === 'sveglia' ? 'alarm' : 'event';
+    let rest = text.slice(m[0].length);
+    let range = null;
+    if (kind === 'event') {
+      const r = /\b(?:dalle|dall['’])\s*(\d{1,2})(?:[:.](\d{2}))?\s*(?:alle|all['’]|a|-)\s*(\d{1,2})(?:[:.](\d{2}))?/i.exec(rest);
+      if (r && +r[1] < 24 && +r[3] < 24) { range = [pad(+r[1]) + ':' + (r[2] || '00'), pad(+r[3]) + ':' + (r[4] || '00')]; rest = (rest.slice(0, r.index) + rest.slice(r.index + r[0].length)).replace(/\s{2,}/g, ' '); }
+    }
+    const r = P.parse(rest, { projects: [], ignore: [] });
+    const title = (r.title || '').trim();
+    if (kind === 'alarm') {
+      if (!r.due_time) { toast('Scrivi anche l\'ora: «sveglia alle 7»'); return true; }
+      const dow = r.due_date ? M.isoDow(M.parseYmd(r.due_date)) : null;
+      const days = r.repeat === 'daily' ? '1234567' : r.repeat === 'weekdays' ? '12345' : r.repeat === 'weekly' && dow ? String(dow) : '';
+      const a = S.saveAlarm({ time: r.due_time, label: title, days, enabled: 1, date: !days && r.due_date && r.due_date !== M.onceDate(r.due_time) && r.due_date > M.today() ? r.due_date : null });
+      const at = M.nextAlarm(a);
+      if (S.isApp) ensureNativePermissions(true);
+      toast(`Sveglia ${at ? inLabel(at) : a.time}${days ? ' · ' + M.daysLabel(days).toLowerCase() : ''}`, 'Apri', () => openAlarm(S.alarm(a.id)));
+    } else {
+      const start = range ? range[0] : r.due_time;
+      const e = S.saveEvent({ title: title || 'Evento', start_date: r.due_date || composeDefaults().due_date || M.today(), start_time: start || null,
+        end_time: range ? range[1] : start ? addHour(start) : null, repeat: r.repeat, remind: r.remind, remind_offset: r.remind_offset });
+      toast(`Evento ${relDate(e.start_date).toLowerCase()}${e.start_time ? ' ' + e.start_time : ''}: ${e.title}`, 'Apri', () => openEvent(S.event(e.id)));
+    }
+    $('#quick').value = ''; qKeep = []; paintQuick();
+    return true;
+  }
+
   // ── Promemoria nel browser a pagina aperta ──────────────────
   // Con le notifiche push attive ci pensa il server (e il service worker
   // avvisa la pagina per la sveglia). Senza, la pagina aperta controlla da
@@ -2902,8 +3213,15 @@
     if (S.isApp) return;
     const now = Date.now();
     const due = S.tasks().filter((t) => t.remind !== 'none' && t.status !== 'done' && t.remind_at && t.remind_at > lastCheck && t.remind_at <= now);
+    const evs = S.events().map((e) => ({ e, r: M.eventReminders(e, lastCheck, 2, 1)[0] })).filter((x) => x.r && x.r.at <= now);
     lastCheck = now;
     if (pushState.subscribed) return;
+    for (const { e, r } of evs) {
+      const x = eventAlarm(e, r.start);
+      if (e.remind === 'alarm') showAlarm(x);
+      else if ('Notification' in window && Notification.permission === 'granted') navigator.serviceWorker?.ready.then((reg) => reg.showNotification(x.title, { body: x.body, tag: 'event-' + e.id }));
+      else toast(`${x.title}: ${x.body}`);
+    }
     for (const t of due) {
       if (t.remind === 'alarm') showAlarm(t);
       else if ('Notification' in window && Notification.permission === 'granted') navigator.serviceWorker?.ready.then((r) => r.showNotification(t.title, { body: S.describe(t), tag: 'task-' + t.id, data: { taskId: t.id } }));
@@ -2926,8 +3244,30 @@
       }
     } catch {}
   }
+  const eventAlarm = (e, start) => ({ kind: 'event', id: e.id, title: e.title || 'Evento', body: S.describeEvent(e, start), snooze: 10 });
+  // Sveglia o evento: niente «fatto», solo posticipa (qui, nella pagina) o spegni.
+  function showOther(x) {
+    const el = document.createElement('div');
+    el.className = 'alarmOverlay';
+    el.setAttribute('role', 'alertdialog');
+    el.setAttribute('aria-label', x.kind === 'clock' ? 'Sveglia' : 'Evento');
+    el.innerHTML = `<div class="k">${x.kind === 'clock' ? 'Sveglia' : 'Evento'}</div><div class="t">${new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</div><h2>${esc(x.title)}</h2><p>${esc(x.body || '')}</p>
+      <div class="btns"><button class="btn primary" data-a="snooze">Posticipa ${x.snooze} min</button><button class="btn" data-a="off">${x.kind === 'clock' ? 'Spegni' : 'Ok'}</button></div>`;
+    document.body.appendChild(el);
+    beep();
+    const iv = setInterval(beep, 1500);
+    const stop = setTimeout(() => close(), 5 * 60 * 1000);
+    function close() { clearInterval(iv); clearTimeout(stop); el.remove(); }
+    el.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-a]')?.dataset.a;
+      if (!a) return;
+      if (a === 'snooze') setTimeout(() => showAlarm(x), x.snooze * 60000);
+      close();
+    });
+  }
   function showAlarm(t) {
     if (!t || document.querySelector('.alarmOverlay')) return;
+    if (t.kind === 'clock' || t.kind === 'event') return showOther(t);
     const el = document.createElement('div');
     el.className = 'alarmOverlay';
     el.setAttribute('role', 'alertdialog');
@@ -2951,7 +3291,8 @@
   // Messaggi dal service worker (sveglia arrivata via push, azioni)
   navigator.serviceWorker?.addEventListener('message', (e) => {
     const m = e.data || {};
-    if (m.type === 'alarm') { S.sync().then(() => showAlarm(S.task(m.taskId) || { id: m.taskId, title: m.title })); }
+    if (m.type === 'alarm' && m.eventId) { const e = S.event(m.eventId); showAlarm(e ? eventAlarm(e) : { kind: 'event', id: m.eventId, title: m.title, body: m.body, snooze: 10 }); }
+    else if (m.type === 'alarm') { S.sync().then(() => showAlarm(S.task(m.taskId) || { id: m.taskId, title: m.title })); }
     if (m.type === 'sync') S.sync();
   });
 

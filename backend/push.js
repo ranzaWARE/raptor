@@ -54,12 +54,33 @@ function describe(t) {
   return parts.join(' · ') || 'Promemoria';
 }
 
+// Le sveglie suonano solo sul telefono: qui solo i promemoria degli eventi.
+// Gli eventi non hanno uno stato «inviato» sul server: si guarda cosa
+// cade tra il controllo precedente e adesso. Dopo un riavvio si riparte da ora.
+const M = require('./public/js/model.js');
+let lastTick = Date.now();
+function dueOthers(from, now) {
+  const out = [];
+  for (const e of db.liveEventsWithReminders()) {
+    const r = M.eventReminders(e, from, 2, 1)[0];
+    if (r && r.at <= now) {
+      const [y, m, d] = r.start.split('-').map(Number);
+      const body = [`${d} ${MESI[m - 1]}${e.start_time ? ' alle ' + e.start_time : ''}`, e.location].filter(Boolean).join(' · ');
+      out.push({ user: e.user_id, payload: { title: e.title || 'Evento', body, tag: `event-${e.id}`, eventId: e.id, alarm: e.remind === 'alarm' } });
+    }
+  }
+  return out;
+}
+
 let running = false;
 async function tick() {
   if (running) return;
   running = true;
   try {
     const now = Date.now();
+    const from = lastTick;
+    lastTick = now;
+    for (const x of dueOthers(from, now)) await sendToUser(x.user, x.payload);
     for (const t of db.dueReminders(now)) {
       db.markReminded(t.id, now);
       if (now - t.remind_at > 24 * 60 * 60 * 1000) continue; // troppo vecchio
@@ -81,4 +102,4 @@ function startScheduler(ms = 15000) {
   return timer;
 }
 
-module.exports = { init, publicKey, sendToUser, startScheduler, tick, describe };
+module.exports = { init, publicKey, sendToUser, startScheduler, tick, describe, dueOthers };

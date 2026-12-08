@@ -130,6 +130,45 @@ CREATE TABLE IF NOT EXISTS gone (
 );
 CREATE INDEX IF NOT EXISTS gone_user_rev ON gone(user_id, rev);`);
 
+// Eventi del calendario e sveglie: dell'utente, non condivisi. Stessa
+// sincronizzazione dei task (id dal client, updated_at, rev, tombstone).
+db.exec(`CREATE TABLE IF NOT EXISTS events (
+  id            TEXT PRIMARY KEY,
+  user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title         TEXT NOT NULL DEFAULT '',
+  notes         TEXT NOT NULL DEFAULT '',
+  location      TEXT NOT NULL DEFAULT '',
+  start_date    TEXT NOT NULL,
+  start_time    TEXT,
+  end_date      TEXT,
+  end_time      TEXT,
+  repeat        TEXT NOT NULL DEFAULT 'none',
+  color         TEXT,
+  remind        TEXT NOT NULL DEFAULT 'none',
+  remind_offset INTEGER NOT NULL DEFAULT 0,
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL,
+  rev           INTEGER NOT NULL DEFAULT 0,
+  deleted       INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS events_user_rev ON events(user_id, rev);
+CREATE TABLE IF NOT EXISTS alarms (
+  id         TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  label      TEXT NOT NULL DEFAULT '',
+  time       TEXT NOT NULL,
+  days       TEXT NOT NULL DEFAULT '',
+  date       TEXT,
+  skip       TEXT,
+  enabled    INTEGER NOT NULL DEFAULT 1,
+  snooze     INTEGER NOT NULL DEFAULT 10,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  rev        INTEGER NOT NULL DEFAULT 0,
+  deleted    INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS alarms_user_rev ON alarms(user_id, rev);`);
+
 // ── Impostazioni ─────────────────────────────────────────────
 const getSetting = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
 const setSetting = (k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
@@ -203,6 +242,7 @@ function userByCalendarToken(token) {
 }
 const liveRows = (userId) => ({
   tasks: db.prepare('SELECT * FROM tasks WHERE user_id = ? AND deleted = 0').all(userId).map(stripUser),
+  events: db.prepare('SELECT * FROM events WHERE user_id = ? AND deleted = 0').all(userId).map(stripUser),
   projects: db.prepare('SELECT * FROM projects WHERE user_id = ? AND deleted = 0').all(userId).map(stripUser),
 });
 
@@ -266,18 +306,68 @@ function cleanProject(p) {
   };
 }
 
+const COLOR = /^#[0-9a-fA-F]{6}$/;
+function cleanEvent(e) {
+  const start = date(e.start_date) || date(e.end_date) || new Date().toISOString().slice(0, 10);
+  let end = date(e.end_date);
+  if (!end || end < start) end = null;
+  const st = time(e.start_time);
+  let et = st ? time(e.end_time) : null;
+  // Stesso giorno: la fine non può venire prima dell'inizio.
+  if (et && (!end || end === start) && et < st) et = null;
+  const remind = REMIND.has(e.remind) ? e.remind : 'none';
+  return {
+    id: e.id,
+    title: str(e.title, 500),
+    notes: str(e.notes, 20000),
+    location: str(e.location, 300),
+    start_date: start,
+    start_time: st,
+    end_date: end === start ? null : end,
+    end_time: et,
+    repeat: isRepeatValue(e.repeat) ? e.repeat : 'none',
+    color: COLOR.test(e.color || '') ? e.color : null,
+    remind,
+    remind_offset: remind === 'none' ? 0 : Math.max(0, Math.min(60 * 24 * 30, intOrNull(e.remind_offset) || 0)),
+    created_at: intOrNull(e.created_at) || Date.now(),
+    updated_at: intOrNull(e.updated_at) || Date.now(),
+    deleted: e.deleted ? 1 : 0,
+  };
+}
+function cleanAlarm(a) {
+  const days = [...new Set(String(a.days || '').replace(/[^1-7]/g, ''))].sort().join('');
+  return {
+    id: a.id,
+    label: str(a.label, 200),
+    time: time(a.time) || '07:00',
+    days,
+    date: days ? null : date(a.date),
+    skip: days ? date(a.skip) : null,
+    enabled: a.enabled === false || a.enabled === 0 ? 0 : 1,
+    snooze: Math.max(1, Math.min(60, intOrNull(a.snooze) || 10)),
+    created_at: intOrNull(a.created_at) || Date.now(),
+    updated_at: intOrNull(a.updated_at) || Date.now(),
+    deleted: a.deleted ? 1 : 0,
+  };
+}
+
 // rev: numero crescente assegnato dal server a ogni scrittura. I client
 // chiedono "cosa è cambiato dopo rev N": così una modifica fatta offline ore
 // prima (updated_at vecchio) arriva comunque agli altri dispositivi.
 let lastRev = Math.max(
   db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM tasks').get().r,
-  db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM projects').get().r);
+  db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM projects').get().r,
+  db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM events').get().r,
+  db.prepare('SELECT COALESCE(MAX(rev), 0) AS r FROM alarms').get().r);
 const nextRev = () => (lastRev = Math.max(Date.now(), lastRev + 1));
 const currentRev = () => lastRev;
 
 const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'start_date', 'deps', 'repeat', 'priority', 'time_spent', 'place', 'col', 'remind',
   'remind_offset', 'remind_at', 'reminded_at', 'completed_at', 'created_at', 'updated_at', 'deleted'];
 const PROJECT_COLS = ['name', 'color', 'position', 'board', 'updated_at', 'deleted'];
+const EVENT_COLS = ['title', 'notes', 'location', 'start_date', 'start_time', 'end_date', 'end_time', 'repeat', 'color', 'remind', 'remind_offset', 'created_at', 'updated_at', 'deleted'];
+const ALARM_COLS = ['label', 'time', 'days', 'date', 'skip', 'enabled', 'snooze', 'created_at', 'updated_at', 'deleted'];
+const PERSONAL = new Set(['events', 'alarms']);
 
 // Upsert "vince il più recente": una riga arrivata con updated_at più vecchio
 // di quella salvata viene ignorata (e il client riceve quella del server al
@@ -334,6 +424,7 @@ function upsert(table, cols, userId, row, base = null, conflicts = []) {
   // Task di un altro: si modifica solo se sta in un progetto condiviso con me,
   // e non lo si può spostare in un progetto che il proprietario non vede.
   if (cur && cur.user_id !== userId) {
+    if (PERSONAL.has(table)) return false;
     if (table === 'projects') {
       // Progetto condiviso: un membro cambia solo le colonne del Kanban.
       if (!canAccessProject(userId, cur.id)) return false;
@@ -373,8 +464,10 @@ function upsert(table, cols, userId, row, base = null, conflicts = []) {
 }
 
 const baseOf = (x, clean) => (x && typeof x._base === 'object' && x._base ? clean({ ...x._base, id: x.id }) : null);
-const applyChanges = db.transaction((userId, { tasks = [], projects = [] }, conflicts = []) => {
+const applyChanges = db.transaction((userId, { tasks = [], projects = [], events = [], alarms = [] }, conflicts = []) => {
   let applied = 0;
+  for (const e of (Array.isArray(events) ? events : []).slice(0, 20000)) if (isId(e?.id) && upsert('events', EVENT_COLS, userId, cleanEvent(e), baseOf(e, cleanEvent), conflicts)) applied++;
+  for (const a of (Array.isArray(alarms) ? alarms : []).slice(0, 500)) if (isId(a?.id) && upsert('alarms', ALARM_COLS, userId, cleanAlarm(a), baseOf(a, cleanAlarm), conflicts)) applied++;
   for (const p of projects.slice(0, 5000)) if (isId(p?.id) && upsert('projects', PROJECT_COLS, userId, cleanProject(p), baseOf(p, cleanProject), conflicts)) applied++;
   for (const t of tasks.slice(0, 20000)) if (isId(t?.id) && upsert('tasks', TASK_COLS, userId, cleanTask(t), baseOf(t, cleanTask), conflicts)) applied++;
   return applied;
@@ -401,7 +494,9 @@ function changesSince(userId, since = 0) {
     }
     if (g.kind === 'projects' && !canAccessProject(userId, g.id)) projects.push({ id: g.id, name: '', deleted: 1, updated_at: g.rev });
   }
-  return { tasks, projects, rev: lastRev };
+  const events = db.prepare('SELECT * FROM events WHERE user_id = @u AND rev > @s ORDER BY rev').all(q).map(stripUser);
+  const alarms = db.prepare('SELECT * FROM alarms WHERE user_id = @u AND rev > @s ORDER BY rev').all(q).map(stripUser);
+  return { tasks, projects, events, alarms, rev: lastRev };
 }
 
 // Condivide un progetto: il membro riceve progetto e task al prossimo sync.
@@ -463,6 +558,9 @@ const dueReminders = (now) => db.prepare(`SELECT * FROM tasks WHERE remind_at IS
 // non devono ricevere il task come "modificato".
 const markReminded = (id, at) => db.prepare('UPDATE tasks SET reminded_at = ? WHERE id = ?').run(at, id);
 
+// Per le notifiche push dei promemoria degli eventi (push.js).
+const liveEventsWithReminders = () => db.prepare("SELECT * FROM events WHERE deleted = 0 AND remind != 'none'").all();
+
 // ── Allegati ─────────────────────────────────────────────────
 const ATTACH_DIR = path.join(path.dirname(DB_PATH), 'attachments');
 fs.mkdirSync(ATTACH_DIR, { recursive: true });
@@ -504,7 +602,7 @@ module.exports = {
   hashPassword, checkPassword, countUsers, getUser, getUserByUsername, listUsers, createUser, setPassword, setUserActive, touchLogin,
   createDevice, deviceByToken, listDevices, deleteDevice,
   createCalendarToken, hasCalendarToken, deleteCalendarToken, userByCalendarToken, liveRows,
-  cleanTask, applyChanges, changesSince, currentRev, getTask, childrenOf, patchTask, dueReminders, markReminded,
+  cleanTask, cleanEvent, cleanAlarm, applyChanges, liveEventsWithReminders, changesSince, currentRev, getTask, childrenOf, patchTask, dueReminders, markReminded,
   savePushSub, pushSubsFor, deletePushSub,
   canAccessTask, canAccessProject, projectAudience, shareProject, unshareProject, projectOwner, projectMembers, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, attachPath,
 };

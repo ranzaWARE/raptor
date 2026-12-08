@@ -210,7 +210,7 @@ app.get('/api/sync', requireAuth, (req, res) => {
 app.post('/api/sync', requireAuth, (req, res) => {
   const since = Number(req.body.since) || 0;
   const conflicts = [];
-  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [] }, conflicts);
+  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [] }, conflicts);
   res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since) });
 });
 
@@ -389,9 +389,9 @@ const calLimiter = rateLimit({ windowMs: 60 * 1000, max: 30 });
 app.get('/cal/:token.ics', calLimiter, (req, res) => {
   const u = db.userByCalendarToken(req.params.token);
   if (!u) return res.status(404).type('text/plain').send('Calendario non trovato');
-  const { tasks, projects } = db.liveRows(u.id);
+  const { tasks, projects, events } = db.liveRows(u.id);
   res.set({ 'Content-Type': 'text/calendar; charset=utf-8', 'Cache-Control': 'no-cache' })
-    .send(ics.build(tasks, projects, { name: 'Raptor · ' + (u.display_name || u.username) }));
+    .send(ics.build(tasks, projects, { name: 'Raptor · ' + (u.display_name || u.username), events }));
 });
 
 // ── Pagine ───────────────────────────────────────────────────

@@ -89,7 +89,7 @@ class AlarmActivity : ComponentActivity() {
             WindowInsetsCompat.CONSUMED
         }
         val now = Date()
-        root.addView(text("Sveglia", 15f, Color.parseColor("#F5A000"), bold = true))
+        root.addView(text(if (cur.kind == "event") "Evento" else "Sveglia", 15f, Color.parseColor("#F5A000"), bold = true))
         root.addView(text(SimpleDateFormat("HH:mm", Locale.ITALY).format(now), 88f, Color.WHITE, light = true))
         root.addView(text(SimpleDateFormat("EEEE d MMMM", Locale.ITALY).format(now), 17f, Color.parseColor("#C9D0DA")))
         root.addView(View(this), LinearLayout.LayoutParams(1, dp(40)))
@@ -98,9 +98,15 @@ class AlarmActivity : ComponentActivity() {
         root.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
 
         val lp = { LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) } }
-        root.addView(button("Segna come fatto", true) { send(Reminders.ACTION_DONE) }, lp())
-        root.addView(button("Posticipa ${Reminders.SNOOZE_MIN} min", false) { send(Reminders.ACTION_SNOOZE) }, lp())
-        root.addView(button("Spegni", false) { send(Reminders.ACTION_DISMISS) }, lp())
+        if (cur.isTask) {
+            root.addView(button("Segna come fatto", true) { send(Reminders.ACTION_DONE) }, lp())
+            root.addView(button("Posticipa ${cur.snooze} min", false) { send(Reminders.ACTION_SNOOZE) }, lp())
+            root.addView(button("Spegni", false) { send(Reminders.ACTION_DISMISS) }, lp())
+        } else {
+            // Sveglia o evento: il pulsante grande è Spegni, Posticipa sotto.
+            root.addView(button(if (cur.kind == "event") "Ok" else "Spegni", true) { send(Reminders.ACTION_DISMISS) }, lp())
+            root.addView(button("Posticipa ${cur.snooze} min", false) { send(Reminders.ACTION_SNOOZE) }, lp())
+        }
         setContentView(root)
     }
 
