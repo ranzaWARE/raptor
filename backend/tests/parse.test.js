@@ -148,6 +148,10 @@ test('orologio a 24 ore: niente +12', () => {
   c('ogni sera alle 9 cena', ['2026-12-09', '09:00', 'daily', 'Cena']);
   c('ogni mattina alle 7 corsa', ['2026-12-09', '07:00', 'daily', 'Corsa']);
   c('ogni sera cena', ['2026-12-08', '19:00', 'daily', 'Cena']);
+  // Un'ora impossibile resta testo e la parte del giorno vale ancora.
+  c('domani sera alle 25 cena', ['2026-12-09', '19:00', 'none', 'Alle 25 cena']);
+  c('ogni lunedì sera alle 25', ['2026-12-14', '19:00', 'weekly', 'Alle 25']);
+  c('domani nel pomeriggio alle 9:75', ['2026-12-09', '12:00', 'none', 'Alle 9:75']);
 });
 
 test('«prossimo»: il giorno della settimana dopo', () => {

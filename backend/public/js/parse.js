@@ -58,7 +58,8 @@
   const PARTE = `(\\s+${PARTE_CONN}(?:${PARTI}))`;
   const TITLE_HEAD = new RegExp(`^(?:[,;:\\-–]\\s*|(?:e|ed|di(?!\\s+(?:${PARTI}))|che)\\s+)+`, 'i');
   const PARTE_ORA = { mattina: [9, 0], pomeriggio: [12, 0], sera: [19, 0], notte: [22, 0] };
-  const partOf = (s) => { if (!s) return null; const f = fold(s).trim().replace(new RegExp(`^(?:${PARTE_CONN_LIST})\\s+`), ''); return { mattino: 'mattina', mattinata: 'mattina', serata: 'sera', nottata: 'notte' }[f] || f; };
+  const PARTE_CONN_HEAD = new RegExp(`^(?:${PARTE_CONN_LIST})\\s+`);
+  const partOf = (s) => { if (!s) return null; const f = fold(s).trim().replace(PARTE_CONN_HEAD, ''); return { mattino: 'mattina', mattinata: 'mattina', serata: 'sera', nottata: 'notte' }[f] || f; };
   const CONN = `(?:(?:entro|per|fino\\s+a|da|di|il|lo|la|nel|nella)\\s+|l${AP}\\s*){0,2}`;
 
   const OFFSET = `(?:${NUM}\\s*(minuti|minuto|min|m|ore|ora|h|giorni|giorno)|(mezz${AP}|un${AP})\\s*ora|(il|un)\\s+giorno)\\s+prima`;
@@ -285,18 +286,17 @@
       if (R.part && !part) part = R.part;
     }
 
-    const T = first.time?.v || first.date?.v.hour;
+    let T = first.time?.v || first.date?.v.hour;
+    // «alle 25»: resta testo
+    if (T && (T.h > 23 || T.min > 59)) { delete first.time; T = null; }
     // Orologio a 24 ore: con un'ora scritta la parte del giorno non conta e resta nel titolo.
     // Eccezione come Todoist: «ogni sera alle 9» = ogni giorno alle 9 (la parte resta nella ripetizione).
     if (T) {
       for (const k of ['date', 'repeat']) if (first[k]?.v.partLen) first[k].end -= first[k].v.partLen;
       delete first.part;
       part = null;
+      if (!time) time = [T.h, T.min];
     } else if (first.part && !part) part = first.part.v.part;
-    if (T && !time) {
-      if (T.h > 23 || T.min > 59) { if (first.time) delete first.time; }
-      else time = [T.h, T.min];
-    }
     if (!time && part) time = PARTE_ORA[fold(part)];
 
     // Un'ora senza giorno: oggi se non è passata, altrimenti domani.
