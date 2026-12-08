@@ -19,9 +19,9 @@
   function load() {
     try {
       const d = JSON.parse(localStorage.getItem(KEY) || 'null');
-      if (d && d.tasks && d.projects) return d;
+      if (d && d.tasks && d.projects) { d.base = d.base || { tasks: {}, projects: {} }; d.conflicts = d.conflicts || []; return d; }
     } catch {}
-    return { tasks: {}, projects: {}, since: 0, dirty: { tasks: {}, projects: {} }, lastSync: 0 };
+    return { tasks: {}, projects: {}, since: 0, dirty: { tasks: {}, projects: {} }, base: { tasks: {}, projects: {} }, conflicts: [], lastSync: 0 };
   }
   function persist() { localStorage.setItem(KEY, JSON.stringify(data)); }
 
@@ -81,6 +81,8 @@
   // ── Scrittura ───────────────────────────────────────────────
   function touch(kind, row) {
     const prev = data[kind][row.id];
+    // Prima modifica dopo l'ultimo sync: si ricorda com'era, per l'unione sul server.
+    if (!data.dirty[kind][row.id]) data.base[kind][row.id] = prev ? { ...prev } : null;
     row.updated_at = Math.max(Date.now(), (prev?.updated_at || 0) + 1);
     data[kind][row.id] = row;
     data.dirty[kind][row.id] = 1;
@@ -177,7 +179,8 @@
         for (const id of Object.keys(data.dirty[kind])) {
           const row = data[kind][id];
           if (!row) { delete data.dirty[kind][id]; continue; }
-          body[kind].push(row);
+          const base = data.base[kind][id];
+          body[kind].push(base ? { ...row, _base: base } : row);
           sent[kind][id] = row.updated_at;
         }
       }
@@ -185,13 +188,18 @@
         const res = await api('/api/sync', { body });
         for (const kind of ['tasks', 'projects']) {
           // Inviato e non più modificato nel frattempo: non è più "sporco"
-          for (const id in sent[kind]) if (data[kind][id]?.updated_at === sent[kind][id]) delete data.dirty[kind][id];
+          for (const id in sent[kind]) if (data[kind][id]?.updated_at === sent[kind][id]) { delete data.dirty[kind][id]; delete data.base[kind][id]; }
           for (const row of res[kind] || []) {
             const local = data[kind][row.id];
             if (local && data.dirty[kind][row.id] && local.updated_at > row.updated_at) continue;
             data[kind][row.id] = row;
           }
         }
+        for (const c of res.conflicts || []) {
+          data.conflicts = data.conflicts.filter((x) => !(x.kind === c.kind && x.id === c.id && x.field === c.field));
+          data.conflicts.push({ ...c, at: Date.now() });
+        }
+        data.conflicts = data.conflicts.slice(-100);
         data.since = res.rev || data.since;
         data.lastSync = Date.now();
         status = { ...status, lastSync: data.lastSync, error: null, online: true };
@@ -285,6 +293,17 @@
 
   window.RaptorStore = {
     isApp, native, api, fetchRaw, server, setServer, hasServer, sync, start, status: () => status,
+    conflicts: () => (data.conflicts || []).filter((c) => data[c.kind]?.[c.id]),
+    // Conflitto: tieni il valore rimasto (keep) o metti l'altro.
+    resolveConflict(c, useOther) {
+      data.conflicts = data.conflicts.filter((x) => x !== c && !(x.kind === c.kind && x.id === c.id && x.field === c.field));
+      if (useOther) {
+        const v = c.kept === 'mine' ? c.theirs : c.mine;
+        const row = data[c.kind][c.id];
+        if (row) touch(c.kind, { ...row, [c.field]: c.field === 'deps' && typeof v === 'string' ? JSON.parse(v) : v });
+      }
+      persist(); emit();
+    },
     tasks, projects, task, project, parent, children, saveTask, toggleDone, onShift: (fn) => { onShift = fn; }, snooze, deleteTask, saveProject, deleteProject, describe,
     takeNativeActions, scheduleNative,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },

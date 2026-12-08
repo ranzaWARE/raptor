@@ -296,7 +296,40 @@ function projectAudience(pid, withDeleted = false) {
 const markGone = (userId, kind, id, rev) => db.prepare(`INSERT INTO gone (user_id, kind, id, rev) VALUES (?, ?, ?, ?)
   ON CONFLICT(user_id, kind, id) DO UPDATE SET rev = excluded.rev`).run(userId, kind, id, rev);
 
-function upsert(table, cols, userId, row) {
+// ── Conflitti ────────────────────────────────────────────────
+// Il client manda, con la riga, la versione da cui era partito (_base). Il
+// server unisce campo per campo: quello che ha cambiato solo il client passa,
+// quello che ha cambiato solo un altro dispositivo resta. Se entrambi hanno
+// cambiato lo stesso campo vince la modifica più recente, e il client riceve
+// il conflitto per poter scegliere l'altra.
+const DERIVED = new Set(['remind_at', 'reminded_at', 'completed_at', 'created_at', 'updated_at', 'position']);
+const same = (a, b) => (a ?? null) === (b ?? null) || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+// Un orologio avanti di ore non deve bloccare la riga per tutti gli altri.
+const MAX_SKEW = 5 * 60 * 1000;
+function merge3(table, cols, cur, row, base, out) {
+  const mineNewer = row.updated_at >= cur.updated_at;
+  const merged = { id: row.id };
+  let mineTouched = false;
+  for (const c of cols) {
+    const mine = row[c], b = base[c], theirs = cur[c];
+    if (same(mine, b)) merged[c] = theirs;
+    else if (same(theirs, b) || same(theirs, mine)) { merged[c] = mine; mineTouched = true; }
+    else {
+      merged[c] = mineNewer ? mine : theirs;
+      mineTouched = true;
+      if (!DERIVED.has(c)) out.push({ kind: table, id: row.id, field: c, mine, theirs, kept: mineNewer ? 'mine' : 'theirs' });
+    }
+  }
+  // Cancellato altrove mentre qui lo si modificava: resta cancellato, ma lo si dice.
+  if (cur.deleted && !row.deleted && same(base.deleted, 0) && mineTouched && !out.some((x) => x.id === row.id && x.field === 'deleted')) {
+    out.push({ kind: table, id: row.id, field: 'deleted', mine: 0, theirs: 1, kept: 'theirs' });
+  }
+  merged.updated_at = Math.max(row.updated_at, cur.updated_at) + 1;
+  return merged;
+}
+
+function upsert(table, cols, userId, row, base = null, conflicts = []) {
+  row.updated_at = Math.min(row.updated_at, Date.now() + MAX_SKEW);
   const cur = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(row.id);
   // Task di un altro: si modifica solo se sta in un progetto condiviso con me,
   // e non lo si può spostare in un progetto che il proprietario non vede.
@@ -311,7 +344,16 @@ function upsert(table, cols, userId, row) {
     }
   }
   if (!cur && table === 'tasks' && row.project_id && !canAccessProject(userId, row.project_id)) row.project_id = null;
-  if (cur && cur.updated_at >= row.updated_at) return false;
+  if (cur && base) {
+    const found = [];
+    const m = merge3(table, cols, cur, row, base, found);
+    conflicts.push(...found);
+    // Nulla da cambiare e il client ha già la stessa riga: niente scrittura.
+    // Se invece il client ha una versione diversa, si riscrive con un rev
+    // nuovo così gli torna indietro quella giusta.
+    if (cols.every((c) => c === 'updated_at' || (same(m[c], cur[c]) && same(row[c], cur[c])))) return false;
+    Object.assign(row, m);
+  } else if (cur && cur.updated_at >= row.updated_at) return false;
   if (table === 'tasks' && cur) {
     // Promemoria spostato: va inviato di nuovo. Se il client non sa che è già
     // partito (reminded_at vuoto), non lo si fa ripartire.
@@ -330,10 +372,11 @@ function upsert(table, cols, userId, row) {
   return true;
 }
 
-const applyChanges = db.transaction((userId, { tasks = [], projects = [] }) => {
+const baseOf = (x, clean) => (x && typeof x._base === 'object' && x._base ? clean({ ...x._base, id: x.id }) : null);
+const applyChanges = db.transaction((userId, { tasks = [], projects = [] }, conflicts = []) => {
   let applied = 0;
-  for (const p of projects.slice(0, 5000)) if (isId(p?.id) && upsert('projects', PROJECT_COLS, userId, cleanProject(p))) applied++;
-  for (const t of tasks.slice(0, 20000)) if (isId(t?.id) && upsert('tasks', TASK_COLS, userId, cleanTask(t))) applied++;
+  for (const p of projects.slice(0, 5000)) if (isId(p?.id) && upsert('projects', PROJECT_COLS, userId, cleanProject(p), baseOf(p, cleanProject), conflicts)) applied++;
+  for (const t of tasks.slice(0, 20000)) if (isId(t?.id) && upsert('tasks', TASK_COLS, userId, cleanTask(t), baseOf(t, cleanTask), conflicts)) applied++;
   return applied;
 });
 

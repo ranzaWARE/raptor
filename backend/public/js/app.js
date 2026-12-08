@@ -20,6 +20,7 @@
   const NO_PROJECT = '#8a93a0';
 
   const IC = {
+    alert: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17.5v.01"/>',
     bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
     alarm: '<circle cx="12" cy="13" r="7"/><path d="M12 10v3l2 2M5 4 2.5 6.5M19 4l2.5 2.5"/>',
     repeat: '<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/>',
@@ -135,6 +136,14 @@
   const byDue = (a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') ||
     (a.due_time || '99').localeCompare(b.due_time || '99') || prio(a) - prio(b) || a.position - b.position;
   const color = (t) => S.project(t.project_id)?.color || NO_PROJECT;
+  // Testo bianco o scuro sopra un colore pieno: vince quello che contrasta di più.
+  const inkOn = (hex) => {
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+    if (!m) return 'onDark';
+    const ch = (i) => { const v = parseInt(m[1].slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    const L = 0.2126 * ch(0) + 0.7152 * ch(2) + 0.0722 * ch(4);
+    return 1.05 / (L + 0.05) >= (L + 0.05) / 0.0603 ? 'onDark' : 'onLight';
+  };
   // In ritardo: scaduto ieri o prima, oppure oggi con l'ora già passata.
   const isLate = (t) => t.status !== 'done' && !!t.due_date && (t.due_date < M.today() || (t.due_date === M.today() && !!t.due_time && t.due_time < nowHm()));
   const inProject = (t, id) => (id === 'none' ? !S.project(t.project_id) : t.project_id === id);
@@ -444,8 +453,16 @@
         const sa = st(d), y1 = idx.get(did) * G_RH + G_RH / 2, y2 = idx.get(t.id) * G_RH + G_RH / 2;
         const x1 = (PL.diff(a, sa.end) + 1) * dw - 2, x2 = PL.diff(a, b.start) * dw + 2;
         const yb = y2 > y1 ? y2 - G_RH / 2 : y2 + G_RH / 2;
-        const path = x2 - x1 >= 16 ? `M${x1} ${y1}H${x1 + 8}V${y2}H${x2}` : `M${x1} ${y1}h8V${yb}H${x2 - 10}V${y2}H${x2}`;
         const bad = PL.conflict(d, t);
+        let path;
+        if (x2 - x1 >= 16) path = `M${x1} ${y1}H${x1 + 8}V${y2}H${x2}`;
+        else if (!bad) {
+          // Comincia il giorno in cui l'altro finisce, o quello dopo: la freccia
+          // scende dalla barra e non fa il giro all'indietro.
+          const xs = PL.diff(a, sa.start) * dw + 2, xm = Math.max(xs + 8, Math.min(x1 - 8, x2 + 12));
+          const down = y2 > y1, edge = G_RH / 2 - 8, from = down ? y1 + edge : y1 - edge;
+          path = x2 >= xm + 6 ? `M${xm} ${from}V${y2}H${x2}` : `M${xm} ${from}V${down ? y2 - edge : y2 + edge}`;
+        } else path = `M${x1} ${y1}h8V${yb}H${x2 - 10}V${y2}H${x2}`;
         links += `<path class="${bad ? 'bad' : ''}" d="${path}" marker-end="url(#${bad ? 'gArrBad' : 'gArr'})"/>`;
       }
     }
@@ -616,33 +633,35 @@
     toast(`${t.title}: ${relDate(day).toLowerCase()}`, 'Annulla', () => S.saveTask(prev));
   });
 
-  // ── PC largo: menu a sinistra e calendario a destra ────────
-  // Da 1280 px la schermata ha tre colonne: menu con le sezioni e i progetti,
-  // l'elenco al centro, il mese a destra con i task di ogni giorno. Si
-  // trascinano i task su un giorno, su «Senza data» o su un progetto.
+  // ── PC largo: header di AUROR, progetti a sinistra, calendario a destra ──
+  // Da 1280 px: in alto l'header flottante di AUROR (segno, nome, pagina,
+  // sezioni, comandi); sotto tre colonne: progetti, elenco, mese con i task
+  // di ogni giorno. Si trascinano i task su un giorno, su «Senza data» o su
+  // un progetto.
   const deskMq = matchMedia('(min-width: 1280px)');
   const desk = () => deskMq.matches;
   function renderRail() {
     const d = today(), t0 = M.today();
     const navTab = ui.tab === 'progetto' ? 'progetti' : ui.tab;
-    const item = (tab, icon, label, n) => `<button class="railItem" data-tab="${tab}" aria-current="${navTab === tab && ui.tab !== 'progetto' ? 'page' : 'false'}">${ic(icon)}<span>${label}</span>${n ? `<span class="n">${n}</span>` : ''}</button>`;
+    const item = (tab, label, n) => `<button data-tab="${tab}" aria-current="${navTab === tab ? 'page' : 'false'}">${label}${n ? `<span class="n">${n}</span>` : ''}</button>`;
+    // Dentro un progetto la barra porta le sue viste; si torna indietro dal
+    // segno, da Esc o dalla colonna dei progetti.
+    $('#deskNav').innerHTML = ui.tab === 'progetto'
+      ? [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt']].map(([v, l]) => `<button data-projview="${v}" aria-current="${ui.projView === v ? 'page' : 'false'}">${l}</button>`).join('')
+      : item('oggi', 'Oggi', d.late.length + d.todayAll.length)
+        + item('prossimi', 'Prossimi', open().filter((t) => t.due_date && t.due_date > t0).length)
+        + item('progetti', 'Progetti', 0);
+    const proj = ui.tab === 'progetto' && projectList().find((p) => p.id === ui.project);
+    $('#deskPage').textContent = proj ? proj.name : ({ oggi: 'Oggi', prossimi: 'Prossimi', progetti: 'Progetti' })[ui.tab] || '';
     const projs = projectList().map((p) => {
       const n = open().filter((t) => inProject(t, p.id) && !isSub(t)).length;
       const on = ui.tab === 'progetto' && ui.project === p.id;
       return `<button class="railItem proj" data-proj="${esc(p.id)}" data-drop="proj:${p.id === 'none' ? '' : esc(p.id)}" aria-current="${on ? 'page' : 'false'}"><i class="pdot" style="background:${esc(p.color)}"></i><span>${esc(p.name)}</span>${n ? `<span class="n">${n}</span>` : ''}</button>`;
     }).join('');
-    $('#rail').innerHTML = `<div class="railHead">${rap('aspetta', 'railRap')}<b>Raptor</b></div>
-      <nav class="railNav" aria-label="Sezioni">
-        ${item('oggi', 'sun', 'Oggi', d.late.length + d.todayAll.length)}
-        ${item('prossimi', 'cal', 'Prossimi', open().filter((t) => t.due_date && t.due_date > t0).length)}
-        ${item('progetti', 'folder', 'Progetti', 0)}
-      </nav>
-      <div class="railSec"><span>Progetti</span><button class="railAdd" data-act="projects" aria-label="Gestisci progetti">${ic('plus')}</button></div>
+    $('#rail').innerHTML = `<div class="railSec"><span>Progetti</span><button class="railAdd" data-act="projects" aria-label="Gestisci progetti">${ic('plus')}</button></div>
       <div class="railProj">${projs || '<p class="railHint">Nessun progetto</p>'}</div>
-      <div class="railFoot">
-        <button class="railItem" data-act="cmd">${ic('term')}<span>Comandi</span><kbd>Ctrl K</kbd></button>
-        <button class="railItem" data-act="settings">${ic('gear')}<span>Impostazioni</span></button>
-      </div>`;
+      <div class="railDay"><div class="kick"><i class="amber"></i>${esc(cap(longDate(t0)))}</div>
+        ${d.late.length + d.todayAll.length ? residentHtml() : ''}${progressHtml(d)}</div>`;
   }
   let paneMax = 3;
   function renderPane() {
@@ -668,17 +687,17 @@
       const cls = ['cpCell', d.getMonth() !== m && 'out', s === t0 && 'today', s < t0 && 'past', d.getDay() % 6 === 0 && 'we', ui.tab === 'prossimi' && ui.sel === s && 'sel'].filter(Boolean).join(' ');
       cells += `<div class="${cls}" data-drop="date:${s}">
         <div class="cpTop"><button class="cpNum" data-goday="${s}" aria-label="${esc(cap(longDate(s)))}">${d.getDate()}</button><button class="cpAdd" data-new-date="${s}" aria-label="Nuovo task ${esc(longDate(s))}">${ic('plus')}</button></div>
-        ${all.slice(0, cut).map((t) => `<button class="cpTask ${t.status === 'done' ? 'done' : ''} ${isLate(t) ? 'late' : ''}" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${t.due_time ? `<span class="tm">${esc(t.due_time)}</span>` : ''}${esc(t.title || 'Senza titolo')}</button>`).join('')}
+        ${all.slice(0, cut).map((t) => `<button class="cpTask ${inkOn(color(t))} ${t.status === 'done' ? 'done' : ''} ${isLate(t) ? 'late' : ''}" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${t.due_time ? `<span class="tm">${esc(t.due_time)}</span>` : ''}${esc(t.title || 'Senza titolo')}</button>`).join('')}
         ${all.length > cut ? `<button class="cpMore" data-goday="${s}">+${all.length - cut} altri</button>` : ''}
       </div>`;
     }
     const nodate = open().filter((t) => !t.due_date && !isSub(t)).sort(byDue);
-    $('#calPane').innerHTML = `<div class="cpHead"><h2>${MESI[m]} <span>${y}</span></h2>
-        <div class="cpNav"><button class="btn sm" data-act="paneToday">Oggi</button><button class="iconBtn" data-act="panePrev" aria-label="Mese precedente">${ic('left')}</button><button class="iconBtn" data-act="paneNext" aria-label="Mese successivo">${ic('right')}</button></div></div>
+    $('#deskCal').innerHTML = `<b>${MESI[m]} <span>${y}</span></b><button class="hBtn" data-act="panePrev" aria-label="Mese precedente" title="Mese precedente">${ic('left')}</button><button class="hTxt" data-act="paneToday">Oggi</button><button class="hBtn" data-act="paneNext" aria-label="Mese successivo" title="Mese successivo">${ic('right')}</button>`;
+    $('#calPane').innerHTML = `
       <div class="cpDays" aria-hidden="true"><span>Lun</span><span>Mar</span><span>Mer</span><span>Gio</span><span>Ven</span><span>Sab</span><span>Dom</span></div>
       <div class="cpGrid" style="grid-template-rows: repeat(${weeks}, minmax(0, 1fr))">${cells}</div>
       <div class="cpTray" data-drop="date:"><div class="cpTrayHead">Senza data · ${nodate.length}<small>trascina su un giorno per pianificare</small></div>
-        <div class="cpTrayList">${nodate.slice(0, 24).map((t) => `<button class="cpTask" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${esc(t.title || 'Senza titolo')}</button>`).join('') || '<span class="railHint">Tutto ha una data</span>'}</div></div>`;
+        <div class="cpTrayList">${nodate.slice(0, 24).map((t) => `<button class="cpTask ${inkOn(color(t))}" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${esc(t.title || 'Senza titolo')}</button>`).join('') || '<span class="railHint">Tutto ha una data</span>'}</div></div>`;
   }
   let paneTimer = null;
   window.addEventListener('resize', () => { clearTimeout(paneTimer); paneTimer = setTimeout(() => { if (desk()) renderPane(); }, 150); });
@@ -760,17 +779,18 @@
     const heading = { oggi: 'Oggi', prossimi: 'Prossimi', progetti: 'Progetti' }[ui.tab];
     let right = '';
     if (ui.tab === 'prossimi' && !desk()) right = seg('cal', [['week', 'Settimana'], ['month', 'Mese']], ui.cal);
-    const d = ui.tab === 'oggi' ? today() : null;
-    if (d && d.late.length + d.todayAll.length) {
-      right = `<button class="resident ${ui.mood === 'roar' ? 'roar' : ''}" data-act="intro" aria-label="Raptor: rivedi l'ingresso"><span class="idle">${rap('aspetta')}</span><span class="loud">${rap('ruggisce')}</span></button>`;
-    }
+    // Sul PC larghi giornata e Raptor stanno in basso a sinistra (renderRail).
+    const d = ui.tab === 'oggi' && !desk() ? today() : null;
+    if (d && d.late.length + d.todayAll.length) right = residentHtml();
     let h = `<div class="hRow"><h1>${heading}</h1>${right}</div>`;
-    if (d) {
-      const pct = d.total ? Math.round(d.done.length / d.total * 100) : 0;
-      h += `<button class="progress" data-act="stats" aria-label="${d.done.length} di ${d.total} fatti oggi: apri la tua settimana"><span>${d.done.length} di ${d.total} fatti</span><div class="track" role="progressbar" aria-label="Fatti oggi" aria-valuemin="0" aria-valuemax="${d.total}" aria-valuenow="${d.done.length}"><i style="width:${pct}%"></i></div>${ic('chart', 'pchart')}</button>`;
-    }
+    if (d) h += progressHtml(d);
     if (ui.tab === 'prossimi') h += ui.cal === 'month' && !desk() ? monthHtml() : weekHtml();
     return h;
+  }
+  const residentHtml = () => `<button class="resident ${ui.mood === 'roar' ? 'roar' : ''}" data-act="intro" aria-label="Raptor: rivedi l'ingresso"><span class="idle">${rap('aspetta')}</span><span class="loud">${rap('ruggisce')}</span></button>`;
+  function progressHtml(d) {
+    const pct = d.total ? Math.round(d.done.length / d.total * 100) : 0;
+    return `<button class="progress" data-act="stats" aria-label="${d.done.length} di ${d.total} fatti oggi: apri la tua settimana"><span>${d.done.length} di ${d.total} fatti</span><div class="track" role="progressbar" aria-label="Fatti oggi" aria-valuemin="0" aria-valuemax="${d.total}" aria-valuenow="${d.done.length}"><i style="width:${pct}%"></i></div>${ic('chart', 'pchart')}</button>`;
   }
   function kickHtml() {
     if (ui.tab === 'progetto') return `<button class="back" data-act="back">${ic('left')}Progetti</button>`;
@@ -794,7 +814,7 @@
     $('#headMain').innerHTML = ui.q ? '' : headHtml();
     const main = $('#main');
     const scroll = main.scrollTop;
-    main.innerHTML = (ui.q ? renderSearch()
+    main.innerHTML = conflictBarHtml() + (ui.q ? renderSearch()
       : ui.tab === 'prossimi' ? renderProssimi()
       : ui.tab === 'progetti' ? renderProgetti()
       : ui.tab === 'progetto' ? renderProgetto()
@@ -891,6 +911,10 @@
     if (a === 'projects') openProjects();
     if (a === 'cmd') openCmd();
     if (a === 'settings') openSettings();
+    if (a === 'search') $('#btnSearch').click();
+    if (a === 'conflicts') openConflicts();
+    if (a === 'newTask') openTask(null, composeDefaults());
+    if (a === 'theme') setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
     if (a === 'paneToday' || a === 'panePrev' || a === 'paneNext') {
       const now = new Date(), cur = ui.pane || { y: now.getFullYear(), m: now.getMonth() };
       const d = a === 'paneToday' ? now : new Date(cur.y, cur.m + (a === 'paneNext' ? 1 : -1), 1);
@@ -1497,7 +1521,8 @@
     paintDeps();
     // Sul PC largo il pannello sta a destra e l'elenco resta usabile.
     if (sheet.open && sheet.matches(':modal') === wide()) sheet.close();
-    if (!sheet.open) { if (wide()) { sheet.show(); document.body.classList.add('split'); } else sheet.showModal(); }
+    // Un task nuovo si scrive in sovraimpressione; uno esistente, sul PC, si apre di lato.
+    if (!sheet.open) { if (wide() && t) { sheet.show(); document.body.classList.add('split'); } else sheet.showModal(); }
     markSel(t && t.id);
     sheet.scrollTop = 0;
     if (!t) setTimeout(() => $('#fTitle').focus(), 50);
@@ -2539,8 +2564,54 @@
     if (!side.open) side.showModal();
   }
 
+  // ── Conflitti di sincronizzazione ───────────────────────────
+  // Stesso campo cambiato su due dispositivi: il server tiene il più recente,
+  // qui si vede cosa è rimasto e si può scegliere l'altro valore.
+  const FIELD = { title: 'Titolo', notes: 'Note', status: 'Stato', due_date: 'Scadenza', due_time: 'Ora', start_date: 'Inizio', project_id: 'Progetto', parent_id: 'Task padre',
+    priority: 'Priorità', repeat: 'Ripeti', place: 'Luogo', deps: 'Dipende da', remind: 'Promemoria', remind_offset: 'Anticipo promemoria', col: 'Colonna', time_spent: 'Tempo',
+    deleted: 'Cancellato', name: 'Nome', color: 'Colore', board: 'Colonne' };
+  function conflictBarHtml() {
+    const n = S.conflicts().length;
+    return n ? `<button class="conflictBar" data-act="conflicts">${ic('alert')}<span>${n === 1 ? '1 modifica in conflitto' : `${n} modifiche in conflitto`}: cambiata qui e su un altro dispositivo</span><b>Rivedi</b></button>` : '';
+  }
+  function conflictVal(c, v) {
+    if (v === null || v === undefined || v === '') return '—';
+    if (c.field === 'deleted') return v ? 'Cancellato' : 'Presente';
+    if (c.field === 'status') return v === 'done' ? 'Fatto' : 'Da fare';
+    if (c.field === 'project_id') return S.project(v)?.name || 'Nessun progetto';
+    if (c.field === 'parent_id') return S.task(v)?.title || '—';
+    if (/_date$/.test(c.field)) return cap(longDate(v));
+    if (c.field === 'deps') { try { const l = typeof v === 'string' ? JSON.parse(v) : v; return l.map((id) => S.task(id)?.title || '?').join(', ') || '—'; } catch { return '—'; } }
+    if (c.field === 'color') return `<i class="pdot" style="background:${esc(v)}"></i>${esc(v)}`;
+    if (typeof v === 'object') return 'modificate';
+    return esc(String(v));
+  }
+  function openConflicts() {
+    const list = S.conflicts();
+    if (!list.length) { if (side.open) side.close(); return; }
+    const body = $('#sideBody');
+    body.onchange = null;
+    body.innerHTML = head('Modifiche in conflitto') + `<p class="hint">Lo stesso campo è stato cambiato qui e su un altro dispositivo prima che si sincronizzassero. È rimasta la modifica più recente: puoi tenerla o mettere l'altra.</p>
+      <div class="cfList">${list.map((c, i) => {
+        const row = c.kind === 'tasks' ? S.task(c.id) : S.project(c.id);
+        const kept = c.kept === 'mine' ? c.mine : c.theirs, other = c.kept === 'mine' ? c.theirs : c.mine;
+        const where = (k) => (k === 'mine' ? 'questo dispositivo' : 'altro dispositivo');
+        return `<div class="cfItem"><div class="cfHead"><b>${esc(row?.title || row?.name || 'Senza titolo')}</b><span>${FIELD[c.field] || esc(c.field)}</span></div>
+          <div class="cfVals"><div class="cfVal on"><small>Rimasta · ${where(c.kept)}</small><span>${conflictVal(c, kept)}</span></div>
+          <div class="cfVal"><small>Altra · ${where(c.kept === 'mine' ? 'theirs' : 'mine')}</small><span>${conflictVal(c, other)}</span></div></div>
+          <div class="cfAct"><button class="btn sm" data-cf="${i}" data-use="0">Tieni questa</button><button class="btn sm" data-cf="${i}" data-use="1">Metti l'altra</button></div></div>`;
+      }).join('')}</div>`;
+    body.onclick = (e) => {
+      const b = e.target.closest('[data-cf]');
+      if (!b) return;
+      S.resolveConflict(list[+b.dataset.cf], b.dataset.use === '1');
+      openConflicts();
+    };
+    if (!side.open) side.showModal();
+  }
+
   // ── Scorciatoie da tastiera (web) ───────────────────────────
-  const KEYS = [['Ctrl K', 'Barra comandi: cerca, crea, sposta'], ['Ctrl clic', 'Seleziona più task'], ['N', 'Scrivi nella barra (Invio aggiunge, Esc pulisce)'], ['/', 'Cerca'], ['1 2 3', 'Oggi, Prossimi, Progetti'], ['S', 'Statistiche della settimana'],
+  const KEYS = [['Ctrl K', 'Barra comandi: cerca, crea, sposta'], ['Ctrl clic', 'Seleziona più task'], ['N', 'Nuovo task'], ['/', 'Cerca'], ['1 2 3', 'Oggi, Prossimi, Progetti'], ['S', 'Statistiche della settimana'],
     ['P', 'Ferma o riprendi il pomodoro'], ['G', 'Vai a oggi nel calendario'], ['Esc', 'Chiudi pannello o ricerca'], ['Ctrl Invio', 'Salva il task'], ['?', 'Questo aiuto']];
   function openKeys() {
     const body = $('#sideBody');
@@ -2559,7 +2630,7 @@
     if (typing || e.ctrlKey || e.metaKey || e.altKey || modalOpen() || document.querySelector('.alarmOverlay')) return;
     const k = e.key.toLowerCase();
     const act = {
-      n: () => $('#quick').focus(),
+      n: () => (desk() ? openTask(null, composeDefaults()) : $('#quick').focus()),
       '+': () => openTask(null, composeDefaults()),
       '/': () => $('#btnSearch').click(),
       f: () => $('#btnSearch').click(),

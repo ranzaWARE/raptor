@@ -2,21 +2,32 @@
    AUROR — Design Tokens
    ========================================================= */
 
-/* ---- Inter (variable, brand-supplied) ---------------- */
+/* ---- Type faces ------------------------------------------------------
+   Space Grotesk carries the whole interface: a grotesque with enough
+   character to belong to a surveying tool rather than to every SaaS
+   dashboard. Space Mono is its monospaced sibling — one family, so the
+   figures in a status bar read as part of the same voice.
+   Both SIL Open Font License; see fonts/*-OFL.txt. */
 @font-face{
-  font-family: "Inter";
-  src: url("../fonts/Inter-VariableFont_opsz_wght.ttf") format("truetype-variations"),
-       url("../fonts/Inter-VariableFont_opsz_wght.ttf") format("truetype");
-  font-weight: 100 900;
+  font-family: "Space Grotesk";
+  src: url("../fonts/SpaceGrotesk%5Bwght%5D.ttf") format("truetype-variations"),
+       url("../fonts/SpaceGrotesk%5Bwght%5D.ttf") format("truetype");
+  font-weight: 300 700;
   font-style: normal;
   font-display: swap;
 }
 @font-face{
-  font-family: "Inter";
-  src: url("../fonts/Inter-Italic-VariableFont_opsz_wght.ttf") format("truetype-variations"),
-       url("../fonts/Inter-Italic-VariableFont_opsz_wght.ttf") format("truetype");
-  font-weight: 100 900;
-  font-style: italic;
+  font-family: "Space Mono";
+  src: url("../fonts/SpaceMono-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face{
+  font-family: "Space Mono";
+  src: url("../fonts/SpaceMono-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
   font-display: swap;
 }
 
@@ -51,7 +62,7 @@
   /* ---- Ink ---- */
   --auror-ink:          #111827;
   --auror-ink-2:        #374151;
-  --auror-muted:        #6b7280;
+  --auror-muted:        #5d6472;
 
   /* ---- State ---- */
   --auror-success:      #15803d;
@@ -88,8 +99,8 @@
   --auror-s-12:         48px;
 
   /* ---- Type ---- */
-  --auror-font:  "Inter", sans-serif;
-  --auror-mono:  "Inter", sans-serif;
+  --auror-font:  "Space Grotesk", sans-serif;
+  --auror-mono:  "Space Mono", ui-monospace, monospace;
 
   --auror-fs-11: 11px;   /* badges */
   --auror-fs-12: 12px;   /* small / labels / kbd */
@@ -139,6 +150,8 @@
   --text-secondary:     var(--auror-ink-2);       /* dense body, button labels */
   --text-muted:         var(--auror-muted);       /* meta, helper, captions */
   --text-on-accent:     var(--auror-ink);         /* sits on amber */
+  --ink-on-dark:        #ffffff;   /* testo su chip pieno scuro */
+  --ink-on-light:       #111827;   /* testo su chip pieno chiaro: scuro anche nel tema scuro */
   --text-on-inverse:    #fff;                     /* sits on dark sb */
 
   /* Accent */
@@ -253,7 +266,7 @@
 
   --auror-ink:          #e0e4ea;
   --auror-ink-2:        #c4cbd4;
-  --auror-muted:        #8a93a0;
+  --auror-muted:        #99a2af;
   --auror-grid:         rgba(255,255,255,.07);
   --auror-grid-strong:  rgba(255,255,255,.55);
 

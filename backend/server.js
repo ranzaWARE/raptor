@@ -209,8 +209,9 @@ app.get('/api/sync', requireAuth, (req, res) => {
 });
 app.post('/api/sync', requireAuth, (req, res) => {
   const since = Number(req.body.since) || 0;
-  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [] });
-  res.json({ applied, ...db.changesSince(req.user.id, since) });
+  const conflicts = [];
+  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [] }, conflicts);
+  res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since) });
 });
 
 // ── Task via email ───────────────────────────────────────────

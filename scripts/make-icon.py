@@ -93,6 +93,13 @@ def svg():
             '<path d="%s" fill="%s"/></svg>\n' % (BG.lower(), path(cell, ox, oy), INK.lower()))
 
 
+def mark():
+    """Solo la sagoma, senza fondo: il segno nell'header desktop la usa come
+    maschera e la colora coi token di AUROR, così segue il tema."""
+    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %s %s">'
+            '<path d="%s"/></svg>\n' % (W, H, path(1, 0, 0)))
+
+
 def vector(dp, viewport, box, color):
     """Vector drawable Android: il disegno occupa `box` del viewport, centrato."""
     cell = viewport * box / max(W, H)
@@ -112,6 +119,7 @@ def write(p, text):
 if __name__ == "__main__":
     os.makedirs(WEB, exist_ok=True)
     write(os.path.join(WEB, "icon.svg"), svg())
+    write(os.path.join(WEB, "mark.svg"), mark())
     png(512, 0.66, True).save(os.path.join(WEB, "icon-512.png"))
     png(192, 0.66, True).save(os.path.join(WEB, "icon-192.png"))
     # maskable: il disegno deve stare nel cerchio centrale (80%)
