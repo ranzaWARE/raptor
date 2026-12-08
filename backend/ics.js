@@ -69,6 +69,8 @@ function build(tasks, projects, { name = 'Raptor', now = Date.now(), events = []
     if (e.notes) L.push(`DESCRIPTION:${esc(e.notes)}`);
     const rr = rrule(e.repeat);
     if (rr) L.push(rr);
+    // Giorni saltati della serie.
+    if (rr && e.skip) for (const d of String(e.skip).split(',')) L.push(e.start_time ? `EXDATE:${stamp(M.eventSpan(e, d).start)}` : `EXDATE;VALUE=DATE:${day(d)}`);
     if (e.remind && e.remind !== 'none') {
       L.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(e.title || 'Evento')}`, `TRIGGER:-PT${Number(e.remind_offset) || 0}M`, 'END:VALARM');
     }
