@@ -444,8 +444,16 @@
         const sa = st(d), y1 = idx.get(did) * G_RH + G_RH / 2, y2 = idx.get(t.id) * G_RH + G_RH / 2;
         const x1 = (PL.diff(a, sa.end) + 1) * dw - 2, x2 = PL.diff(a, b.start) * dw + 2;
         const yb = y2 > y1 ? y2 - G_RH / 2 : y2 + G_RH / 2;
-        const path = x2 - x1 >= 16 ? `M${x1} ${y1}H${x1 + 8}V${y2}H${x2}` : `M${x1} ${y1}h8V${yb}H${x2 - 10}V${y2}H${x2}`;
         const bad = PL.conflict(d, t);
+        let path;
+        if (x2 - x1 >= 16) path = `M${x1} ${y1}H${x1 + 8}V${y2}H${x2}`;
+        else if (!bad) {
+          // Comincia il giorno in cui l'altro finisce, o quello dopo: la freccia
+          // scende dalla barra e non fa il giro all'indietro.
+          const xs = PL.diff(a, sa.start) * dw + 2, xm = Math.max(xs + 8, Math.min(x1 - 8, x2 + 12));
+          const down = y2 > y1, edge = G_RH / 2 - 8, from = down ? y1 + edge : y1 - edge;
+          path = x2 >= xm + 6 ? `M${xm} ${from}V${y2}H${x2}` : `M${xm} ${from}V${down ? y2 - edge : y2 + edge}`;
+        } else path = `M${x1} ${y1}h8V${yb}H${x2 - 10}V${y2}H${x2}`;
         links += `<path class="${bad ? 'bad' : ''}" d="${path}" marker-end="url(#${bad ? 'gArrBad' : 'gArr'})"/>`;
       }
     }
