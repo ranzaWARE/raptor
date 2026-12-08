@@ -911,6 +911,7 @@
     if (a === 'cmd') openCmd();
     if (a === 'settings') openSettings();
     if (a === 'search') $('#btnSearch').click();
+    if (a === 'newTask') openTask(null, composeDefaults());
     if (a === 'theme') setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
     if (a === 'paneToday' || a === 'panePrev' || a === 'paneNext') {
       const now = new Date(), cur = ui.pane || { y: now.getFullYear(), m: now.getMonth() };
@@ -1518,7 +1519,8 @@
     paintDeps();
     // Sul PC largo il pannello sta a destra e l'elenco resta usabile.
     if (sheet.open && sheet.matches(':modal') === wide()) sheet.close();
-    if (!sheet.open) { if (wide()) { sheet.show(); document.body.classList.add('split'); } else sheet.showModal(); }
+    // Un task nuovo si scrive in sovraimpressione; uno esistente, sul PC, si apre di lato.
+    if (!sheet.open) { if (wide() && t) { sheet.show(); document.body.classList.add('split'); } else sheet.showModal(); }
     markSel(t && t.id);
     sheet.scrollTop = 0;
     if (!t) setTimeout(() => $('#fTitle').focus(), 50);
@@ -2580,7 +2582,7 @@
     if (typing || e.ctrlKey || e.metaKey || e.altKey || modalOpen() || document.querySelector('.alarmOverlay')) return;
     const k = e.key.toLowerCase();
     const act = {
-      n: () => $('#quick').focus(),
+      n: () => (desk() ? openTask(null, composeDefaults()) : $('#quick').focus()),
       '+': () => openTask(null, composeDefaults()),
       '/': () => $('#btnSearch').click(),
       f: () => $('#btnSearch').click(),
