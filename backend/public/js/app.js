@@ -677,8 +677,8 @@
       </div>`;
     }
     const nodate = open().filter((t) => !t.due_date && !isSub(t)).sort(byDue);
-    $('#calPane').innerHTML = `<div class="cpHead"><h2>${MESI[m]} <span>${y}</span></h2>
-        <div class="cpNav"><button class="btn sm" data-act="paneToday">Oggi</button><button class="iconBtn" data-act="panePrev" aria-label="Mese precedente">${ic('left')}</button><button class="iconBtn" data-act="paneNext" aria-label="Mese successivo">${ic('right')}</button></div></div>
+    $('#deskCal').innerHTML = `<b>${MESI[m]} <span>${y}</span></b><button class="hBtn" data-act="panePrev" aria-label="Mese precedente" title="Mese precedente">${ic('left')}</button><button class="hTxt" data-act="paneToday">Oggi</button><button class="hBtn" data-act="paneNext" aria-label="Mese successivo" title="Mese successivo">${ic('right')}</button>`;
+    $('#calPane').innerHTML = `
       <div class="cpDays" aria-hidden="true"><span>Lun</span><span>Mar</span><span>Mer</span><span>Gio</span><span>Ven</span><span>Sab</span><span>Dom</span></div>
       <div class="cpGrid" style="grid-template-rows: repeat(${weeks}, minmax(0, 1fr))">${cells}</div>
       <div class="cpTray" data-drop="date:"><div class="cpTrayHead">Senza data · ${nodate.length}<small>trascina su un giorno per pianificare</small></div>
