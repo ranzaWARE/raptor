@@ -185,7 +185,6 @@
     return [...s].map((c) => DOW_NAME[c]).join(' ');
   }
 
-  const REMIND_LABEL = { none: 'Nessuno', notify: 'Notifica', alarm: 'Sveglia' };
   const REPEAT_LABEL = { none: 'Non si ripete', daily: 'Ogni giorno', weekdays: 'Giorni feriali', weekly: 'Ogni settimana', monthly: 'Ogni mese', yearly: 'Ogni anno' };
   const UNIT_LABEL = { day: ['giorno', 'giorni'], week: ['settimana', 'settimane'], month: ['mese', 'mesi'], year: ['anno', 'anni'] };
   function repeatLabel(r) {
@@ -199,6 +198,6 @@
   const PRIORITY_COLOR = { 1: '#d64545', 2: '#d98c00', 3: '#2f6f9f' };
   const OFFSETS = [[0, "All'ora"], [10, '10 min prima'], [30, '30 min prima'], [60, '1 ora prima'], [1440, '1 giorno prima']];
 
-  return { DEFAULT_TIME, uuid, parseEvery, isRepeat, repeatLabel, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, today, computeRemindAt, nextDue, nextAfterDone, childrenAfterDone, REMIND_LABEL,
+  return { DEFAULT_TIME, uuid, parseEvery, isRepeat, repeatLabel, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, today, computeRemindAt, nextDue, nextAfterDone, childrenAfterDone,
     eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, onceDate, daysLabel, isoDow, DOW_SHORT, REPEAT_LABEL, OFFSETS };
 });

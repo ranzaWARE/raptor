@@ -823,6 +823,7 @@
     if ((sw.row && sw.on) || drag.active || gd.on) { renderLater = true; return; }
     renderLater = false;
     kidIndex = null;
+    evCache = new Map();
     if (ui.tab === 'progetto' && !currentProject()) ui.tab = 'progetti';
     if (sheet.open && editing) { paintSubs(); paintDeps(); }
     $('#kick').innerHTML = kickHtml();
@@ -1851,9 +1852,8 @@
 
   // ── Pannello laterale (impostazioni, progetti) ──────────────
   const side = $('#sideSheet');
-  side.addEventListener('click', (e) => { if (e.target === side) side.close(); });
+  side.addEventListener('click', (e) => { if (e.target === side || e.target.closest('[data-side-close]')) side.close(); });
   const head = (title) => `<div class="grab"></div><div class="sheetHead"><h2 id="sideSheetTitle">${title}</h2><button type="button" class="iconBtn" data-side-close aria-label="Chiudi">${ic('close')}</button></div>`;
-  side.addEventListener('click', (e) => { if (e.target.closest('[data-side-close]')) side.close(); });
 
   const SWATCHES = ['#2f6f9f', '#5b8c5a', '#b15a3c', '#6b4f9c', '#d98c00', '#c0392b', '#0f766e', '#6b7280'];
   function openProjects() {
@@ -2297,6 +2297,7 @@
       S.scheduleNative();
       if (sheet.open) paintPomoField();
     }
+    if (!st && bar.hidden) return;   // niente pomodoro: niente da aggiornare
     bar.hidden = !st;
     document.body.classList.toggle('pomoOn', !!st);
     if (!st) return;
@@ -2944,10 +2945,16 @@
   const evColor = (e) => e.color || EV_COLOR;
   // Prima quelli di tutto il giorno (o già iniziati ieri), poi per orario.
   const evKey = ({ e, o }) => (e.start_time && o.first ? e.start_time : '');
+  // Cache per giorno: il calendario chiede gli stessi giorni più volte a ogni
+  // ridisegno. Si svuota a ogni render.
+  let evCache = new Map();
   function eventsOn(day) {
+    if (evCache.has(day)) return evCache.get(day);
     const out = [];
     for (const e of S.events()) { const o = M.occursOn(e, day); if (o) out.push({ e, o }); }
-    return out.sort((a, b) => evKey(a).localeCompare(evKey(b)) || (a.e.title || '').localeCompare(b.e.title || ''));
+    out.sort((a, b) => evKey(a).localeCompare(evKey(b)) || (a.e.title || '').localeCompare(b.e.title || ''));
+    evCache.set(day, out);
+    return out;
   }
   // Giorni con eventi tra from e to (per l'agenda di Prossimi).
   function eventDaysIn(from, to) {
@@ -3088,7 +3095,7 @@
       body.innerHTML = head('Sveglie') + `<div class="setList">
         ${list.map((a) => { const at = M.nextAlarm(a); return `<div class="alRow ${at ? '' : 'off'}">
           <button class="alOpen" data-al-open="${esc(a.id)}"><span class="alTime">${esc(a.time)}</span><span class="alTxt"><b>${esc(a.label || 'Sveglia')}</b><small>${esc(M.daysLabel(a.days))}${at ? ' · ' + esc(inLabel(at)) : ' · spenta'}${a.skip ? ' · salta ' + esc(longDate(a.skip)) : ''}</small></span></button>
-          <label class="switch"><input type="checkbox" data-al-on="${esc(a.id)}" ${at ? 'checked' : ''} aria-label="Sveglia delle ${esc(a.time)} ${at ? 'attiva' : 'spenta'}"><span></span></label>
+          <label class="aurorSwitch"><input type="checkbox" data-al-on="${esc(a.id)}" ${at ? 'checked' : ''} aria-label="Sveglia delle ${esc(a.time)} ${at ? 'attiva' : 'spenta'}"><span class="track"><span class="thumb"></span></span></label>
         </div>`; }).join('') || `<div class="empty">${rap('dorme')}<b>Nessuna sveglia</b>Aggiungine una: suona a schermo intero anche a telefono bloccato.</div>`}
         <button class="btn primary" data-al-new>+ Nuova sveglia</button>
         <p class="hint">${S.isApp ? 'Le sveglie suonano dal telefono anche ad app chiusa, senza rete e in modalità silenziosa.' : "Le sveglie suonano solo sul telefono, nell'app Android collegata a questo server. Da qui le prepari e le cambi."}</p>
@@ -3245,35 +3252,18 @@
     } catch {}
   }
   const eventAlarm = (e, start) => ({ kind: 'event', id: e.id, title: e.title || 'Evento', body: S.describeEvent(e, start), snooze: 10 });
-  // Sveglia o evento: niente «fatto», solo posticipa (qui, nella pagina) o spegni.
-  function showOther(x) {
-    const el = document.createElement('div');
-    el.className = 'alarmOverlay';
-    el.setAttribute('role', 'alertdialog');
-    el.setAttribute('aria-label', x.kind === 'clock' ? 'Sveglia' : 'Evento');
-    el.innerHTML = `<div class="k">${x.kind === 'clock' ? 'Sveglia' : 'Evento'}</div><div class="t">${new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</div><h2>${esc(x.title)}</h2><p>${esc(x.body || '')}</p>
-      <div class="btns"><button class="btn primary" data-a="snooze">Posticipa ${x.snooze} min</button><button class="btn" data-a="off">${x.kind === 'clock' ? 'Spegni' : 'Ok'}</button></div>`;
-    document.body.appendChild(el);
-    beep();
-    const iv = setInterval(beep, 1500);
-    const stop = setTimeout(() => close(), 5 * 60 * 1000);
-    function close() { clearInterval(iv); clearTimeout(stop); el.remove(); }
-    el.addEventListener('click', (e) => {
-      const a = e.target.closest('[data-a]')?.dataset.a;
-      if (!a) return;
-      if (a === 'snooze') setTimeout(() => showAlarm(x), x.snooze * 60000);
-      close();
-    });
-  }
+  // Schermata della sveglia nel browser. Task: fatto, posticipa, spegni.
+  // Evento (kind 'event'): niente «fatto», posticipa qui nella pagina o Ok.
   function showAlarm(t) {
     if (!t || document.querySelector('.alarmOverlay')) return;
-    if (t.kind === 'clock' || t.kind === 'event') return showOther(t);
+    const ev = t.kind === 'event';
+    const snooze = t.snooze || 10;
     const el = document.createElement('div');
     el.className = 'alarmOverlay';
     el.setAttribute('role', 'alertdialog');
-    el.setAttribute('aria-label', 'Sveglia');
-    el.innerHTML = `<div class="t">${new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</div><h2>${esc(t.title)}</h2><p>${esc(S.describe(t))}</p>
-      <div class="btns"><button class="btn primary" data-a="done">Segna come fatto</button><button class="btn" data-a="snooze">Posticipa 10 min</button><button class="btn" data-a="off">Spegni</button></div>`;
+    el.setAttribute('aria-label', ev ? 'Evento' : 'Sveglia');
+    el.innerHTML = `${ev ? '<div class="k">Evento</div>' : ''}<div class="t">${new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</div><h2>${esc(t.title)}</h2><p>${esc(ev ? t.body || '' : S.describe(t))}</p>
+      <div class="btns">${ev ? '' : '<button class="btn primary" data-a="done">Segna come fatto</button>'}<button class="btn ${ev ? 'primary' : ''}" data-a="snooze">Posticipa ${snooze} min</button><button class="btn" data-a="off">${ev ? 'Ok' : 'Spegni'}</button></div>`;
     document.body.appendChild(el);
     beep();
     const iv = setInterval(beep, 1500);
@@ -3282,9 +3272,12 @@
     el.addEventListener('click', (e) => {
       const a = e.target.closest('[data-a]')?.dataset.a;
       if (!a) return;
-      const cur = S.task(t.id);
-      if (a === 'done' && cur) S.toggleDone(t.id);
-      if (a === 'snooze' && cur) S.snooze(t.id, 10);
+      if (ev) { if (a === 'snooze') setTimeout(() => showAlarm(t), snooze * 60000); }
+      else {
+        const cur = S.task(t.id);
+        if (a === 'done' && cur) S.toggleDone(t.id);
+        if (a === 'snooze' && cur) S.snooze(t.id, 10);
+      }
       close();
     });
   }
@@ -3297,6 +3290,7 @@
   });
 
   // ── Avvio ───────────────────────────────────────────────────
+  window.addEventListener('raptor-storage-full', () => toast('Spazio del browser pieno: le modifiche si salvano sul server ma non qui'));
   async function boot() {
     if (!S.isApp) {
       try {

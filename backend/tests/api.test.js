@@ -593,3 +593,16 @@ test('sveglie per l\'app: elenco con il token, solo le proprie', async () => {
   assert.ok(!r.json.alarms.some((a) => a.id === 'app-alarm-1'));
   assert.equal((await client()('/api/alarms')).status, 401);
 });
+
+test('revisione: errori in JSON, cancellazioni vecchie ripulite', async () => {
+  const res = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{rotto' });
+  assert.equal(res.status, 400);
+  assert.deepEqual(await res.json(), { error: 'Richiesta non valida' });
+  const u = db.getUserByUsername('marco');
+  const long = Date.now() - 200 * 86400000;
+  db.raw.prepare("INSERT INTO tasks (id, user_id, title, created_at, updated_at, deleted) VALUES ('old-tomb-1', ?, 'x', ?, ?, 1)").run(u.id, long, long);
+  db.raw.prepare("INSERT INTO tasks (id, user_id, title, created_at, updated_at, deleted) VALUES ('new-tomb-1', ?, 'x', ?, ?, 1)").run(u.id, Date.now(), Date.now());
+  assert.ok(db.purgeTombstones() >= 1);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM tasks WHERE id = 'old-tomb-1'").get().n, 0);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM tasks WHERE id = 'new-tomb-1'").get().n, 1);
+});

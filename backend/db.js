@@ -587,6 +587,16 @@ function purgeAttachments(now = Date.now()) {
   return old.length;
 }
 
+// Cancellazioni più vecchie di 180 giorni: i dispositivi le hanno ricevute da
+// tempo. Uno rimasto spento più a lungo potrebbe rivedere quelle righe.
+function purgeTombstones(now = Date.now()) {
+  const old = now - 180 * 86400000;
+  let n = 0;
+  for (const t of ['tasks', 'projects', 'events', 'alarms']) n += db.prepare(`DELETE FROM ${t} WHERE deleted = 1 AND updated_at < ?`).run(old).changes;
+  n += db.prepare('DELETE FROM gone WHERE rev < ?').run(old).changes;
+  return n;
+}
+
 // ── Web push ─────────────────────────────────────────────────
 function savePushSub(userId, sub, label) {
   db.prepare(`INSERT INTO push_subs (user_id, endpoint, p256dh, auth, label, created_at) VALUES (?, ?, ?, ?, ?, ?)
@@ -605,5 +615,5 @@ module.exports = {
   createCalendarToken, hasCalendarToken, deleteCalendarToken, userByCalendarToken, liveRows,
   cleanTask, cleanEvent, cleanAlarm, applyChanges, liveEventsWithReminders, userAlarms, changesSince, currentRev, getTask, childrenOf, patchTask, dueReminders, markReminded,
   savePushSub, pushSubsFor, deletePushSub,
-  canAccessTask, canAccessProject, projectAudience, shareProject, unshareProject, projectOwner, projectMembers, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, attachPath,
+  canAccessTask, canAccessProject, projectAudience, shareProject, unshareProject, projectOwner, projectMembers, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, purgeTombstones, attachPath,
 };

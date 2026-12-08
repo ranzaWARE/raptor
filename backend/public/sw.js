@@ -1,6 +1,6 @@
 // Service worker di Raptor: notifiche push dei promemoria e copia
 // dell'interfaccia per aprire l'app anche senza rete.
-const CACHE = 'raptor-v20';
+const CACHE = 'raptor-v21';
 const SHELL = ['/', '/index.html', '/css/tokens.css', '/css/app.css', '/js/model.js', '/js/board.js', '/js/plan.js', '/js/store.js', '/js/parse.js', '/js/importer.js', '/js/app.js', '/manifest.json', '/icons/icon.svg',
   '/img/raptor/raptor-corre-scuro.gif', '/img/raptor/raptor-corre-chiaro.gif', '/img/raptor/raptor-frena-scuro.gif', '/img/raptor/raptor-frena-chiaro.gif', '/img/raptor/raptor-ruggisce-scuro.gif', '/img/raptor/raptor-ruggisce-chiaro.gif', '/img/raptor/raptor-aspetta-scuro.gif', '/img/raptor/raptor-aspetta-chiaro.gif', '/img/raptor/raptor-dorme-scuro.gif', '/img/raptor/raptor-dorme-chiaro.gif'];
 
