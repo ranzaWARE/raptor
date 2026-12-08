@@ -682,7 +682,7 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
   .rail{ grid-area: rail; display: flex; flex-direction: column; gap: 4px; min-height: 0; padding: 16px 12px; background: var(--surface-raised); border-right: 1px solid var(--border-soft); overflow-y: auto; }
   .railHead{ display: flex; align-items: center; gap: 10px; padding: 4px 8px 14px; }
   .railHead b{ font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
-  .railRap{ width: 52px; height: auto; }
+  .railLogo{ width: 34px; height: 34px; border-radius: 9px; }
   .railItem{ display: flex; align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; color: var(--text-secondary); font-size: 15px; font-weight: 500; text-align: left; }
   .railItem span:not(.n){ flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .railItem:hover{ background: var(--surface-sunken); color: var(--text); }

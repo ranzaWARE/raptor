@@ -639,7 +639,7 @@
       const on = ui.tab === 'progetto' && ui.project === p.id;
       return `<button class="railItem proj" data-proj="${esc(p.id)}" data-drop="proj:${p.id === 'none' ? '' : esc(p.id)}" aria-current="${on ? 'page' : 'false'}"><i class="pdot" style="background:${esc(p.color)}"></i><span>${esc(p.name)}</span>${n ? `<span class="n">${n}</span>` : ''}</button>`;
     }).join('');
-    $('#rail').innerHTML = `<div class="railHead">${rap('aspetta', 'railRap')}<b>Raptor</b></div>
+    $('#rail').innerHTML = `<div class="railHead"><img class="railLogo" src="icons/icon.svg" alt="" aria-hidden="true"><b>Raptor</b></div>
       <nav class="railNav" aria-label="Sezioni">
         ${item('oggi', 'sun', 'Oggi', d.late.length + d.todayAll.length)}
         ${item('prossimi', 'cal', 'Prossimi', open().filter((t) => t.due_date && t.due_date > t0).length)}
