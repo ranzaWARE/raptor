@@ -23,7 +23,7 @@ test('la data esce dal titolo', () => {
 });
 
 test('parti del giorno', () => {
-  check('stasera palestra', { title: 'Palestra', due_date: '2026-12-05', due_time: '20:00' });
+  check('stasera palestra', { title: 'Palestra', due_date: '2026-12-05', due_time: '19:00' });
   check('domani sera alle 9 cena', { title: 'Cena', due_date: '2026-12-06', due_time: '21:00' });
   check('giovedì mattina call', { title: 'Call', due_date: '2026-12-10', due_time: '09:00' });
   check('domattina banca', { title: 'Banca', due_date: '2026-12-06', due_time: '09:00' });
@@ -173,4 +173,38 @@ test('solo data e ora: titolo vuoto, sveglie e promemoria no', () => {
   assert.equal(p8('venerdì alle 18').title, '');
   assert.equal(p8('svegliami domani alle 6').title, 'Sveglia');
   assert.equal(p8('ricordami domani alle 9').title, 'Promemoria');
+});
+
+// Issue #18: ore parlate, come Todoist (pomeriggio 12, sera 19, notte 22).
+test('ore parlate (#18)', () => {
+  const c = (text, want) => {
+    const r = p8(text);
+    assert.deepEqual([r.due_date, r.due_time, r.title], want, `«${text}»`);
+    return r;
+  };
+  c('alle diciotto chiama', ['2026-12-08', '18:00', 'Chiama']);
+  c('alle ventitré chiama', ['2026-12-08', '23:00', 'Chiama']);
+  c("all'una pranzo", ['2026-12-09', '01:00', 'Pranzo']);
+  c('alle tre e mezza dentista', ['2026-12-09', '03:30', 'Dentista']);
+  c('dalle 11-12 riunione', ['2026-12-08', '11:00', 'Riunione']);
+  c('dalle 11:30-12:30 riunione', ['2026-12-08', '11:30', 'Riunione']);
+  c('dalle undici alle dodici riunione', ['2026-12-08', '11:00', 'Riunione']);
+  const r = c('dalle 11 alle 12 riunione', ['2026-12-08', '11:00', 'Riunione']);
+  assert.deepEqual(r.tokens.map((t) => [t.kind, t.text]), [['time', 'dalle 11 alle 12']]);
+  const p = c('nel pomeriggio call', ['2026-12-08', '12:00', 'Call']);
+  assert.deepEqual(p.tokens.map((t) => [t.kind, t.label]), [['part', 'Oggi 12:00']]);
+  c('in serata chiama', ['2026-12-08', '19:00', 'Chiama']);
+  c('in mattinata banca', ['2026-12-09', '09:00', 'Banca']);
+  c('domani nel pomeriggio call', ['2026-12-09', '12:00', 'Call']);
+  c('alle 9 in serata cena', ['2026-12-08', '21:00', 'Cena']);
+  c('alle 9 di Sera cena', ['2026-12-08', '21:00', 'Cena']);
+  c('tra diciotto minuti pausa', ['2026-12-08', '10:18', 'Pausa']);
+  c('alle 9 mandare mail', ['2026-12-09', '09:00', 'Mandare mail']);
+  c('alle 10 e 11 call', ['2026-12-08', '10:11', 'Call']);
+  c("entro l'11 bollette", ['2026-12-11', null, 'Bollette']);
+  c('entro alle 17 mail', ['2026-12-08', '17:00', 'Entro mail']);
+  // Forme che Todoist non ha: l'ora resta nel titolo.
+  c('domani verso le 18 call', ['2026-12-09', null, 'Verso le 18 call']);
+  c('domani tra le 10 e le 11 call', ['2026-12-09', null, 'Tra le 10 e le 11 call']);
+  for (const t of ['mandare mail a Mario entro le 17', 'dopo pranzo call', 'a fine giornata report', 'leggere le 18 pagine', 'scegliere tra le due opzioni', 'turno di notte', 'ventitre euro', 'allenamento 2 ore tre volte a settimana', "pausa alle un'ora"]) c(t, [null, null, t]);
 });
