@@ -698,7 +698,7 @@
       const total = evs.length + all.length;
       const cut = total > paneMax ? paneMax - 1 : paneMax;
       const evCut = Math.min(evs.length, cut);
-      const evHtml = evs.slice(0, evCut).map(({ e, o }) => `<button class="cpTask cpEv ${inkOn(evColor(e))} ${o.first ? '' : 'cont'} ${o.last ? '' : 'more'} ${d.getDay() === 1 ? 'wk' : ''}" data-open-ev="${esc(e.id)}" style="--c:${esc(evColor(e))}" title="${esc((e.title || 'Evento') + ' · ' + evWhen(e, o) + (e.location ? ' · ' + e.location : ''))}">${e.start_time && o.first ? `<span class="tm">${esc(e.start_time)}</span>` : ''}${esc(e.title || 'Evento')}</button>`).join('');
+      const evHtml = evs.slice(0, evCut).map(({ e, o }) => `<button class="cpTask cpEv ${inkOn(evColor(e))} ${o.first ? '' : 'cont'} ${o.last ? '' : 'more'} ${d.getDay() === 1 ? 'wk' : ''}" data-open-ev="${esc(e.id)}" data-ev-day="${esc(o.start)}" style="--c:${esc(evColor(e))}" title="${esc((e.title || 'Evento') + ' · ' + evWhen(e, o) + (e.location ? ' · ' + e.location : ''))}">${e.start_time && o.first ? `<span class="tm">${esc(e.start_time)}</span>` : ''}${esc(e.title || 'Evento')}</button>`).join('');
       const cls = ['cpCell', d.getMonth() !== m && 'out', s === t0 && 'today', s < t0 && 'past', d.getDay() % 6 === 0 && 'we', ui.tab === 'prossimi' && ui.sel === s && 'sel'].filter(Boolean).join(' ');
       cells += `<div class="${cls}" data-drop="date:${s}">
         <div class="cpTop"><button class="cpNum" data-goday="${s}" aria-label="${esc(cap(longDate(s)))}">${d.getDate()}</button><button class="cpAdd" data-new-date="${s}" aria-label="Nuovo task ${esc(longDate(s))}">${ic('plus')}</button></div>
@@ -899,7 +899,7 @@
     if (pk && (sel.size || ((e.ctrlKey || e.metaKey) && !S.isApp))) { e.preventDefault(); return pick(pk.dataset.open || pk.dataset.toggle); }
     const t = e.target.closest('[data-open-ev],[data-new-ev],[data-open-alarm],[data-quick],[data-toggle],[data-open],[data-tab],[data-proj],[data-act],[data-day],[data-goday],[data-cal],[data-projview],[data-new-status],[data-new-date],[data-new-col],[data-coledit]');
     if (!t || t.closest('dialog') || t.closest('#intro')) return;
-    if (t.dataset.openEv) return openEvent(S.event(t.dataset.openEv));
+    if (t.dataset.openEv) return openEvent(S.event(t.dataset.openEv), {}, t.dataset.evDay);
     if (t.dataset.newEv) return openEvent(null, { start_date: t.dataset.newEv, end_date: t.dataset.newEv });
     if (t.dataset.openAlarm) return openAlarm(S.alarm(t.dataset.openAlarm));
     if (t.dataset.quick) { const [k, id] = t.dataset.quick.split(':'); return quickDate(id, k); }
@@ -2994,14 +2994,16 @@
     const now = !!e.start_time && o.date === M.today() && evNow(e, o);
     return `<div class="row evRow ${now ? 'now' : ''}" style="--c:${esc(evColor(e))}">
       <span class="evMark ${inkOn(evColor(e))}" aria-hidden="true">${ic('cal')}</span>
-      <button class="open" data-open-ev="${esc(e.id)}"><span class="ttl">${esc(e.title || 'Evento')}${now ? '<span class="nowPill">Adesso</span>' : ''}</span><span class="meta">${parts.join('')}</span></button>
+      <button class="open" data-open-ev="${esc(e.id)}" data-ev-day="${esc(o.start)}"><span class="ttl">${esc(e.title || 'Evento')}${now ? '<span class="nowPill">Adesso</span>' : ''}</span><span class="meta">${parts.join('')}</span></button>
     </div>`;
   }
   const eventsSection = (label, list, cls = '') => list.length ? `<section><h2 class="secTitle ${cls}"><i class="ev"></i>${label}</h2>
     <div class="rows">${list.map(eventRowHtml).join('')}</div></section>` : '';
 
   const evForm = { remind: 'none', offset: 0, color: null };
-  function openEvent(ev, defaults = {}) {
+  // occ: la volta della serie da cui lo si è aperto (per «elimina solo questo»).
+  function openEvent(ev, defaults = {}, occ = null) {
+    if (ev && !occ && M.isRepeat(ev.repeat)) occ = M.eventStarts(ev, M.today(), M.addDays(M.today(), 800), 1)[0] || null;
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null; body.oninput = null;
     const v = ev || { title: '', start_date: M.today(), start_time: null, end_date: null, end_time: null, location: '', repeat: 'none', remind: 'none', remind_offset: 0, color: null, notes: '', ...defaults };
@@ -3029,7 +3031,7 @@
       <div class="field"><span class="lbl">Colore</span><div class="swatches" id="evColors"></div></div>
       <label class="field"><span>Note</span><textarea class="inp" name="notes" maxlength="20000">${esc(v.notes || '')}</textarea></label>
       <p class="hint warn" id="evErr" hidden></p>
-      <div class="btns">${ev ? '<button type="button" class="btn danger" data-ev-del>Elimina</button>' : ''}<button type="submit" class="btn primary grow">Salva</button></div>
+      <div class="btns" id="evBtns">${ev ? '<button type="button" class="btn danger" data-ev-del>Elimina</button>' : ''}<button type="submit" class="btn primary grow">Salva</button></div>
     </form>`;
     const f = $('#evForm', body);
     const paint = () => {
@@ -3047,12 +3049,24 @@
       if (o) { evForm.offset = Number(o.dataset.evOff); paint(); return; }
       const c = e.target.closest('[data-ev-color]');
       if (c) { evForm.color = c.dataset.evColor || null; paint(); return; }
-      if (e.target.closest('[data-ev-del]')) {
-        const id = ev.id;
-        S.deleteEvent(id);
-        side.close();
-        toast(`Evento eliminato: ${ev.title || 'Evento'}`, 'Annulla', () => S.saveEvent({ id, deleted: 0 }));
+      const del = e.target.closest('[data-ev-del]');
+      if (!del) return;
+      const id = ev.id;
+      // Serie: prima si chiede se togliere solo questa volta o tutta la serie.
+      if (M.isRepeat(ev.repeat) && occ && !del.dataset.evDel) {
+        $('#evBtns', body).innerHTML = `<button type="button" class="btn danger" data-ev-del="one">Solo ${esc(relDate(occ).toLowerCase())}</button><button type="button" class="btn danger" data-ev-del="all">Tutta la serie</button><button type="button" class="btn" data-ev-del="no">Annulla</button>`;
+        return;
       }
+      if (del.dataset.evDel === 'no') return openEvent(S.event(id), {}, occ);
+      side.close();
+      if (del.dataset.evDel === 'one') {
+        const old = ev.skip || null;
+        S.saveEvent({ id, skip: [...String(old || '').split(',').filter(Boolean), occ].join(',') });
+        toast(`Tolto ${relDate(occ).toLowerCase()}: ${ev.title || 'Evento'}`, 'Annulla', () => S.saveEvent({ id, skip: old }));
+        return;
+      }
+      S.deleteEvent(id);
+      toast(`Evento eliminato: ${ev.title || 'Evento'}`, 'Annulla', () => S.saveEvent({ id, deleted: 0 }));
     };
     body.onchange = (e) => {
       const n = e.target.name;

@@ -168,6 +168,8 @@ CREATE TABLE IF NOT EXISTS alarms (
   deleted    INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS alarms_user_rev ON alarms(user_id, rev);`);
+// events.skip: giorni saltati di una serie, «2026-12-10,2026-12-17».
+if (!db.prepare('PRAGMA table_info(events)').all().some((c) => c.name === 'skip')) db.exec('ALTER TABLE events ADD COLUMN skip TEXT');
 
 // ── Impostazioni ─────────────────────────────────────────────
 const getSetting = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
@@ -329,6 +331,7 @@ function cleanEvent(e) {
     color: COLOR.test(e.color || '') ? e.color : null,
     remind,
     remind_offset: remind === 'none' ? 0 : Math.max(0, Math.min(60 * 24 * 30, intOrNull(e.remind_offset) || 0)),
+    skip: [...new Set(String(e.skip || '').split(',').map(date).filter(Boolean))].sort().slice(-500).join(',') || null,
     created_at: intOrNull(e.created_at) || Date.now(),
     updated_at: intOrNull(e.updated_at) || Date.now(),
     deleted: e.deleted ? 1 : 0,
@@ -365,7 +368,7 @@ const currentRev = () => lastRev;
 const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'start_date', 'deps', 'repeat', 'priority', 'time_spent', 'place', 'col', 'remind',
   'remind_offset', 'remind_at', 'reminded_at', 'completed_at', 'created_at', 'updated_at', 'deleted'];
 const PROJECT_COLS = ['name', 'color', 'position', 'board', 'updated_at', 'deleted'];
-const EVENT_COLS = ['title', 'notes', 'location', 'start_date', 'start_time', 'end_date', 'end_time', 'repeat', 'color', 'remind', 'remind_offset', 'created_at', 'updated_at', 'deleted'];
+const EVENT_COLS = ['title', 'notes', 'location', 'start_date', 'start_time', 'end_date', 'end_time', 'repeat', 'color', 'remind', 'remind_offset', 'skip', 'created_at', 'updated_at', 'deleted'];
 const ALARM_COLS = ['label', 'time', 'days', 'date', 'skip', 'enabled', 'snooze', 'created_at', 'updated_at', 'deleted'];
 const PERSONAL = new Set(['events', 'alarms']);
 

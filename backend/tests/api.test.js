@@ -608,3 +608,21 @@ test('revisione: errori in JSON, cancellazioni vecchie ripulite', async () => {
   assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM tasks WHERE id = 'old-tomb-1'").get().n, 0);
   assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM tasks WHERE id = 'new-tomb-1'").get().n, 1);
 });
+
+test('serie di eventi: saltare una sola volta', async () => {
+  const e = { start_date: '2026-12-07', start_time: '09:00', end_time: '18:00', repeat: 'weekdays', skip: '2026-12-09' };
+  const s = M.eventStarts(e, '2026-12-07', '2026-12-11');
+  assert.ok(!s.includes('2026-12-09') && s.includes('2026-12-10'));
+  assert.equal(M.occursOn(e, '2026-12-09'), null);
+  // il server pulisce e conserva i giorni saltati
+  const ce = db.cleanEvent({ id: 'x', start_date: '2026-12-07', skip: '2026-12-10,boh,2026-12-09,2026-12-10' });
+  assert.equal(ce.skip, '2026-12-09,2026-12-10');
+  assert.equal(db.cleanEvent({ id: 'x', start_date: '2026-12-07' }).skip, null);
+  const c = asUser('marco');
+  let r = await c('/api/sync', { body: { since: 0, events: [{ id: 'skip-ev-1', title: 'Lavoro', ...e, updated_at: Date.now() }] } });
+  r = await c('/api/sync', { body: { since: 0 } });
+  assert.equal(r.json.events.find((x) => x.id === 'skip-ev-1').skip, '2026-12-09');
+  r = await c('/api/calendar', { body: {} });
+  const txt = await (await fetch(base + new URL(r.json.url).pathname)).text();
+  assert.match(txt, /EXDATE:20261209T\d{6}Z/);
+});

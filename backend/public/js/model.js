@@ -95,12 +95,13 @@
     const out = [];
     if (!isRepeat(e.repeat)) { if (e.start_date >= from && e.start_date <= to) out.push(e.start_date); return out; }
     let d = e.start_date, n = 0;
+    const skip = e.skip ? String(e.skip).split(',') : [];
     // Ripetizione giornaliera o «ogni N giorni»: si salta subito vicino a from.
     const ev = parseEvery(e.repeat);
     const step = e.repeat === 'daily' ? 1 : ev && ev.unit === 'day' ? ev.n : ev && ev.unit === 'week' ? 7 * ev.n : e.repeat === 'weekly' ? 7 : 0;
     if (step && d < from) d = addDays(d, Math.floor(daysBetween(d, from) / step) * step);
     while (d && d <= to && n++ < 5000) {
-      if (d >= from) { out.push(d); if (out.length >= max) break; }
+      if (d >= from && !skip.includes(d)) { out.push(d); if (out.length >= max) break; }
       d = nextDue(d, e.repeat);
     }
     return out;
