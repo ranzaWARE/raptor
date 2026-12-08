@@ -240,4 +240,8 @@ test('campo sottotask: solo data e ora non crea nulla (#23)', () => {
   assert.equal(sub('svegliami domani alle 6').title, 'Sveglia');
   assert.equal(sub('ricordami domani alle 9').title, 'Promemoria');
   assert.equal(sub('comprare latte #Casa').title, 'comprare latte #Casa'); // niente progetti: resta testo
+  // Solo priorità o luogo: titolo vuoto ma nessun pezzo usato dal sottotask, che si chiama come il testo.
+  assert.deepEqual(sub('Urgente').tokens.map((t) => t.kind), ['priority']);
+  assert.deepEqual(sub('P1').tokens.map((t) => t.kind), ['priority']);
+  assert.deepEqual(sub('quando arrivo a casa').tokens.map((t) => t.kind), ['place']);
 });

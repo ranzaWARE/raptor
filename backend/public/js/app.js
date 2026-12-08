@@ -1591,14 +1591,17 @@
   // «domani alle 9», «avvisami» funzionano anche qui; il progetto è quello del padre.
   const subParse = (text) => (P && text ? P.parse(text, { projects: [], newProjects: false }) : null);
   // Come la barra veloce: solo data e ora non crea nulla, il + si spegne.
-  const paintSubAdd = () => { const r = subParse($('#fSubNew').value.trim()); $('#fSubAdd').disabled = !!r && !r.title; };
+  // Priorità e luogo i sottotask non li usano: lì il titolo resta il testo.
+  const SUB_KINDS = ['date', 'time', 'part', 'repeat', 'remind', 'offset'];
+  const subEmpty = (r) => !!r && !r.title && r.tokens.some((t) => SUB_KINDS.includes(t.kind));
+  const paintSubAdd = () => { $('#fSubAdd').disabled = subEmpty(subParse($('#fSubNew').value.trim())); };
   function addSub() {
     const inp = $('#fSubNew');
     const text = inp.value.trim();
     if (!text || !editing) return;
     const r = subParse(text);
-    if (r && !r.title) return inp.focus();
-    const f = { parent_id: editing.id, title: r ? r.title : text, status: 'todo', position: Date.now() };
+    if (subEmpty(r)) return inp.focus();
+    const f = { parent_id: editing.id, title: (r && r.title) || text, status: 'todo', position: Date.now() };
     if (r && r.tokens.length) {
       Object.assign(f, { due_date: r.due_date, due_time: r.due_time, repeat: r.repeat, remind: r.remind, remind_offset: r.remind_offset });
       if (f.remind !== 'none' && !f.due_date) f.due_date = M.today();
