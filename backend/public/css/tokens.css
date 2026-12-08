@@ -150,6 +150,8 @@
   --text-secondary:     var(--auror-ink-2);       /* dense body, button labels */
   --text-muted:         var(--auror-muted);       /* meta, helper, captions */
   --text-on-accent:     var(--auror-ink);         /* sits on amber */
+  --ink-on-dark:        #ffffff;   /* testo su chip pieno scuro */
+  --ink-on-light:       #111827;   /* testo su chip pieno chiaro: scuro anche nel tema scuro */
   --text-on-inverse:    #fff;                     /* sits on dark sb */
 
   /* Accent */

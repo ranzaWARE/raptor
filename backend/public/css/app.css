@@ -667,9 +667,15 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
   body.wideBoard .app{ grid-template-columns: var(--railW) minmax(0, 1fr) 0; }
   body.wideBoard .top > *{ max-width: none; }
   body.wideBoard .calPane{ display: none; }
-  .top{ grid-area: top; background-image: none; }
-  .top .actions{ display: none; }
-  .main{ grid-area: main; padding-bottom: 24px; }
+  /* Il titolo della pagina è nella barra: sopra l'elenco resta solo quello
+     che serve (cerca, la settimana di Prossimi). Elenco e calendario sono
+     card di AUROR sul fondo. */
+  .app{ column-gap: 10px; padding: 0 10px 0 0; }
+  .top{ grid-area: top; background: none; border: 0; padding: 0; }
+  .top .topRow, .top h1, #headMain > .seg{ display: none; }
+  .top .search{ margin: 10px 0 0; }
+  .top .week{ margin: 10px 0 0; }
+  .main{ grid-area: main; margin-top: 10px; padding: 14px 14px 24px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--auror-r); box-shadow: var(--shadow-sm); }
   .dock{ grid-area: dock; position: static; padding: 6px 16px 16px; background: none; }
   .tabs{ display: none; }
   body.split .app{ padding-right: 0; }
@@ -681,8 +687,9 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 
   /* Header flottante: lo stesso di AUROR (ui.css, .dsHeader). Segno scuro su
      --text, alto 28 px; l'impronta è una maschera e segue il tema. */
-  .dsHeaderRail{ grid-area: head; display: block; position: relative; z-index: 50; padding: 10px 10px 0; background: var(--surface); }
+  .dsHeaderRail{ grid-area: head; display: block; position: relative; z-index: 50; padding: 10px 0 0 10px; background: var(--surface); }
   .dsHeader{ height: 48px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--auror-r); box-shadow: var(--shadow-sm); display: flex; align-items: center; justify-content: space-between; padding: 0 16px; gap: 12px; }
+  button.dsBrand{ border: 0; background: transparent; padding: 0; font-family: inherit; cursor: pointer; }
   .dsBrand{ display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: .3px; font-size: 15px; color: var(--text); min-width: 0; flex-shrink: 0; }
   .dsBrandMark{ height: 28px; min-width: 28px; padding: 0 5px; border-radius: var(--auror-r); background: var(--text); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
   .markFoot{ display: block; width: 18px; height: 20px; background: var(--surface-raised); -webkit-mask: url(../icons/mark.svg) center / contain no-repeat; mask: url(../icons/mark.svg) center / contain no-repeat; }
@@ -722,9 +729,15 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
   .railAdd svg.i{ width: 16px; height: 16px; }
   .railProj{ display: flex; flex-direction: column; gap: 2px; }
   .railHint{ margin: 4px 10px; font-size: 13px; color: var(--text-muted); }
+  /* La giornata, in basso a sinistra: data, Raptor sulla barra, fatti. */
+  .railDay{ margin-top: auto; padding: 14px 6px 4px; display: flex; flex-direction: column; }
+  .railDay .kick{ font-size: 11px; }
+  .railDay .resident{ align-self: flex-end; margin: 6px -4px -22px 0; }
+  .railDay button.progress{ margin-top: 0; gap: 8px; font-size: 12px; }
+  .railDay .pchart{ display: none; }
 
   /* Calendario */
-  .calPane{ grid-area: cal; display: flex; flex-direction: column; min-height: 0; padding: 16px 16px 12px; background: var(--surface-raised); border-left: 1px solid var(--border-soft); }
+  .calPane{ grid-area: cal; display: flex; flex-direction: column; min-height: 0; margin: 10px 0; padding: 14px 14px 12px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--auror-r); box-shadow: var(--shadow-sm); }
   .cpDays{ display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); padding-bottom: 6px; }
   .cpDays span{ font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); padding-left: 6px; }
   .cpGrid{ flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--border-soft); border: 1px solid var(--border-soft); border-radius: 12px; overflow: hidden; }
@@ -741,12 +754,16 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
   .cpCell:hover .cpAdd{ opacity: 1; }
   .cpAdd:hover{ background: var(--surface-sunken); color: var(--text); }
   .cpAdd svg.i{ width: 14px; height: 14px; }
-  .cpTask{ display: block; width: 100%; min-height: 20px; padding: 2px 6px 2px 7px; border: 0; border-radius: 5px; background: color-mix(in srgb, var(--c) 16%, var(--surface-raised)); box-shadow: inset 3px 0 0 var(--c); font-size: 12px; line-height: 16px; font-weight: 500; color: var(--text); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: grab; user-select: none; flex: none; }
-  .cpTask:hover{ background: color-mix(in srgb, var(--c) 26%, var(--surface-raised)); }
-  .cpTask .tm{ font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; margin-right: 4px; color: var(--text-muted); }
+  /* Task nel calendario: rettangolo smussato pieno del colore del progetto,
+     testo bianco o scuro secondo il contrasto (AUROR, «chip pieno»). */
+  .cpTask{ display: block; width: 100%; min-height: 20px; padding: 2px 7px; border: 0; border-radius: var(--auror-r); background: var(--c); font-size: 12px; line-height: 16px; font-weight: 600; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: grab; user-select: none; flex: none; transition: filter var(--auror-dur-fast) ease; }
+  .cpTask.onDark{ color: var(--ink-on-dark); }
+  .cpTask.onLight{ color: var(--ink-on-light); }
+  .cpTask:hover{ filter: brightness(1.08) saturate(1.1); }
+  .cpTask .tm{ font-family: var(--auror-mono); font-size: 11px; font-weight: 400; margin-right: 4px; opacity: .85; }
   @container (max-width: 120px){ .cpTask .tm{ display: none; } }
-  .cpTask.done{ opacity: .5; text-decoration: line-through; }
-  .cpTask.late{ box-shadow: inset 3px 0 0 var(--danger); color: var(--danger); }
+  .cpTask.done{ opacity: .45; text-decoration: line-through; }
+  .cpTask.late{ background: var(--danger); color: var(--ink-on-dark); }
   .cpMore{ border: 0; background: transparent; padding: 0 6px; font-size: 11.5px; font-weight: 600; color: var(--text-muted); text-align: left; min-height: 18px; }
   .cpMore:hover{ color: var(--text); }
   .cpTray{ flex: none; margin-top: 12px; padding: 10px; border: 1px dashed var(--border-strong); border-radius: 12px; max-height: 136px; display: flex; flex-direction: column; gap: 8px; }

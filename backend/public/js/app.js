@@ -135,6 +135,14 @@
   const byDue = (a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') ||
     (a.due_time || '99').localeCompare(b.due_time || '99') || prio(a) - prio(b) || a.position - b.position;
   const color = (t) => S.project(t.project_id)?.color || NO_PROJECT;
+  // Testo bianco o scuro sopra un colore pieno: vince quello che contrasta di più.
+  const inkOn = (hex) => {
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+    if (!m) return 'onDark';
+    const ch = (i) => { const v = parseInt(m[1].slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    const L = 0.2126 * ch(0) + 0.7152 * ch(2) + 0.0722 * ch(4);
+    return 1.05 / (L + 0.05) >= (L + 0.05) / 0.0603 ? 'onDark' : 'onLight';
+  };
   // In ritardo: scaduto ieri o prima, oppure oggi con l'ora già passata.
   const isLate = (t) => t.status !== 'done' && !!t.due_date && (t.due_date < M.today() || (t.due_date === M.today() && !!t.due_time && t.due_time < nowHm()));
   const inProject = (t, id) => (id === 'none' ? !S.project(t.project_id) : t.project_id === id);
@@ -635,9 +643,13 @@
     const d = today(), t0 = M.today();
     const navTab = ui.tab === 'progetto' ? 'progetti' : ui.tab;
     const item = (tab, label, n) => `<button data-tab="${tab}" aria-current="${navTab === tab ? 'page' : 'false'}">${label}${n ? `<span class="n">${n}</span>` : ''}</button>`;
-    $('#deskNav').innerHTML = item('oggi', 'Oggi', d.late.length + d.todayAll.length)
-      + item('prossimi', 'Prossimi', open().filter((t) => t.due_date && t.due_date > t0).length)
-      + item('progetti', 'Progetti', 0);
+    // Dentro un progetto la barra porta le sue viste; si torna indietro dal
+    // segno, da Esc o dalla colonna dei progetti.
+    $('#deskNav').innerHTML = ui.tab === 'progetto'
+      ? [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt']].map(([v, l]) => `<button data-projview="${v}" aria-current="${ui.projView === v ? 'page' : 'false'}">${l}</button>`).join('')
+      : item('oggi', 'Oggi', d.late.length + d.todayAll.length)
+        + item('prossimi', 'Prossimi', open().filter((t) => t.due_date && t.due_date > t0).length)
+        + item('progetti', 'Progetti', 0);
     const proj = ui.tab === 'progetto' && projectList().find((p) => p.id === ui.project);
     $('#deskPage').textContent = proj ? proj.name : ({ oggi: 'Oggi', prossimi: 'Prossimi', progetti: 'Progetti' })[ui.tab] || '';
     const projs = projectList().map((p) => {
@@ -646,7 +658,9 @@
       return `<button class="railItem proj" data-proj="${esc(p.id)}" data-drop="proj:${p.id === 'none' ? '' : esc(p.id)}" aria-current="${on ? 'page' : 'false'}"><i class="pdot" style="background:${esc(p.color)}"></i><span>${esc(p.name)}</span>${n ? `<span class="n">${n}</span>` : ''}</button>`;
     }).join('');
     $('#rail').innerHTML = `<div class="railSec"><span>Progetti</span><button class="railAdd" data-act="projects" aria-label="Gestisci progetti">${ic('plus')}</button></div>
-      <div class="railProj">${projs || '<p class="railHint">Nessun progetto</p>'}</div>`;
+      <div class="railProj">${projs || '<p class="railHint">Nessun progetto</p>'}</div>
+      <div class="railDay"><div class="kick"><i class="amber"></i>${esc(cap(longDate(t0)))}</div>
+        ${d.late.length + d.todayAll.length ? residentHtml() : ''}${progressHtml(d)}</div>`;
   }
   let paneMax = 3;
   function renderPane() {
@@ -672,7 +686,7 @@
       const cls = ['cpCell', d.getMonth() !== m && 'out', s === t0 && 'today', s < t0 && 'past', d.getDay() % 6 === 0 && 'we', ui.tab === 'prossimi' && ui.sel === s && 'sel'].filter(Boolean).join(' ');
       cells += `<div class="${cls}" data-drop="date:${s}">
         <div class="cpTop"><button class="cpNum" data-goday="${s}" aria-label="${esc(cap(longDate(s)))}">${d.getDate()}</button><button class="cpAdd" data-new-date="${s}" aria-label="Nuovo task ${esc(longDate(s))}">${ic('plus')}</button></div>
-        ${all.slice(0, cut).map((t) => `<button class="cpTask ${t.status === 'done' ? 'done' : ''} ${isLate(t) ? 'late' : ''}" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${t.due_time ? `<span class="tm">${esc(t.due_time)}</span>` : ''}${esc(t.title || 'Senza titolo')}</button>`).join('')}
+        ${all.slice(0, cut).map((t) => `<button class="cpTask ${inkOn(color(t))} ${t.status === 'done' ? 'done' : ''} ${isLate(t) ? 'late' : ''}" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${t.due_time ? `<span class="tm">${esc(t.due_time)}</span>` : ''}${esc(t.title || 'Senza titolo')}</button>`).join('')}
         ${all.length > cut ? `<button class="cpMore" data-goday="${s}">+${all.length - cut} altri</button>` : ''}
       </div>`;
     }
@@ -682,7 +696,7 @@
       <div class="cpDays" aria-hidden="true"><span>Lun</span><span>Mar</span><span>Mer</span><span>Gio</span><span>Ven</span><span>Sab</span><span>Dom</span></div>
       <div class="cpGrid" style="grid-template-rows: repeat(${weeks}, minmax(0, 1fr))">${cells}</div>
       <div class="cpTray" data-drop="date:"><div class="cpTrayHead">Senza data · ${nodate.length}<small>trascina su un giorno per pianificare</small></div>
-        <div class="cpTrayList">${nodate.slice(0, 24).map((t) => `<button class="cpTask" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${esc(t.title || 'Senza titolo')}</button>`).join('') || '<span class="railHint">Tutto ha una data</span>'}</div></div>`;
+        <div class="cpTrayList">${nodate.slice(0, 24).map((t) => `<button class="cpTask ${inkOn(color(t))}" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${esc(t.title || 'Senza titolo')}</button>`).join('') || '<span class="railHint">Tutto ha una data</span>'}</div></div>`;
   }
   let paneTimer = null;
   window.addEventListener('resize', () => { clearTimeout(paneTimer); paneTimer = setTimeout(() => { if (desk()) renderPane(); }, 150); });
@@ -764,17 +778,18 @@
     const heading = { oggi: 'Oggi', prossimi: 'Prossimi', progetti: 'Progetti' }[ui.tab];
     let right = '';
     if (ui.tab === 'prossimi' && !desk()) right = seg('cal', [['week', 'Settimana'], ['month', 'Mese']], ui.cal);
-    const d = ui.tab === 'oggi' ? today() : null;
-    if (d && d.late.length + d.todayAll.length) {
-      right = `<button class="resident ${ui.mood === 'roar' ? 'roar' : ''}" data-act="intro" aria-label="Raptor: rivedi l'ingresso"><span class="idle">${rap('aspetta')}</span><span class="loud">${rap('ruggisce')}</span></button>`;
-    }
+    // Sul PC larghi giornata e Raptor stanno in basso a sinistra (renderRail).
+    const d = ui.tab === 'oggi' && !desk() ? today() : null;
+    if (d && d.late.length + d.todayAll.length) right = residentHtml();
     let h = `<div class="hRow"><h1>${heading}</h1>${right}</div>`;
-    if (d) {
-      const pct = d.total ? Math.round(d.done.length / d.total * 100) : 0;
-      h += `<button class="progress" data-act="stats" aria-label="${d.done.length} di ${d.total} fatti oggi: apri la tua settimana"><span>${d.done.length} di ${d.total} fatti</span><div class="track" role="progressbar" aria-label="Fatti oggi" aria-valuemin="0" aria-valuemax="${d.total}" aria-valuenow="${d.done.length}"><i style="width:${pct}%"></i></div>${ic('chart', 'pchart')}</button>`;
-    }
+    if (d) h += progressHtml(d);
     if (ui.tab === 'prossimi') h += ui.cal === 'month' && !desk() ? monthHtml() : weekHtml();
     return h;
+  }
+  const residentHtml = () => `<button class="resident ${ui.mood === 'roar' ? 'roar' : ''}" data-act="intro" aria-label="Raptor: rivedi l'ingresso"><span class="idle">${rap('aspetta')}</span><span class="loud">${rap('ruggisce')}</span></button>`;
+  function progressHtml(d) {
+    const pct = d.total ? Math.round(d.done.length / d.total * 100) : 0;
+    return `<button class="progress" data-act="stats" aria-label="${d.done.length} di ${d.total} fatti oggi: apri la tua settimana"><span>${d.done.length} di ${d.total} fatti</span><div class="track" role="progressbar" aria-label="Fatti oggi" aria-valuemin="0" aria-valuemax="${d.total}" aria-valuenow="${d.done.length}"><i style="width:${pct}%"></i></div>${ic('chart', 'pchart')}</button>`;
   }
   function kickHtml() {
     if (ui.tab === 'progetto') return `<button class="back" data-act="back">${ic('left')}Progetti</button>`;
