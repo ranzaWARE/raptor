@@ -842,3 +842,4 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
   .railItem.alarm b{ font-family: var(--auror-mono); font-size: 13px; color: var(--text); font-weight: 400; }
   .railItem.alarm.off b, .railItem.alarm.off span{ color: var(--text-muted); text-decoration: line-through; }
 }
+#alSkip:not(:empty){ display: flex; flex-wrap: wrap; gap: 8px; }

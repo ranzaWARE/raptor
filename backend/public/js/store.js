@@ -204,7 +204,8 @@
     // Una volta sola: suona la prossima volta che arriva quell'ora.
     if (!a.days && a.enabled && (!a.date || !M.nextAlarm(a))) a.date = M.onceDate(a.time);
     if (a.days) a.date = null;
-    if (!a.days || (a.skip && a.skip < M.today())) a.skip = null;
+    // Giorni saltati: solo per le sveglie che si ripetono, e solo da oggi in poi.
+    a.skip = a.days ? M.skipList(a.skip).filter((d) => d >= M.today()).sort().join(',') || null : null;
     return touch('alarms', a);
   }
   function deleteAlarm(id) { const a = data.alarms[id]; if (a) touch('alarms', { ...a, deleted: 1 }); }

@@ -345,7 +345,7 @@ function cleanAlarm(a) {
     time: time(a.time) || '07:00',
     days,
     date: days ? null : date(a.date),
-    skip: days ? date(a.skip) : null,
+    skip: days ? [...new Set(String(a.skip || '').split(',').map(date).filter(Boolean))].sort().slice(-100).join(',') || null : null,
     enabled: a.enabled === false || a.enabled === 0 ? 0 : 1,
     snooze: Math.max(1, Math.min(60, intOrNull(a.snooze) || 10)),
     created_at: intOrNull(a.created_at) || Date.now(),

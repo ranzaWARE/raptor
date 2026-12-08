@@ -80,10 +80,12 @@ object Reminders {
         }
         if (c.timeInMillis <= after) c.add(java.util.Calendar.DAY_OF_MONTH, 1)
         val ymd = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT)
-        repeat(15) {
+        // skip: giorni saltati, «2026-12-10,2026-12-17».
+        val skip = item.skip.split(',').filter { it.isNotBlank() }.toSet()
+        repeat(60) {
             // Calendar: domenica 1 … sabato 7; qui lunedì 1 … domenica 7
             val dow = (c.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7 + 1
-            if (item.days.contains(dow.toString()) && ymd.format(c.time) != item.skip) return c.timeInMillis
+            if (item.days.contains(dow.toString()) && ymd.format(c.time) !in skip) return c.timeInMillis
             c.add(java.util.Calendar.DAY_OF_MONTH, 1)
         }
         return null
