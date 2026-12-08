@@ -87,6 +87,21 @@ svg.i{ width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; 
 .secTitle button{ flex: 1; border: 0; background: transparent; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; padding: 8px 0; display: flex; justify-content: space-between; align-items: center; text-align: left; }
 .secTitle .more, .secAct{ margin-left: auto; text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 600; }
 .secTitle .more{ color: var(--text-muted); }
+/* Modifiche in conflitto (sync): avviso in cima all'elenco e confronto */
+.conflictBar{ width: 100%; display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--warn); border-radius: var(--auror-r); background: color-mix(in srgb, var(--warn) 12%, var(--surface-raised)); color: var(--text); font-size: 13px; text-align: left; }
+.conflictBar svg.i{ width: 18px; height: 18px; color: var(--warn); }
+.conflictBar span{ flex: 1; }
+.conflictBar b{ font-weight: 700; }
+.cfList{ display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.cfItem{ border: 1px solid var(--border); border-radius: var(--auror-r); padding: 12px; background: var(--surface-raised); }
+.cfHead{ display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.cfHead span{ font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); }
+.cfVals{ display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cfVal{ border: 1px solid var(--border-soft); border-radius: var(--auror-r); padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.cfVal.on{ border-color: var(--accent); background: var(--accent-soft); }
+.cfVal small{ font-size: 11px; color: var(--text-muted); }
+.cfVal .pdot{ display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+.cfAct{ display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
 .secAct{ border: 0; background: transparent; color: var(--kick); min-height: 36px; padding: 0 2px; }
 .rows{ display: flex; flex-direction: column; gap: 8px; }
 .row{ display: flex; align-items: center; gap: 2px; min-height: 60px; background: var(--surface-raised); border-radius: 10px; padding: 2px 12px 2px 2px; border: 1px solid var(--border-soft); }

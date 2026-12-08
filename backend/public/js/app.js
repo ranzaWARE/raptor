@@ -20,6 +20,7 @@
   const NO_PROJECT = '#8a93a0';
 
   const IC = {
+    alert: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17.5v.01"/>',
     bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
     alarm: '<circle cx="12" cy="13" r="7"/><path d="M12 10v3l2 2M5 4 2.5 6.5M19 4l2.5 2.5"/>',
     repeat: '<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/>',
@@ -813,7 +814,7 @@
     $('#headMain').innerHTML = ui.q ? '' : headHtml();
     const main = $('#main');
     const scroll = main.scrollTop;
-    main.innerHTML = (ui.q ? renderSearch()
+    main.innerHTML = conflictBarHtml() + (ui.q ? renderSearch()
       : ui.tab === 'prossimi' ? renderProssimi()
       : ui.tab === 'progetti' ? renderProgetti()
       : ui.tab === 'progetto' ? renderProgetto()
@@ -911,6 +912,7 @@
     if (a === 'cmd') openCmd();
     if (a === 'settings') openSettings();
     if (a === 'search') $('#btnSearch').click();
+    if (a === 'conflicts') openConflicts();
     if (a === 'newTask') openTask(null, composeDefaults());
     if (a === 'theme') setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
     if (a === 'paneToday' || a === 'panePrev' || a === 'paneNext') {
@@ -2562,8 +2564,54 @@
     if (!side.open) side.showModal();
   }
 
+  // ── Conflitti di sincronizzazione ───────────────────────────
+  // Stesso campo cambiato su due dispositivi: il server tiene il più recente,
+  // qui si vede cosa è rimasto e si può scegliere l'altro valore.
+  const FIELD = { title: 'Titolo', notes: 'Note', status: 'Stato', due_date: 'Scadenza', due_time: 'Ora', start_date: 'Inizio', project_id: 'Progetto', parent_id: 'Task padre',
+    priority: 'Priorità', repeat: 'Ripeti', place: 'Luogo', deps: 'Dipende da', remind: 'Promemoria', remind_offset: 'Anticipo promemoria', col: 'Colonna', time_spent: 'Tempo',
+    deleted: 'Cancellato', name: 'Nome', color: 'Colore', board: 'Colonne' };
+  function conflictBarHtml() {
+    const n = S.conflicts().length;
+    return n ? `<button class="conflictBar" data-act="conflicts">${ic('alert')}<span>${n === 1 ? '1 modifica in conflitto' : `${n} modifiche in conflitto`}: cambiata qui e su un altro dispositivo</span><b>Rivedi</b></button>` : '';
+  }
+  function conflictVal(c, v) {
+    if (v === null || v === undefined || v === '') return '—';
+    if (c.field === 'deleted') return v ? 'Cancellato' : 'Presente';
+    if (c.field === 'status') return v === 'done' ? 'Fatto' : 'Da fare';
+    if (c.field === 'project_id') return S.project(v)?.name || 'Nessun progetto';
+    if (c.field === 'parent_id') return S.task(v)?.title || '—';
+    if (/_date$/.test(c.field)) return cap(longDate(v));
+    if (c.field === 'deps') { try { const l = typeof v === 'string' ? JSON.parse(v) : v; return l.map((id) => S.task(id)?.title || '?').join(', ') || '—'; } catch { return '—'; } }
+    if (c.field === 'color') return `<i class="pdot" style="background:${esc(v)}"></i>${esc(v)}`;
+    if (typeof v === 'object') return 'modificate';
+    return esc(String(v));
+  }
+  function openConflicts() {
+    const list = S.conflicts();
+    if (!list.length) { if (side.open) side.close(); return; }
+    const body = $('#sideBody');
+    body.onchange = null;
+    body.innerHTML = head('Modifiche in conflitto') + `<p class="hint">Lo stesso campo è stato cambiato qui e su un altro dispositivo prima che si sincronizzassero. È rimasta la modifica più recente: puoi tenerla o mettere l'altra.</p>
+      <div class="cfList">${list.map((c, i) => {
+        const row = c.kind === 'tasks' ? S.task(c.id) : S.project(c.id);
+        const kept = c.kept === 'mine' ? c.mine : c.theirs, other = c.kept === 'mine' ? c.theirs : c.mine;
+        const where = (k) => (k === 'mine' ? 'questo dispositivo' : 'altro dispositivo');
+        return `<div class="cfItem"><div class="cfHead"><b>${esc(row?.title || row?.name || 'Senza titolo')}</b><span>${FIELD[c.field] || esc(c.field)}</span></div>
+          <div class="cfVals"><div class="cfVal on"><small>Rimasta · ${where(c.kept)}</small><span>${conflictVal(c, kept)}</span></div>
+          <div class="cfVal"><small>Altra · ${where(c.kept === 'mine' ? 'theirs' : 'mine')}</small><span>${conflictVal(c, other)}</span></div></div>
+          <div class="cfAct"><button class="btn sm" data-cf="${i}" data-use="0">Tieni questa</button><button class="btn sm" data-cf="${i}" data-use="1">Metti l'altra</button></div></div>`;
+      }).join('')}</div>`;
+    body.onclick = (e) => {
+      const b = e.target.closest('[data-cf]');
+      if (!b) return;
+      S.resolveConflict(list[+b.dataset.cf], b.dataset.use === '1');
+      openConflicts();
+    };
+    if (!side.open) side.showModal();
+  }
+
   // ── Scorciatoie da tastiera (web) ───────────────────────────
-  const KEYS = [['Ctrl K', 'Barra comandi: cerca, crea, sposta'], ['Ctrl clic', 'Seleziona più task'], ['N', 'Scrivi nella barra (Invio aggiunge, Esc pulisce)'], ['/', 'Cerca'], ['1 2 3', 'Oggi, Prossimi, Progetti'], ['S', 'Statistiche della settimana'],
+  const KEYS = [['Ctrl K', 'Barra comandi: cerca, crea, sposta'], ['Ctrl clic', 'Seleziona più task'], ['N', 'Nuovo task'], ['/', 'Cerca'], ['1 2 3', 'Oggi, Prossimi, Progetti'], ['S', 'Statistiche della settimana'],
     ['P', 'Ferma o riprendi il pomodoro'], ['G', 'Vai a oggi nel calendario'], ['Esc', 'Chiudi pannello o ricerca'], ['Ctrl Invio', 'Salva il task'], ['?', 'Questo aiuto']];
   function openKeys() {
     const body = $('#sideBody');

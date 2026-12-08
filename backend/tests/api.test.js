@@ -445,3 +445,42 @@ test('dipendenze: deps e inizio viaggiano con il task', async () => {
   assert.deepEqual(t2.deps, ['dep-task1']);
   assert.equal(t2.start_date, null);
 });
+
+test('conflitti: unione campo per campo, stesso campo segnalato, orologio avanti limitato', async () => {
+  // Token del dispositivo: i login del file hanno già finito il limite di tentativi.
+  const tok = db.createDevice(db.getUserByUsername('marco').id, 'test');
+  const raw = client();
+  const c = (p, o = {}) => raw(p, { ...o, headers: { Authorization: 'Bearer ' + tok } });
+  const id = uid();
+  const now = Date.now();
+  const t0 = { id, title: 'Originale', status: 'todo', due_date: '2026-12-10', updated_at: now };
+  await c('/api/sync', { body: { since: 0, tasks: [t0] } });
+  // PC cambia il titolo
+  await c('/api/sync', { body: { since: 0, tasks: [{ ...t0, title: 'Dal PC', updated_at: now + 10, _base: t0 }] } });
+  // telefono, partito dalla stessa versione, cambia la data: si uniscono
+  let r = await c('/api/sync', { body: { since: 0, tasks: [{ ...t0, due_date: '2026-12-12', updated_at: now + 5, _base: t0 }] } });
+  let s = r.json.tasks.find((x) => x.id === id);
+  assert.equal(s.title, 'Dal PC');
+  assert.equal(s.due_date, '2026-12-12');
+  assert.deepEqual(r.json.conflicts, []);
+  // stesso campo da due parti: vince il più recente, il conflitto torna al client
+  const b = { ...s };
+  await c('/api/sync', { body: { since: 0, tasks: [{ ...b, title: 'A', updated_at: s.updated_at + 20, _base: b }] } });
+  r = await c('/api/sync', { body: { since: 0, tasks: [{ ...b, title: 'B', updated_at: s.updated_at + 10, _base: b }] } });
+  s = r.json.tasks.find((x) => x.id === id);
+  assert.equal(s.title, 'A');
+  assert.equal(r.json.conflicts.length, 1);
+  assert.equal(r.json.conflicts[0].field, 'title');
+  assert.equal(r.json.conflicts[0].kept, 'theirs');
+  assert.equal(r.json.conflicts[0].mine, 'B');
+  // il client che ha perso riceve la riga rimasta, anche se era già "dopo" il suo since
+  r = await c('/api/sync', { body: { since: r.json.rev - 1, tasks: [] } });
+  assert.equal(r.json.tasks.find((x) => x.id === id)?.title ?? 'A', 'A');
+  // orologio di un giorno avanti: non blocca la riga per gli altri
+  const far = { ...s, title: 'Futuro', updated_at: Date.now() + 86400000 };
+  delete far._base;
+  await c('/api/sync', { body: { since: 0, tasks: [far] } });
+  r = await c('/api/sync', { body: { since: 0, tasks: [{ ...s, title: 'Ora', updated_at: Date.now() + 6 * 60 * 1000 }] } });
+  s = r.json.tasks.find((x) => x.id === id);
+  assert.equal(s.title, 'Ora');
+});
