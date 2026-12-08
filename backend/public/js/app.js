@@ -1746,7 +1746,9 @@
   function snoozeOptions(t) {
     const d = new Date(Date.now() + 3600000);
     const opts = [{ label: '+1 ora', due_date: M.ymd(d), due_time: pad(d.getHours()) + ':' + pad(d.getMinutes()) }];
-    if (new Date().getHours() < 19) opts.push({ label: 'Stasera', due_date: M.today(), due_time: '20:00' });
+    // L'ora della sera è quella del parser.
+    const [sh, sm] = RaptorParse.PARTE_ORA.sera;
+    if (new Date().getHours() < sh - 1) opts.push({ label: 'Sera', due_date: M.today(), due_time: pad(sh) + ':' + pad(sm) });
     opts.push({ label: 'Domani', due_date: M.addDays(M.today(), 1), due_time: t.due_time });
     opts.push({ label: 'Lunedì', due_date: nextMonday(), due_time: t.due_time });
     return opts;
@@ -2890,7 +2892,7 @@
   // ── Guida breve ai gesti (primo avvio, poi dalle impostazioni) ─
   const TIPS = [
     { demo: 'r', title: 'Scorri a destra', text: 'Il task è fatto. Se ti sbagli, tocca Annulla nel messaggio in basso.' },
-    { demo: 'l', title: 'Scorri a sinistra', text: 'Lo rimandi: tra un\'ora, stasera, domani o lunedì.' },
+    { demo: 'l', title: 'Scorri a sinistra', text: 'Lo rimandi: tra un\'ora, in serata, domani o lunedì.' },
     { demo: 'hold', title: 'Tieni premuto', text: 'Selezioni più task e li chiudi o sposti insieme. Se invece trascini, lo porti su un giorno o in un\'altra colonna del Kanban.' },
     { demo: 'type', title: 'Scrivi come parli', text: 'Data, ora, #progetto e !priorità li capisce da solo.' },
     { demo: 'cmd', title: 'Barra comandi', text: 'Ctrl+K oppure il tasto in alto: cerchi, crei e sposti i task al volo.' },

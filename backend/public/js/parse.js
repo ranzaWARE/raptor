@@ -27,8 +27,10 @@
   const MESE = `(${MESI.join('|')}|gen|feb|mar|apr|mag|giu|lug|ago|set|sett|ott|nov|dic)\\.?`;
   const monthIndex = (w) => MESI.findIndex((m) => m.startsWith(fold(w).replace('.', '').slice(0, 3)));
 
-  const NUMERI = { un: 1, uno: 1, una: 1, due: 2, tre: 3, quattro: 4, cinque: 5, sei: 6, sette: 7, otto: 8, nove: 9, dieci: 10, undici: 11, dodici: 12, quindici: 15, venti: 20, trenta: 30, quaranta: 40, quarantacinque: 45, novanta: 90 };
+  const NUMERI = { un: 1, uno: 1, una: 1, due: 2, tre: 3, quattro: 4, cinque: 5, sei: 6, sette: 7, otto: 8, nove: 9, dieci: 10, undici: 11, dodici: 12, tredici: 13, quattordici: 14, quindici: 15, sedici: 16, diciassette: 17, diciotto: 18, diciannove: 19, venti: 20, ventuno: 21, ventidue: 22, ventitre: 23, trenta: 30, quaranta: 40, quarantacinque: 45, novanta: 90 };
   const NUM = `(\\d{1,3}|${Object.keys(NUMERI).sort((a, b) => b.length - a.length).join('|')})`;
+  // Ore scritte a parole: «una» e da «due» a «ventitré».
+  const ORE_PAROLE = [...Object.keys(NUMERI).filter((k) => NUMERI[k] < 23 && !/^uno?$/.test(k)), 'ventitr[eéè]'].sort((a, b) => b.length - a.length).join('|');
   const num = (s) => (/^\d+$/.test(s) ? Number(s) : NUMERI[fold(s)]);
   const UNITA = '(minuti|minuto|min|m|ore|ora|h|giorni|giorno|gg|settimane|settimana|sett|mesi|mese|anni|anno)';
   const unitMinutes = (u) => {
@@ -48,8 +50,16 @@
     return { n: 1, unit: unitMinutes(m[i + 5]) };
   };
 
-  const PARTE = '(?:\\s+(?:in\\s+|di\\s+|la\\s+|al\\s+|del\\s+)?(mattina|mattino|pomeriggio|sera|notte))';
-  const PARTE_ORA = { mattina: [9, 0], mattino: [9, 0], pomeriggio: [15, 0], sera: [20, 0], notte: [23, 0] };
+  // Parti del giorno con le ore di Todoist.
+  const PARTI = 'mattina|mattino|mattinata|pomeriggio|sera|serata|notte|nottata';
+  const PARTE_CONN_LIST = 'in|di|la|al|del|nel|nella';
+  const PARTE_CONN = `(?:(?:${PARTE_CONN_LIST})\\s+)?`;
+  // Un gruppo con lo spazio iniziale: la sua lunghezza serve a lasciarla nel titolo.
+  const PARTE = `(\\s+${PARTE_CONN}(?:${PARTI}))`;
+  const TITLE_HEAD = new RegExp(`^(?:[,;:\\-–]\\s*|(?:e|ed|di(?!\\s+(?:${PARTI}))|che)\\s+)+`, 'i');
+  const PARTE_ORA = { mattina: [9, 0], pomeriggio: [12, 0], sera: [19, 0], notte: [22, 0] };
+  const PARTE_CONN_HEAD = new RegExp(`^(?:${PARTE_CONN_LIST})\\s+`);
+  const partOf = (s) => { if (!s) return null; const f = fold(s).trim().replace(PARTE_CONN_HEAD, ''); return { mattino: 'mattina', mattinata: 'mattina', serata: 'sera', nottata: 'notte' }[f] || f; };
   const CONN = `(?:(?:entro|per|fino\\s+a|da|di|il|lo|la|nel|nella)\\s+|l${AP}\\s*){0,2}`;
 
   const OFFSET = `(?:${NUM}\\s*(minuti|minuto|min|m|ore|ora|h|giorni|giorno)|(mezz${AP}|un${AP})\\s*ora|(il|un)\\s+giorno)\\s+prima`;
@@ -69,7 +79,7 @@
       if (!n || n > 999) return null;
       return { repeat: n === 1 ? { day: 'daily', week: 'weekly', month: 'monthly', year: 'yearly' }[unit] : `every:${n}:${unit}` };
     } },
-    { kind: 'repeat', re: rx(`(?:ogni|tutti\\s+i|tutte\\s+le)\\s+(${GIORNI_PL.join('|')}|${GIORNI.join('|')})${PARTE}?`), get: (m) => ({ repeat: 'weekly', weekday: dayIndex(m[1]), allowToday: true, part: m[2] }) },
+    { kind: 'repeat', re: rx(`(?:ogni|tutti\\s+i|tutte\\s+le)\\s+(${GIORNI_PL.join('|')}|${GIORNI.join('|')})${PARTE}?`), get: (m) => ({ repeat: 'weekly', weekday: dayIndex(m[1]), allowToday: true, part: partOf(m[2]), partLen: m[2]?.length }) },
     { kind: 'repeat', re: rx('(?:nei\\s+|tutti\\s+i\\s+)?giorni\\s+feriali|ogni\\s+giorno\\s+feriale|dal\\s+luned[iì]\\s+al\\s+venerd[iì]'), get: () => ({ repeat: 'weekdays' }) },
     { kind: 'repeat', re: rx('ogni\\s+giorno|tutti\\s+i\\s+giorni|giornalmente|quotidianamente|ogni\\s+mattina|ogni\\s+sera'), get: (m) => ({ repeat: 'daily', part: /mattina/i.test(m[0]) ? 'mattina' : /sera/i.test(m[0]) ? 'sera' : null }) },
     { kind: 'repeat', re: rx('ogni\\s+settimana|tutte\\s+le\\s+settimane|settimanalmente'), get: () => ({ repeat: 'weekly' }) },
@@ -95,20 +105,20 @@
     { kind: 'project', re: /(?<![\p{L}\p{N}])#([\p{L}\p{N}_\-.]*[\p{L}\p{N}])/gu, get: (m) => ({ project: m[1] }) },
 
     // ── Date ──
-    { kind: 'date', re: rx(`${CONN}(stamattina|stamani|stasera|stanotte|oggi|domattina|dopodomani|dopo\\s+domani|domani)${PARTE}?(?:\\s+(\\d{1,2})(?:[:.](\\d{2}))?(?![\\d/.:\\-]|\\s*${UNITA}(?![${W}])))?`), get: (m) => {
+    { kind: 'date', re: rx(`${CONN}(oggi|dopodomani|dopo\\s+domani|domani)(?:${PARTE}|\\s+(\\d{1,2})(?:[:.](\\d{2}))?(?![\\d/.:\\-]|\\s*${UNITA}(?![${W}])))?`), get: (m) => {
       const w = fold(m[1]).replace(/\s+/g, '');
       const days = w === 'dopodomani' ? 2 : /^dom/.test(w) ? 1 : 0;
-      const part = { stamattina: 'mattina', stamani: 'mattina', stasera: 'sera', stanotte: 'notte', domattina: 'mattina' }[w] || m[2];
+      const part = partOf(m[2]);
       // «domani 9»: l'ora scritta subito dopo il giorno
       const hour = m[3] !== undefined && Number(m[3]) < 24 && (!m[4] || Number(m[4]) < 60) ? { h: Number(m[3]), min: Number(m[4] || 0) } : null;
-      return { days, part, hour };
+      return { days, part, partLen: m[2]?.length, hour };
     } },
     { kind: 'date', re: rx(`${CONN}(?:(prossim[oa]|quest[oa])\\s+)?${GIORNO}(?:\\s+(\\d{1,2})(?![:.]\\d)(?:°|º)?(?:\\s+${MESE}(?:\\s+(\\d{4}))?)?)?(?:\\s+(prossim[oa]))?${PARTE}?`), get: (m) => {
       // cut: dove inizia il numero
-      if (m[3]) return { day: Number(m[3]), month: m[4] ? monthIndex(m[4]) : null, year: m[5] ? Number(m[5]) : null, part: m[7], wd: dayIndex(m[2]), cut: m.index + m[0].search(/\d/) };
-      return { weekday: dayIndex(m[2]), allowToday: /^quest/i.test(m[1] || ''), nextWeek: /^pross/i.test(m[1] || m[6] || ''), part: m[7] };
+      if (m[3]) return { day: Number(m[3]), month: m[4] ? monthIndex(m[4]) : null, year: m[5] ? Number(m[5]) : null, part: partOf(m[7]), partLen: m[7]?.length, wd: dayIndex(m[2]), cut: m.index + m[0].search(/\d/) };
+      return { weekday: dayIndex(m[2]), allowToday: /^quest/i.test(m[1] || ''), nextWeek: /^pross/i.test(m[1] || m[6] || ''), part: partOf(m[7]), partLen: m[7]?.length };
     } },
-    { kind: 'date', re: rx(`${CONN}(\\d{1,2})(?:°|º)?\\s+(?:di\\s+)?${MESE}(?:\\s+(\\d{4}))?${PARTE}?`), get: (m) => ({ day: Number(m[1]), month: monthIndex(m[2]), year: m[3] ? Number(m[3]) : null, part: m[4] }) },
+    { kind: 'date', re: rx(`${CONN}(\\d{1,2})(?:°|º)?\\s+(?:di\\s+)?${MESE}(?:\\s+(\\d{4}))?${PARTE}?`), get: (m) => ({ day: Number(m[1]), month: monthIndex(m[2]), year: m[3] ? Number(m[3]) : null, part: partOf(m[4]), partLen: m[4]?.length }) },
     { kind: 'date', re: rx(`${CONN}(\\d{1,2})[/-](\\d{1,2})(?:[/-](\\d{2,4}))?|${CONN}(\\d{1,2})\\.(\\d{1,2})\\.(\\d{2,4})`), get: (m) => {
       const y = m[3] || m[6];
       return { day: Number(m[1] || m[4]), month: Number(m[2] || m[5]) - 1, year: y ? (y.length === 2 ? 2000 + Number(y) : Number(y)) : null };
@@ -125,13 +135,26 @@
     } },
 
     // ── Ore ──
-    { kind: 'time', re: rx(`(?:(?:verso|per|entro|dalle|dopo)\\s+)?(?:alle|all${AP}|ore|h)\\s*(\\d{1,2}|una)(?:\\s*[:.]\\s*(\\d{2})|\\s+e\\s+(mezza|mezzo|un\\s+quarto|tre\\s+quarti|\\d{1,2}))?${PARTE}?`), get: (m) => {
-      let h = m[1] === undefined ? 0 : fold(m[1]) === 'una' ? 1 : Number(m[1]);
+    // «alle 18», «alle diciotto e mezza», «dalle 10 alle 12» (conta l'inizio)
+    { kind: 'time', re: (() => {
+      const ORA = `(?:\\d{1,2}|${ORE_PAROLE})`;
+      // Minuti: gruppo «m» per «:30», «me» per «e mezza»; senza nome nella fine dell'intervallo.
+      const MIN = (n) => `(?:\\s*[:.]\\s*(${n ? `?<${n}>` : '?:'}\\d{2})|\\s+e\\s+(${n ? `?<${n}e>` : '?:'}mezza|mezzo|un\\s+quarto|tre\\s+quarti|\\d{1,2}))?`;
+      // L'intervallo solo dopo «dalle».
+      const DAL = `(?<=(?<![${W}])dal(?:le|l${AP})\\s*${ORA}${MIN()})`;
+      return rx(`(?<intro>alle|all${AP}|ore|h|dalle|dall${AP})\\s*(?<h>${ORA})(?!\\s*${UNITA}(?![${W}]))${MIN('m')}(?:${DAL}(?:\\s+alle\\s+|\\s*-\\s*)(?<h2>${ORA})${MIN()})?`);
+    })(), get: (m) => {
+      const g = m.groups;
+      // Ore in lettere solo dopo «alle» e «dalle»: «2 ore tre volte» resta testo.
+      if (!/^\d+$/.test(g.h) && /^(ore|h)$/i.test(g.intro)) return null;
+      if (g.h2 && num(g.h2) > 23) return null; // «dalle 10 alle 25»: resta testo
       let min = 0;
-      if (m[2]) min = Number(m[2]);
-      else if (m[3]) { const f = fold(m[3]); min = /^mezz/.test(f) ? 30 : f === 'un quarto' ? 15 : f === 'tre quarti' ? 45 : Number(f); }
-      return { h, min, part: m[4] };
+      if (g.m) min = Number(g.m);
+      else if (g.me) { const f = fold(g.me); min = /^mezz/.test(f) ? 30 : f === 'un quarto' ? 15 : f === 'tre quarti' ? 45 : Number(f); }
+      return { h: num(g.h), min };
     } },
+    // «nel pomeriggio», «in serata» (niente «di»: «turno di notte» resta testo): senza giorno vale oggi, o domani se già passata.
+    { kind: 'part', re: rx(`(?:nel|nella|in|al)\\s+(${PARTI})`), get: (m) => ({ part: partOf(m[1]) }) },
     { kind: 'time', re: rx('(\\d{1,2}):(\\d{2})'), get: (m) => ({ h: Number(m[1]), min: Number(m[2]) }) },
     { kind: 'time', re: rx('(?:(?:a|verso|per)\\s+)?(mezzogiorno|mezzanotte)'), get: (m) => (fold(m[1]) === 'mezzogiorno' ? { h: 12, min: 0 } : { h: 23, min: 59 }) },
   ];
@@ -263,15 +286,17 @@
       if (R.part && !part) part = R.part;
     }
 
-    const T = first.time?.v || first.date?.v.hour;
-    if (T && !time) {
-      let h = T.h;
-      const p = T.part || part;
-      if (p === 'pomeriggio' || p === 'sera') { if (h < 12) h += 12; }
-      else if (p === 'notte') { if (h >= 7 && h < 12) h += 12; }
-      if (h > 23 || T.min > 59) { if (first.time) delete first.time; }
-      else time = [h, T.min];
-    }
+    let T = first.time?.v || first.date?.v.hour;
+    // «alle 25»: resta testo
+    if (T && (T.h > 23 || T.min > 59)) { delete first.time; T = null; }
+    // Orologio a 24 ore: con un'ora scritta la parte del giorno non conta e resta nel titolo.
+    // Eccezione come Todoist: «ogni sera alle 9» = ogni giorno alle 9 (la parte resta nella ripetizione).
+    if (T) {
+      for (const k of ['date', 'repeat']) if (first[k]?.v.partLen) first[k].end -= first[k].v.partLen;
+      delete first.part;
+      part = null;
+      if (!time) time = [T.h, T.min];
+    } else if (first.part && !part) part = first.part.v.part;
     if (!time && part) time = PARTE_ORA[fold(part)];
 
     // Un'ora senza giorno: oggi se non è passata, altrimenti domani.
@@ -319,17 +344,18 @@
       priority: () => 'Priorità ' + ['', 'alta', 'media', 'bassa'][out.priority],
       place: () => (out.place.on === 'leave' ? 'Uscendo da ' : 'Arrivando a ') + out.place.name + (out.place.lat == null ? ' (da impostare)' : ''),
       remind: () => (out.remind === 'alarm' ? 'Sveglia' : 'Notifica') + ' ' + OFFSET_LABEL(out.remind_offset),
+      part: () => label.time(),
       offset: () => (first.remind ? OFFSET_LABEL(out.remind_offset) : 'Notifica ' + OFFSET_LABEL(out.remind_offset)),
       project: () => (out.project_id ? out.project_name : `Nuovo progetto «${out.project_name.charAt(0).toUpperCase() + out.project_name.slice(1)}»`),
     };
     // Già passata: la chip si colora come i task scaduti.
     const due = date && new Date(date.getFullYear(), date.getMonth(), date.getDate(), ...(time || [23, 59]));
     const past = due && due < now;
-    for (const k of ['date', 'time', 'repeat', 'priority', 'place', 'remind', 'offset', 'project']) {
+    for (const k of ['date', 'time', 'part', 'repeat', 'priority', 'place', 'remind', 'offset', 'project']) {
       const f = first[k];
       if (!f) continue;
       const tok = { kind: k, start: f.start, end: f.end, text: text.slice(f.start, f.end), label: label[k]() };
-      if (past && (k === 'date' || k === 'time')) tok.past = true;
+      if (past && (k === 'date' || k === 'time' || k === 'part')) tok.past = true;
       out.tokens.push(tok);
     }
     out.tokens.sort((a, b) => a.start - b.start);
@@ -342,7 +368,7 @@
     t = t.replace(/\s+/g, ' ').trim();
     if (out.tokens.length) {
       t = t.replace(/\s+([,.;:!?])/g, '$1').replace(/([,;:])(?=[,;:])/g, '');
-      t = t.replace(/^(?:[,;:\-–]\s*|(?:e|ed|di|che)\s+)+/i, '').replace(/(?:\s*[,;:\-–]|\s+(?:e|ed|di|da|a|il|la|per|entro|alle|con|che))+$/i, '').trim();
+      t = t.replace(TITLE_HEAD, '').replace(/(?:\s*[,;:\-–]|\s+(?:e|ed|di|da|a|il|la|per|entro|alle|con|che))+$/i, '').trim();
       if (t) t = t.charAt(0).toUpperCase() + t.slice(1);
     }
     // Solo istruzioni: sveglie e promemoria hanno un titolo, il resto resta vuoto (non si crea).
@@ -351,5 +377,5 @@
     return out;
   }
 
-  return { parse, OFFSET_LABEL };
+  return { parse, OFFSET_LABEL, PARTE_ORA };
 });

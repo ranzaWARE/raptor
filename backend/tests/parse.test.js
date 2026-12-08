@@ -23,10 +23,12 @@ test('la data esce dal titolo', () => {
 });
 
 test('parti del giorno', () => {
-  check('stasera palestra', { title: 'Palestra', due_date: '2026-12-05', due_time: '20:00' });
-  check('domani sera alle 9 cena', { title: 'Cena', due_date: '2026-12-06', due_time: '21:00' });
+  check('oggi sera palestra', { title: 'Palestra', due_date: '2026-12-05', due_time: '19:00' });
+  check('domani sera alle 21 cena', { title: 'Sera cena', due_date: '2026-12-06', due_time: '21:00' });
   check('giovedì mattina call', { title: 'Call', due_date: '2026-12-10', due_time: '09:00' });
-  check('domattina banca', { title: 'Banca', due_date: '2026-12-06', due_time: '09:00' });
+  check('domani mattina banca', { title: 'Banca', due_date: '2026-12-06', due_time: '09:00' });
+  // Come Todoist: niente «stasera», «domattina» e simili.
+  for (const t of ['stasera palestra', 'domattina banca', 'stamattina corsa', 'stamani spesa', 'stanotte backup']) check(t, { title: t, due_date: null, due_time: null });
 });
 
 test('giorni della settimana', () => {
@@ -130,10 +132,26 @@ test('luogo: quando arrivo / quando esco', () => {
 const now8 = new Date(2026, 11, 8, 10, 0);
 const p8 = (text, extra = {}) => parse(text, { now: now8, projects, ...extra });
 
-test('ore letterali: niente +12', () => {
+test('orologio a 24 ore: niente +12', () => {
   assert.deepEqual([p8('alle 6 palestra').due_date, p8('alle 6 palestra').due_time], ['2026-12-09', '06:00']);
-  assert.equal(p8('alle 6 di sera palestra').due_time, '18:00');
+  // La parte del giorno non cambia un'ora scritta: resta nel titolo.
+  const r = p8('alle 6 di sera palestra');
+  assert.deepEqual([r.due_time, r.title], ['06:00', 'Di sera palestra']);
+  assert.deepEqual([p8('domani sera alle 9 cena').due_time, p8('domani sera alle 9 cena').title], ['09:00', 'Sera cena']);
   assert.equal(p8('alle 18 palestra').due_time, '18:00');
+  const c = (text, want) => { const r = p8(text); assert.deepEqual([r.due_date, r.due_time, r.repeat, r.title], want, text); };
+  c('lunedì sera alle 9 cena', ['2026-12-14', '09:00', 'none', 'Sera cena']);
+  c('15 dicembre sera alle 9 cena', ['2026-12-15', '09:00', 'none', 'Sera cena']);
+  c('ogni lunedì sera alle 9 cena', ['2026-12-14', '09:00', 'weekly', 'Sera cena']);
+  c('tutti i giorni alle 9 di sera cena', ['2026-12-09', '09:00', 'daily', 'Di sera cena']);
+  // Come Todoist: «ogni sera alle 9» è ogni giorno alle 9.
+  c('ogni sera alle 9 cena', ['2026-12-09', '09:00', 'daily', 'Cena']);
+  c('ogni mattina alle 7 corsa', ['2026-12-09', '07:00', 'daily', 'Corsa']);
+  c('ogni sera cena', ['2026-12-08', '19:00', 'daily', 'Cena']);
+  // Un'ora impossibile resta testo e la parte del giorno vale ancora.
+  c('domani sera alle 25 cena', ['2026-12-09', '19:00', 'none', 'Alle 25 cena']);
+  c('ogni lunedì sera alle 25', ['2026-12-14', '19:00', 'weekly', 'Alle 25']);
+  c('domani nel pomeriggio alle 9:75', ['2026-12-09', '12:00', 'none', 'Alle 9:75']);
 });
 
 test('«prossimo»: il giorno della settimana dopo', () => {
@@ -173,4 +191,43 @@ test('solo data e ora: titolo vuoto, sveglie e promemoria no', () => {
   assert.equal(p8('venerdì alle 18').title, '');
   assert.equal(p8('svegliami domani alle 6').title, 'Sveglia');
   assert.equal(p8('ricordami domani alle 9').title, 'Promemoria');
+});
+
+// Issue #18: ore parlate, come Todoist (pomeriggio 12, sera 19, notte 22).
+test('ore parlate (#18)', () => {
+  const c = (text, want) => {
+    const r = p8(text);
+    assert.deepEqual([r.due_date, r.due_time, r.title], want, `«${text}»`);
+    return r;
+  };
+  c('alle diciotto chiama', ['2026-12-08', '18:00', 'Chiama']);
+  c('alle ventitré chiama', ['2026-12-08', '23:00', 'Chiama']);
+  c("all'una pranzo", ['2026-12-09', '01:00', 'Pranzo']);
+  c('alle tre e mezza dentista', ['2026-12-09', '03:30', 'Dentista']);
+  c('dalle 11-12 riunione', ['2026-12-08', '11:00', 'Riunione']);
+  c('dalle 11:30-12:30 riunione', ['2026-12-08', '11:30', 'Riunione']);
+  c('dalle undici alle dodici riunione', ['2026-12-08', '11:00', 'Riunione']);
+  const r = c('dalle 11 alle 12 riunione', ['2026-12-08', '11:00', 'Riunione']);
+  assert.deepEqual(r.tokens.map((t) => [t.kind, t.text]), [['time', 'dalle 11 alle 12']]);
+  const p = c('nel pomeriggio call', ['2026-12-08', '12:00', 'Call']);
+  assert.deepEqual(p.tokens.map((t) => [t.kind, t.label]), [['part', 'Oggi 12:00']]);
+  c('in serata chiama', ['2026-12-08', '19:00', 'Chiama']);
+  c('in mattinata banca', ['2026-12-09', '09:00', 'Banca']);
+  c('domani nel pomeriggio call', ['2026-12-09', '12:00', 'Call']);
+  c('alle 9 in serata cena', ['2026-12-09', '09:00', 'In serata cena']);
+  c('alle 21 di Sera cena', ['2026-12-08', '21:00', 'Di Sera cena']);
+  c('tra diciotto minuti pausa', ['2026-12-08', '10:18', 'Pausa']);
+  c('alle 9 mandare mail', ['2026-12-09', '09:00', 'Mandare mail']);
+  c('alle 10 e 11 call', ['2026-12-08', '10:11', 'Call']);
+  c("entro l'11 bollette", ['2026-12-11', null, 'Bollette']);
+  c('entro alle 17 mail', ['2026-12-08', '17:00', 'Entro mail']);
+  c('dalle 21 alle 23 film', ['2026-12-08', '21:00', 'Film']);
+  c('dalle 9 alle 11 di sera film', ['2026-12-09', '09:00', 'Di sera film']);
+  c('dalle 10 alle 25 x', [null, null, 'dalle 10 alle 25 x']);
+  const d = c('domani call nel pomeriggio', ['2026-12-09', '12:00', 'Call']);
+  assert.deepEqual(d.tokens.map((t) => t.label), ['Domani', '12:00']);
+  // Forme che Todoist non ha: l'ora resta nel titolo.
+  c('domani verso le 18 call', ['2026-12-09', null, 'Verso le 18 call']);
+  c('domani tra le 10 e le 11 call', ['2026-12-09', null, 'Tra le 10 e le 11 call']);
+  for (const t of ['mandare mail a Mario entro le 17', 'dopo pranzo call', 'a fine giornata report', 'leggere le 18 pagine', 'scegliere tra le due opzioni', 'turno di notte', 'ventitre euro', 'allenamento 2 ore tre volte a settimana', "pausa alle un'ora", 'riunione tra Mario e Luca']) c(t, [null, null, t]);
 });
