@@ -149,6 +149,8 @@ test('giorno della settimana che non combacia: resta nel titolo', () => {
   assert.deepEqual([r.title, r.due_date], ['Lunedì dentista', '2026-12-15']);
   const t = p8('martedì 15 dicembre dentista');
   assert.deepEqual([t.title, t.due_date], ['Dentista', '2026-12-15']);
+  const k = p8('lunedì 15 dicembre dentista', { ignore: [r.tokens[0].text] });
+  assert.deepEqual([k.title, k.due_date], ['lunedì 15 dicembre dentista', null]);
 });
 
 test('tenere nel titolo salta solo un\'occorrenza', () => {

@@ -984,7 +984,7 @@
     $('#qAdd').disabled = !!r && !r.title;
     box.hidden = !r || (!r.tokens.length && !kind);
     if (box.hidden) { box.innerHTML = ''; return; }
-    box.innerHTML = (kind ? `<span class="pchip k-kind">${ic(kind[1].toLowerCase() === 'sveglia' ? 'alarm' : 'cal')}${kind[1].toLowerCase() === 'sveglia' ? 'Nuova sveglia' : 'Nuovo evento'}</span>` : '') + r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}${t.past ? ' is-past' : ''}" data-qkeep="${esc(t.text)}" aria-label="${esc(t.label)}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('') +
+    box.innerHTML = (kind ? `<span class="pchip k-kind">${ic(kind[1].toLowerCase() === 'sveglia' ? 'alarm' : 'cal')}${kind[1].toLowerCase() === 'sveglia' ? 'Nuova sveglia' : 'Nuovo evento'}</span>` : '') + r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}${t.past ? ' is-past' : ''}" data-qkeep="${esc(t.text)}" aria-label="${esc(t.label)}${t.past ? ', già passata' : ''}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('') +
       `<span class="ptitle">${esc(r.title)}</span>`;
   }
   function quickSave() {
@@ -992,7 +992,7 @@
     if (!text) return openTask(null, composeDefaults());
     if (quickOther(text)) return;
     const r = qParse();
-    if (!r.title) return $('#quick').focus();
+    if (!r.title) { paintQuick(); return $('#quick').focus(); }
     const d = composeDefaults();
     let project_id = r.project_id || d.project_id || null;
     if (!r.project_id && r.project_name) {
@@ -1707,7 +1707,7 @@
     const box = $('#fParsed');
     box.hidden = !parsed;
     box.innerHTML = parsed
-      ? r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}${t.past ? ' is-past' : ''}" data-keep="${esc(t.text)}" aria-label="${esc(t.label)}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('') +
+      ? r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}${t.past ? ' is-past' : ''}" data-keep="${esc(t.text)}" aria-label="${esc(t.label)}${t.past ? ', già passata' : ''}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('') +
         `<p class="ptitle">Titolo: <b>${esc(r.title)}</b></p>`
       : '';
     const set = (k, el, v) => { if (!byHand.has(k)) el.value = v; };

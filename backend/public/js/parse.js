@@ -104,7 +104,7 @@
       return { days, part, hour };
     } },
     { kind: 'date', re: rx(`${CONN}(?:(prossim[oa]|quest[oa])\\s+)?${GIORNO}(?:\\s+(\\d{1,2})(?![:.]\\d)(?:°|º)?(?:\\s+${MESE}(?:\\s+(\\d{4}))?)?)?(?:\\s+(prossim[oa]))?${PARTE}?`), get: (m) => {
-      // cut: dove inizia il numero, se il giorno della settimana non combacia resta nel titolo
+      // cut: dove inizia il numero
       if (m[3]) return { day: Number(m[3]), month: m[4] ? monthIndex(m[4]) : null, year: m[5] ? Number(m[5]) : null, part: m[7], wd: dayIndex(m[2]), cut: m.index + m[0].search(/\d/) };
       return { weekday: dayIndex(m[2]), allowToday: /^quest/i.test(m[1] || ''), nextWeek: /^pross/i.test(m[1] || m[6] || ''), part: m[7] };
     } },
@@ -171,42 +171,6 @@
     const shield = quoted(text);
     const inShield = (a, b) => shield.some(([s, e]) => a < e && b > s);
 
-    // Tutte le corrispondenze; poi vince la più lunga che parte prima.
-    const found = [];
-    RULES.forEach((r, order) => {
-      r.re.lastIndex = 0;
-      let m;
-      while ((m = r.re.exec(text))) {
-        if (m[0].trim() === '') { r.re.lastIndex++; continue; }
-        // Spazi iniziali e finali non fanno parte del pezzo riconosciuto.
-        const lead = m[0].length - m[0].trimStart().length;
-        const start = m.index + lead;
-        const end = m.index + m[0].trimEnd().length;
-        if (inShield(start, end)) continue;
-        const v = r.get(m);
-        if (v) found.push({ kind: r.kind, start, end, v, order });
-      }
-    });
-    found.sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start) || a.order - b.order);
-    const skipped = new Set();
-    const taken = [];
-    const first = {};
-    for (const f of found) {
-      if (taken.some((t) => f.start < t.end && f.end > t.start)) continue;
-      const span = f.start + ':' + f.end;
-      if (skipped.has(span)) continue;
-      const key = fold(text.slice(f.start, f.end));
-      if (ignore.get(key)) { ignore.set(key, ignore.get(key) - 1); skipped.add(span); continue; }
-      // Un'«ogni lunedì» conta come ripetizione e data: niente seconda data.
-      const k = f.kind;
-      if (first[k]) continue;
-      if (k === 'project' && !findProject(f.v.project, projects) && !opts.newProjects) continue;
-      first[k] = f;
-      taken.push(f);
-    }
-
-    const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, repeat: 'none', priority: 0, place: null, remind: 'none', remind_offset: 0, tokens: [] };
-    let date = null; let time = null; let part = null;
     const today = at(now, 0);
 
     const nextWeekday = (wd, allowToday) => {
@@ -227,15 +191,54 @@
       return d.getMonth() === month ? d : null;
     };
 
+    // Tutte le corrispondenze; poi vince la più lunga che parte prima.
+    const found = [];
+    RULES.forEach((r, order) => {
+      r.re.lastIndex = 0;
+      let m;
+      while ((m = r.re.exec(text))) {
+        if (m[0].trim() === '') { r.re.lastIndex++; continue; }
+        // Spazi iniziali e finali non fanno parte del pezzo riconosciuto.
+        const lead = m[0].length - m[0].trimStart().length;
+        const start = m.index + lead;
+        const end = m.index + m[0].trimEnd().length;
+        if (inShield(start, end)) continue;
+        const v = r.get(m);
+        if (v) found.push({ kind: r.kind, start, end, v, order });
+      }
+    });
+    // Giorno della settimana che non combacia con la data: resta nel titolo.
+    for (const f of found) {
+      if (f.v.wd === undefined) continue;
+      const d = fromDayMonth(f.v.day, f.v.month, f.v.year);
+      if (d && d.getDay() !== f.v.wd) f.start = f.v.cut;
+    }
+    found.sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start) || a.order - b.order);
+    const skipped = new Set();
+    const taken = [];
+    const first = {};
+    for (const f of found) {
+      if (taken.some((t) => f.start < t.end && f.end > t.start)) continue;
+      const span = f.start + ':' + f.end;
+      if (skipped.has(span)) continue;
+      const key = fold(text.slice(f.start, f.end));
+      if (ignore.get(key)) { ignore.set(key, ignore.get(key) - 1); skipped.add(span); continue; }
+      // Un'«ogni lunedì» conta come ripetizione e data: niente seconda data.
+      const k = f.kind;
+      if (first[k]) continue;
+      if (k === 'project' && !findProject(f.v.project, projects) && !opts.newProjects) continue;
+      first[k] = f;
+      taken.push(f);
+    }
+
+    const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, repeat: 'none', priority: 0, place: null, remind: 'none', remind_offset: 0, tokens: [] };
+    let date = null; let time = null; let part = null;
     const D = first.date?.v;
     if (D) {
       if (D.days !== undefined) date = at(now, D.days);
       else if (D.nextWeek) date = at(nextMonday(), (D.weekday + 6) % 7); // «venerdì prossimo»: quello della settimana dopo
       else if (D.weekday !== undefined) date = nextWeekday(D.weekday, D.allowToday);
-      else if (D.day !== undefined) {
-        date = fromDayMonth(D.day, D.month, D.year);
-        if (date && D.wd !== undefined && date.getDay() !== D.wd) first.date.start = D.cut;
-      }
+      else if (D.day !== undefined) date = fromDayMonth(D.day, D.month, D.year);
       else if (D.rel) {
         if (typeof D.rel.unit === 'number' && D.rel.unit < 1440) {
           const t = new Date(now.getTime() + D.rel.n * D.rel.unit * 60000);
