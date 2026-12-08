@@ -559,6 +559,7 @@ const dueReminders = (now) => db.prepare(`SELECT * FROM tasks WHERE remind_at IS
 const markReminded = (id, at) => db.prepare('UPDATE tasks SET reminded_at = ? WHERE id = ?').run(at, id);
 
 // Per le notifiche push dei promemoria degli eventi (push.js).
+const userAlarms = (userId) => db.prepare('SELECT * FROM alarms WHERE user_id = ? AND deleted = 0').all(userId).map(stripUser);
 const liveEventsWithReminders = () => db.prepare("SELECT * FROM events WHERE deleted = 0 AND remind != 'none'").all();
 
 // ── Allegati ─────────────────────────────────────────────────
@@ -602,7 +603,7 @@ module.exports = {
   hashPassword, checkPassword, countUsers, getUser, getUserByUsername, listUsers, createUser, setPassword, setUserActive, touchLogin,
   createDevice, deviceByToken, listDevices, deleteDevice,
   createCalendarToken, hasCalendarToken, deleteCalendarToken, userByCalendarToken, liveRows,
-  cleanTask, cleanEvent, cleanAlarm, applyChanges, liveEventsWithReminders, changesSince, currentRev, getTask, childrenOf, patchTask, dueReminders, markReminded,
+  cleanTask, cleanEvent, cleanAlarm, applyChanges, liveEventsWithReminders, userAlarms, changesSince, currentRev, getTask, childrenOf, patchTask, dueReminders, markReminded,
   savePushSub, pushSubsFor, deletePushSub,
   canAccessTask, canAccessProject, projectAudience, shareProject, unshareProject, projectOwner, projectMembers, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, attachPath,
 };

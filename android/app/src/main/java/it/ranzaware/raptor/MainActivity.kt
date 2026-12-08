@@ -323,6 +323,10 @@ class Bridge(activity: MainActivity) {
     @JavascriptInterface
     fun takeActions(): String = Reminders.takeActions(ctx)
 
+    /** Server collegato: serve per scaricare le sveglie ad app chiusa. */
+    @JavascriptInterface
+    fun setSyncServer(json: String) = AlarmSync.setServer(ctx, json)
+
     @JavascriptInterface
     fun status(): String = ref.get()?.permissionStatus()?.toString() ?: "{}"
 

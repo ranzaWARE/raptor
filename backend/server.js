@@ -214,6 +214,9 @@ app.post('/api/sync', requireAuth, (req, res) => {
   res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since) });
 });
 
+// Sveglie per l'app Android, che le scarica da sola ad app chiusa.
+app.get('/api/alarms', requireAuth, (req, res) => res.json({ alarms: db.userAlarms(req.user.id) }));
+
 // ── Task via email ───────────────────────────────────────────
 const mail = require('./mail');
 app.get('/api/mail', requireAuth, (req, res) => {

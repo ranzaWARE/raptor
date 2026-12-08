@@ -50,6 +50,7 @@ class ActionReceiver : BroadcastReceiver() {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         Reminders.rescheduleAll(ctx)
+        AlarmSync.now(ctx)
         Places.registerAll(ctx)
         Widget.updateAll(ctx)
     }

@@ -583,3 +583,13 @@ test('push e ICS: eventi sì, sveglie no (solo telefono)', async () => {
   assert.match(txt, /LOCATION:Teams/);
   assert.match(txt, /BEGIN:VALARM/);
 });
+
+test('sveglie per l\'app: elenco con il token, solo le proprie', async () => {
+  const c = asUser('marco');
+  await c('/api/sync', { body: { since: 0, alarms: [{ id: 'app-alarm-1', time: '06:30', days: '12345', updated_at: Date.now() }] } });
+  let r = await c('/api/alarms');
+  assert.ok(r.json.alarms.some((a) => a.id === 'app-alarm-1' && a.days === '12345'));
+  r = await asUser('ospite')('/api/alarms');
+  assert.ok(!r.json.alarms.some((a) => a.id === 'app-alarm-1'));
+  assert.equal((await client()('/api/alarms')).status, 401);
+});
