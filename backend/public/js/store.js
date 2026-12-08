@@ -38,6 +38,7 @@
   function setServer(cfg) {
     if (cfg) localStorage.setItem(SERVER_KEY, JSON.stringify(cfg));
     else localStorage.removeItem(SERVER_KEY);
+    tellNativeServer();
     // Cambiando server si riparte da zero col pull, tenendo i task locali
     // come modifiche da inviare.
     data.since = 0;
@@ -339,7 +340,15 @@
     return [when, e.location].filter(Boolean).join(' · ');
   }
 
+  // L'app scarica le sveglie dal server anche quando l'interfaccia è chiusa.
+  function tellNativeServer() {
+    if (!native?.setSyncServer) return;
+    const s = server();
+    try { native.setSyncServer(JSON.stringify(s && s.token ? { url: s.url, token: s.token } : null)); } catch (e) { console.warn('setSyncServer', e); }
+  }
+
   function start() {
+    tellNativeServer();
     takeNativeActions();
     scheduleNative();
     if (hasServer()) sync();
