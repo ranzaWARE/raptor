@@ -1746,7 +1746,9 @@
   function snoozeOptions(t) {
     const d = new Date(Date.now() + 3600000);
     const opts = [{ label: '+1 ora', due_date: M.ymd(d), due_time: pad(d.getHours()) + ':' + pad(d.getMinutes()) }];
-    if (new Date().getHours() < 18) opts.push({ label: 'Sera', due_date: M.today(), due_time: '19:00' });
+    // L'ora della sera è quella del parser.
+    const [sh, sm] = RaptorParse.PARTE_ORA.sera;
+    if (new Date().getHours() < sh - 1) opts.push({ label: 'Sera', due_date: M.today(), due_time: pad(sh) + ':' + pad(sm) });
     opts.push({ label: 'Domani', due_date: M.addDays(M.today(), 1), due_time: t.due_time });
     opts.push({ label: 'Lunedì', due_date: nextMonday(), due_time: t.due_time });
     return opts;

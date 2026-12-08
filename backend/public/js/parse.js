@@ -377,5 +377,5 @@
     return out;
   }
 
-  return { parse, OFFSET_LABEL };
+  return { parse, OFFSET_LABEL, PARTE_ORA };
 });
