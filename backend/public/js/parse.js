@@ -100,12 +100,13 @@
       const days = w === 'dopodomani' ? 2 : /^dom/.test(w) ? 1 : 0;
       const part = { stamattina: 'mattina', stamani: 'mattina', stasera: 'sera', stanotte: 'notte', domattina: 'mattina' }[w] || m[2];
       // «domani 9»: l'ora scritta subito dopo il giorno
-      const hour = m[3] !== undefined && Number(m[3]) < 24 && (!m[4] || Number(m[4]) < 60) ? { h: Number(m[3]), min: Number(m[4] || 0), loose: !m[4] && !/^0/.test(m[3]) } : null;
+      const hour = m[3] !== undefined && Number(m[3]) < 24 && (!m[4] || Number(m[4]) < 60) ? { h: Number(m[3]), min: Number(m[4] || 0) } : null;
       return { days, part, hour };
     } },
     { kind: 'date', re: rx(`${CONN}(?:(prossim[oa]|quest[oa])\\s+)?${GIORNO}(?:\\s+(\\d{1,2})(?![:.]\\d)(?:°|º)?(?:\\s+${MESE}(?:\\s+(\\d{4}))?)?)?(?:\\s+(prossim[oa]))?${PARTE}?`), get: (m) => {
-      if (m[3]) return { day: Number(m[3]), month: m[4] ? monthIndex(m[4]) : null, year: m[5] ? Number(m[5]) : null, part: m[7] };
-      return { weekday: dayIndex(m[2]), allowToday: /^quest/i.test(m[1] || ''), part: m[7] };
+      // cut: dove inizia il numero, se il giorno della settimana non combacia resta nel titolo
+      if (m[3]) return { day: Number(m[3]), month: m[4] ? monthIndex(m[4]) : null, year: m[5] ? Number(m[5]) : null, part: m[7], wd: dayIndex(m[2]), cut: m.index + m[0].search(/\d/) };
+      return { weekday: dayIndex(m[2]), allowToday: /^quest/i.test(m[1] || ''), nextWeek: /^pross/i.test(m[1] || m[6] || ''), part: m[7] };
     } },
     { kind: 'date', re: rx(`${CONN}(\\d{1,2})(?:°|º)?\\s+(?:di\\s+)?${MESE}(?:\\s+(\\d{4}))?${PARTE}?`), get: (m) => ({ day: Number(m[1]), month: monthIndex(m[2]), year: m[3] ? Number(m[3]) : null, part: m[4] }) },
     { kind: 'date', re: rx(`${CONN}(\\d{1,2})[/-](\\d{1,2})(?:[/-](\\d{2,4}))?|${CONN}(\\d{1,2})\\.(\\d{1,2})\\.(\\d{2,4})`), get: (m) => {
@@ -129,10 +130,10 @@
       let min = 0;
       if (m[2]) min = Number(m[2]);
       else if (m[3]) { const f = fold(m[3]); min = /^mezz/.test(f) ? 30 : f === 'un quarto' ? 15 : f === 'tre quarti' ? 45 : Number(f); }
-      return { h, min, part: m[4], loose: !m[2] && !/^0/.test(m[1]) };
+      return { h, min, part: m[4] };
     } },
-    { kind: 'time', re: rx('(\\d{1,2}):(\\d{2})'), get: (m) => ({ h: Number(m[1]), min: Number(m[2]), loose: false }) },
-    { kind: 'time', re: rx('(?:(?:a|verso|per)\\s+)?(mezzogiorno|mezzanotte)'), get: (m) => (fold(m[1]) === 'mezzogiorno' ? { h: 12, min: 0, loose: false } : { h: 23, min: 59, loose: false }) },
+    { kind: 'time', re: rx('(\\d{1,2}):(\\d{2})'), get: (m) => ({ h: Number(m[1]), min: Number(m[2]) }) },
+    { kind: 'time', re: rx('(?:(?:a|verso|per)\\s+)?(mezzogiorno|mezzanotte)'), get: (m) => (fold(m[1]) === 'mezzogiorno' ? { h: 12, min: 0 } : { h: 23, min: 59 }) },
   ];
 
   // Parti tra virgolette: non si toccano.
@@ -159,12 +160,14 @@
   /**
    * text: quello che ha scritto la persona.
    * opts.now: Date di riferimento; opts.projects: [{id, name}];
-   * opts.ignore: testi riconosciuti che la persona vuole tenere nel titolo.
+   * opts.ignore: testi riconosciuti che la persona vuole tenere nel titolo;
+   *   ogni voce salta un'occorrenza, dalla prima («domani spesa domani»).
    */
   function parse(text, opts = {}) {
     const now = opts.now ? new Date(opts.now) : new Date();
     const projects = opts.projects || [];
-    const ignore = new Set((opts.ignore || []).map((s) => fold(s.trim())));
+    const ignore = new Map();
+    for (const s of opts.ignore || []) { const k = fold(s.trim()); ignore.set(k, (ignore.get(k) || 0) + 1); }
     const shield = quoted(text);
     const inShield = (a, b) => shield.some(([s, e]) => a < e && b > s);
 
@@ -179,16 +182,21 @@
         const lead = m[0].length - m[0].trimStart().length;
         const start = m.index + lead;
         const end = m.index + m[0].trimEnd().length;
-        if (inShield(start, end) || ignore.has(fold(text.slice(start, end)))) continue;
+        if (inShield(start, end)) continue;
         const v = r.get(m);
         if (v) found.push({ kind: r.kind, start, end, v, order });
       }
     });
     found.sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start) || a.order - b.order);
+    const skipped = new Set();
     const taken = [];
     const first = {};
     for (const f of found) {
       if (taken.some((t) => f.start < t.end && f.end > t.start)) continue;
+      const span = f.start + ':' + f.end;
+      if (skipped.has(span)) continue;
+      const key = fold(text.slice(f.start, f.end));
+      if (ignore.get(key)) { ignore.set(key, ignore.get(key) - 1); skipped.add(span); continue; }
       // Un'«ogni lunedì» conta come ripetizione e data: niente seconda data.
       const k = f.kind;
       if (first[k]) continue;
@@ -206,6 +214,7 @@
       if (d === 0 && !allowToday) d = 7;
       return at(now, d);
     };
+    const nextMonday = () => at(now, ((8 - now.getDay()) % 7) || 7);
     const fromDayMonth = (day, month, year) => {
       if (month === null) {
         let d = new Date(now.getFullYear(), now.getMonth(), day);
@@ -221,8 +230,12 @@
     const D = first.date?.v;
     if (D) {
       if (D.days !== undefined) date = at(now, D.days);
+      else if (D.nextWeek) date = at(nextMonday(), (D.weekday + 6) % 7); // «venerdì prossimo»: quello della settimana dopo
       else if (D.weekday !== undefined) date = nextWeekday(D.weekday, D.allowToday);
-      else if (D.day !== undefined) date = fromDayMonth(D.day, D.month, D.year);
+      else if (D.day !== undefined) {
+        date = fromDayMonth(D.day, D.month, D.year);
+        if (date && D.wd !== undefined && date.getDay() !== D.wd) first.date.start = D.cut;
+      }
       else if (D.rel) {
         if (typeof D.rel.unit === 'number' && D.rel.unit < 1440) {
           const t = new Date(now.getTime() + D.rel.n * D.rel.unit * 60000);
@@ -231,7 +244,7 @@
         } else if (D.rel.unit === 'mese') { date = at(now, 0); date.setMonth(date.getMonth() + D.rel.n); }
         else if (D.rel.unit === 'anno') { date = at(now, 0); date.setFullYear(date.getFullYear() + D.rel.n); }
         else date = at(now, D.rel.n * D.rel.unit / 1440);
-      } else if (D.next === 'settimana') date = at(now, ((8 - now.getDay()) % 7) || 7);
+      } else if (D.next === 'settimana') date = nextMonday();
       else if (D.next === 'mese') date = new Date(now.getFullYear(), now.getMonth() + 1, 1);
       else if (D.next === 'anno') date = new Date(now.getFullYear() + 1, 0, 1);
       else if (D.weekend) date = now.getDay() === 6 || now.getDay() === 0 ? today : nextWeekday(6, true);
@@ -253,7 +266,6 @@
       const p = T.part || part;
       if (p === 'pomeriggio' || p === 'sera') { if (h < 12) h += 12; }
       else if (p === 'notte') { if (h >= 7 && h < 12) h += 12; }
-      else if (!p && T.loose && h >= 1 && h <= 6 && first.remind?.v.remind !== 'alarm') h += 12; // «alle 3» = 15:00, ma «svegliami alle 6» = 06:00
       if (h > 23 || T.min > 59) { if (first.time) delete first.time; }
       else time = [h, T.min];
     }
@@ -307,9 +319,15 @@
       offset: () => (first.remind ? OFFSET_LABEL(out.remind_offset) : 'Notifica ' + OFFSET_LABEL(out.remind_offset)),
       project: () => (out.project_id ? out.project_name : `Nuovo progetto «${out.project_name.charAt(0).toUpperCase() + out.project_name.slice(1)}»`),
     };
+    // Già passata: la chip si colora come i task scaduti.
+    const due = date && new Date(date.getFullYear(), date.getMonth(), date.getDate(), ...(time || [23, 59]));
+    const past = due && due < now;
     for (const k of ['date', 'time', 'repeat', 'priority', 'place', 'remind', 'offset', 'project']) {
       const f = first[k];
-      if (f) out.tokens.push({ kind: k, start: f.start, end: f.end, text: text.slice(f.start, f.end), label: label[k]() });
+      if (!f) continue;
+      const tok = { kind: k, start: f.start, end: f.end, text: text.slice(f.start, f.end), label: label[k]() };
+      if (past && (k === 'date' || k === 'time')) tok.past = true;
+      out.tokens.push(tok);
     }
     out.tokens.sort((a, b) => a.start - b.start);
 
@@ -324,8 +342,8 @@
       t = t.replace(/^(?:[,;:\-–]\s*|(?:e|ed|di|che)\s+)+/i, '').replace(/(?:\s*[,;:\-–]|\s+(?:e|ed|di|da|a|il|la|per|entro|alle|con|che))+$/i, '').trim();
       if (t) t = t.charAt(0).toUpperCase() + t.slice(1);
     }
-    // Solo istruzioni, nessun testo: un titolo comunque utile.
-    if (!t) t = out.remind === 'alarm' ? 'Sveglia' : out.remind === 'notify' ? 'Promemoria' : text.trim();
+    // Solo istruzioni: sveglie e promemoria hanno un titolo, il resto resta vuoto (non si crea).
+    if (!t) t = out.remind === 'alarm' ? 'Sveglia' : out.remind === 'notify' ? 'Promemoria' : '';
     out.title = t;
     return out;
   }

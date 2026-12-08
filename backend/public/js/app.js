@@ -981,9 +981,10 @@
     const box = $('#qParsed');
     const r = text.trim() ? qParse() : null;
     const kind = /^\s*(sveglia|evento|appuntamento)\b/i.exec(text);
+    $('#qAdd').disabled = !!r && !r.title;
     box.hidden = !r || (!r.tokens.length && !kind);
     if (box.hidden) { box.innerHTML = ''; return; }
-    box.innerHTML = (kind ? `<span class="pchip k-kind">${ic(kind[1].toLowerCase() === 'sveglia' ? 'alarm' : 'cal')}${kind[1].toLowerCase() === 'sveglia' ? 'Nuova sveglia' : 'Nuovo evento'}</span>` : '') + r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}" data-qkeep="${esc(t.text)}" aria-label="${esc(t.label)}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('') +
+    box.innerHTML = (kind ? `<span class="pchip k-kind">${ic(kind[1].toLowerCase() === 'sveglia' ? 'alarm' : 'cal')}${kind[1].toLowerCase() === 'sveglia' ? 'Nuova sveglia' : 'Nuovo evento'}</span>` : '') + r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}${t.past ? ' is-past' : ''}" data-qkeep="${esc(t.text)}" aria-label="${esc(t.label)}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('') +
       `<span class="ptitle">${esc(r.title)}</span>`;
   }
   function quickSave() {
@@ -991,6 +992,7 @@
     if (!text) return openTask(null, composeDefaults());
     if (quickOther(text)) return;
     const r = qParse();
+    if (!r.title) return $('#quick').focus();
     const d = composeDefaults();
     let project_id = r.project_id || d.project_id || null;
     if (!r.project_id && r.project_name) {
@@ -999,7 +1001,7 @@
     }
     let due = r.due_date || d.due_date || null;
     if (r.remind !== 'none' && !due) due = M.today();
-    const saved = S.saveTask({ title: r.title || text, due_date: due, due_time: due ? r.due_time : null, project_id, status: d.status || 'todo',
+    const saved = S.saveTask({ title: r.title, due_date: due, due_time: due ? r.due_time : null, project_id, status: d.status || 'todo',
       repeat: r.repeat, priority: r.priority || 0, remind: r.remind, remind_offset: r.remind_offset, place: r.place && Number.isFinite(r.place.lat) ? r.place : null });
     $('#quick').value = ''; qKeep = []; paintQuick();
     toast(`Aggiunto${saved.due_date ? ' a ' + relDate(saved.due_date).toLowerCase() + (saved.due_time ? ' ' + saved.due_time : '') : ''}: ${saved.title}`, 'Apri', () => openTask(S.task(saved.id)));
@@ -1705,7 +1707,7 @@
     const box = $('#fParsed');
     box.hidden = !parsed;
     box.innerHTML = parsed
-      ? r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}" data-keep="${esc(t.text)}" aria-label="${esc(t.label)}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('') +
+      ? r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}${t.past ? ' is-past' : ''}" data-keep="${esc(t.text)}" aria-label="${esc(t.label)}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('') +
         `<p class="ptitle">Titolo: <b>${esc(r.title)}</b></p>`
       : '';
     const set = (k, el, v) => { if (!byHand.has(k)) el.value = v; };
@@ -1726,6 +1728,7 @@
   // Il pulsante dice dove finisce il task: «Aggiungi a domani».
   function saveLabel() {
     const b = $('#fSave');
+    b.disabled = !editing && !!parsed && !parsed.title;
     if (editing) { b.textContent = 'Salva'; b.classList.remove('primary'); return; }
     b.classList.add('primary');
     const d = $('#fDate').value;
@@ -1822,7 +1825,8 @@
   function formFields() {
     const typed = $('#fTitle').value.trim();
     if (!typed) return null;
-    const title = (!editing && parsed && parsed.title) || typed;
+    const title = !editing && parsed ? parsed.title : typed;
+    if (!title) return null;
     let due = $('#fDate').value || null;
     if (fRemind !== 'none' && !due) due = M.today();
     // Inizio dopo la scadenza o uguale: non serve.
