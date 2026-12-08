@@ -203,8 +203,13 @@ test('ore parlate (#18)', () => {
   c('alle 10 e 11 call', ['2026-12-08', '10:11', 'Call']);
   c("entro l'11 bollette", ['2026-12-11', null, 'Bollette']);
   c('entro alle 17 mail', ['2026-12-08', '17:00', 'Entro mail']);
+  c('dalle 9 di sera alle 11 film', ['2026-12-08', '21:00', 'Film']);
+  c('dalle 9 alle 11 di sera film', ['2026-12-08', '21:00', 'Film']);
+  c('dalle 10 alle 25 x', [null, null, 'dalle 10 alle 25 x']);
+  const d = c('domani call nel pomeriggio', ['2026-12-09', '12:00', 'Call']);
+  assert.deepEqual(d.tokens.map((t) => t.label), ['Domani', '12:00']);
   // Forme che Todoist non ha: l'ora resta nel titolo.
   c('domani verso le 18 call', ['2026-12-09', null, 'Verso le 18 call']);
   c('domani tra le 10 e le 11 call', ['2026-12-09', null, 'Tra le 10 e le 11 call']);
-  for (const t of ['mandare mail a Mario entro le 17', 'dopo pranzo call', 'a fine giornata report', 'leggere le 18 pagine', 'scegliere tra le due opzioni', 'turno di notte', 'ventitre euro', 'allenamento 2 ore tre volte a settimana', "pausa alle un'ora"]) c(t, [null, null, t]);
+  for (const t of ['mandare mail a Mario entro le 17', 'dopo pranzo call', 'a fine giornata report', 'leggere le 18 pagine', 'scegliere tra le due opzioni', 'turno di notte', 'ventitre euro', 'allenamento 2 ore tre volte a settimana', "pausa alle un'ora", 'riunione tra Mario e Luca']) c(t, [null, null, t]);
 });

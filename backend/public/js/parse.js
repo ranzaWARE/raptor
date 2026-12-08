@@ -53,8 +53,9 @@
   // Parti del giorno con le ore di Todoist.
   const PARTI = 'mattina|mattino|mattinata|pomeriggio|sera|serata|notte|nottata';
   const PARTE_CONN = '(?:in\\s+|di\\s+|la\\s+|al\\s+|del\\s+|nel\\s+|nella\\s+)?';
-  const PARTE = `(?:\\s+${PARTE_CONN}(${PARTI}))`;
-  const PARTE_NAMED = `(?:\\s+${PARTE_CONN}(?<part>${PARTI}))`;
+  // g: '?<nome>' per un gruppo con nome, '?:' per nessun gruppo.
+  const parteRe = (g = '') => `(?:\\s+${PARTE_CONN}(${g}${PARTI}))`;
+  const PARTE = parteRe();
   const PARTE_ORA = { mattina: [9, 0], pomeriggio: [12, 0], sera: [19, 0], notte: [22, 0] };
   const partOf = (s) => { if (!s) return null; const f = fold(s); return { mattino: 'mattina', mattinata: 'mattina', serata: 'sera', nottata: 'notte' }[f] || f; };
   const CONN = `(?:(?:entro|per|fino\\s+a|da|di|il|lo|la|nel|nella)\\s+|l${AP}\\s*){0,2}`;
@@ -134,19 +135,20 @@
     // ── Ore ──
     // «alle 18», «alle diciotto e mezza», «dalle 10 alle 12» (conta l'inizio)
     { kind: 'time', re: (() => {
-      const MIN = (n) => `(?:\\s*[:.]\\s*(?<${n}>\\d{2})|\\s+e\\s+(?<${n}e>mezza|mezzo|un\\s+quarto|tre\\s+quarti|\\d{1,2}))?`;
-      const MINX = '(?:\\s*[:.]\\s*\\d{2}|\\s+e\\s+(?:mezza|mezzo|un\\s+quarto|tre\\s+quarti|\\d{1,2}))?';
-      // L'intervallo solo dopo «dalle»: il vincolo sta nella regex, non in get().
-      const DAL = `(?<=(?<![${W}])dal(?:le|l${AP})\\s*(?:\\d{1,2}|${ORE_PAROLE})${MINX})`;
-      return rx(`(?<intro>alle|all${AP}|ore|h|dalle|dall${AP})\\s*(?<h>\\d{1,2}|${ORE_PAROLE})(?!\\s*${UNITA}(?![${W}]))${MIN('m')}(?:${DAL}(?:\\s+alle\\s+|\\s*-\\s*)(?:\\d{1,2}|${ORE_PAROLE})${MINX})?${PARTE_NAMED}?`);
+      const ORA = `(?:\\d{1,2}|${ORE_PAROLE})`;
+      const MIN = (n) => `(?:\\s*[:.]\\s*(${n ? `?<${n}>` : '?:'}\\d{2})|\\s+e\\s+(${n ? `?<${n}e>` : '?:'}mezza|mezzo|un\\s+quarto|tre\\s+quarti|\\d{1,2}))?`;
+      // L'intervallo solo dopo «dalle».
+      const DAL = `(?<=(?<![${W}])dal(?:le|l${AP})\\s*${ORA}${MIN()}${parteRe('?:')}?)`;
+      return rx(`(?<intro>alle|all${AP}|ore|h|dalle|dall${AP})\\s*(?<h>${ORA})(?!\\s*${UNITA}(?![${W}]))${MIN('m')}${parteRe('?<part>')}?(?:${DAL}(?:\\s+alle\\s+|\\s*-\\s*)(?<h2>${ORA})${MIN()}${parteRe('?<part2>')}?)?`);
     })(), get: (m) => {
       const g = m.groups;
       // Ore in lettere solo dopo «alle» e «dalle»: «2 ore tre volte» resta testo.
       if (!/^\d+$/.test(g.h) && /^(ore|h)$/i.test(g.intro)) return null;
+      if (g.h2 && num(g.h2) > 23) return null; // «dalle 10 alle 25»: resta testo
       let min = 0;
       if (g.m) min = Number(g.m);
       else if (g.me) { const f = fold(g.me); min = /^mezz/.test(f) ? 30 : f === 'un quarto' ? 15 : f === 'tre quarti' ? 45 : Number(f); }
-      return { h: num(g.h), min, part: partOf(g.part) };
+      return { h: num(g.h), min, part: partOf(g.part || g.part2) };
     } },
     // «nel pomeriggio», «in serata»: senza giorno vale oggi, o domani se già passata.
     { kind: 'part', re: rx(`(?:nel|nella|in|al)\\s+(${PARTI})`), get: (m) => ({ part: partOf(m[1]) }) },
@@ -338,7 +340,7 @@
       priority: () => 'Priorità ' + ['', 'alta', 'media', 'bassa'][out.priority],
       place: () => (out.place.on === 'leave' ? 'Uscendo da ' : 'Arrivando a ') + out.place.name + (out.place.lat == null ? ' (da impostare)' : ''),
       remind: () => (out.remind === 'alarm' ? 'Sveglia' : 'Notifica') + ' ' + OFFSET_LABEL(out.remind_offset),
-      part: () => (first.time ? first.part.v.part.charAt(0).toUpperCase() + first.part.v.part.slice(1) : relDay(date) + ' ' + out.due_time),
+      part: () => (first.time ? first.part.v.part.charAt(0).toUpperCase() + first.part.v.part.slice(1) : label.time()),
       offset: () => (first.remind ? OFFSET_LABEL(out.remind_offset) : 'Notifica ' + OFFSET_LABEL(out.remind_offset)),
       project: () => (out.project_id ? out.project_name : `Nuovo progetto «${out.project_name.charAt(0).toUpperCase() + out.project_name.slice(1)}»`),
     };
