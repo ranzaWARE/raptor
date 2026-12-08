@@ -690,19 +690,25 @@
       a.push(t);
       byDay.set(t.due_date, a);
     }
+    // Sveglie accese, da oggi in poi: nel giorno in cui suonano.
+    const alarms = S.alarms().filter((a) => a.enabled && /^\d\d:\d\d$/.test(a.time || '')).sort((a, b) => a.time.localeCompare(b.time));
+    const alarmsOn = (d, s) => s < t0 ? [] : alarms.filter((a) => (a.days ? String(a.days).includes(String(M.isoDow(d))) && s !== a.skip : (a.date || M.onceDate(a.time)) === s));
     let cells = '';
     for (let i = 0; i < weeks * 7; i++) {
       const d = new Date(y, m, 1 - lead + i), s = M.ymd(d);
+      const als = alarmsOn(d, s);
       const evs = eventsOn(s);
       const all = (byDay.get(s) || []).sort((a, b) => (a.status === 'done') - (b.status === 'done') || byDue(a, b));
-      const total = evs.length + all.length;
+      const total = als.length + evs.length + all.length;
       const cut = total > paneMax ? paneMax - 1 : paneMax;
-      const evCut = Math.min(evs.length, cut);
-      const evHtml = evs.slice(0, evCut).map(({ e, o }) => `<button class="cpTask cpEv ${inkOn(evColor(e))} ${o.first ? '' : 'cont'} ${o.last ? '' : 'more'} ${d.getDay() === 1 ? 'wk' : ''}" data-open-ev="${esc(e.id)}" data-ev-day="${esc(o.start)}" style="--c:${esc(evColor(e))}" title="${esc((e.title || 'Evento') + ' · ' + evWhen(e, o) + (e.location ? ' · ' + e.location : ''))}">${e.start_time && o.first ? `<span class="tm">${esc(e.start_time)}</span>` : ''}${esc(e.title || 'Evento')}</button>`).join('');
+      const alCut = Math.min(als.length, cut);
+      const evCut = Math.min(evs.length, cut - alCut);
+      const alHtml = als.slice(0, alCut).map((a) => `<button class="cpTask cpAl" data-open-alarm="${esc(a.id)}" title="${esc('Sveglia ' + a.time + (a.label ? ' · ' + a.label : ''))}">${ic('alarm')}<span class="tm">${esc(a.time)}</span>${esc(a.label || 'Sveglia')}</button>`).join('');
+      const evHtml = evs.slice(0, evCut).map(({ e, o }) => `<button class="cpTask cpEv ${inkOn(evColor(e))} ${o.first ? '' : 'cont'} ${o.last ? '' : 'more'} ${d.getDay() === 1 ? 'wk' : ''}" data-open-ev="${esc(e.id)}" data-ev-day="${esc(o.start)}" style="--c:${esc(evColor(e))}" title="${esc((e.title || 'Evento') + ' · ' + evWhen(e, o) + (e.location ? ' · ' + e.location : ''))}">${ic('cal')}${e.start_time && o.first ? `<span class="tm">${esc(e.start_time)}</span>` : ''}${esc(e.title || 'Evento')}</button>`).join('');
       const cls = ['cpCell', d.getMonth() !== m && 'out', s === t0 && 'today', s < t0 && 'past', d.getDay() % 6 === 0 && 'we', ui.tab === 'prossimi' && ui.sel === s && 'sel'].filter(Boolean).join(' ');
       cells += `<div class="${cls}" data-drop="date:${s}">
         <div class="cpTop"><button class="cpNum" data-goday="${s}" aria-label="${esc(cap(longDate(s)))}">${d.getDate()}</button><button class="cpAdd" data-new-date="${s}" aria-label="Nuovo task ${esc(longDate(s))}">${ic('plus')}</button></div>
-        ${evHtml}${all.slice(0, cut - evCut).map((t) => `<button class="cpTask ${inkOn(color(t))} ${t.status === 'done' ? 'done' : ''} ${isLate(t) ? 'late' : ''}" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${t.due_time ? `<span class="tm">${esc(t.due_time)}</span>` : ''}${esc(t.title || 'Senza titolo')}</button>`).join('')}
+        ${alHtml}${evHtml}${all.slice(0, cut - alCut - evCut).map((t) => `<button class="cpTask ${inkOn(color(t))} ${t.status === 'done' ? 'done' : ''} ${isLate(t) ? 'late' : ''}" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${ic('check')}${t.due_time ? `<span class="tm">${esc(t.due_time)}</span>` : ''}${esc(t.title || 'Senza titolo')}</button>`).join('')}
         ${total > cut ? `<button class="cpMore" data-goday="${s}">+${total - cut} altri</button>` : ''}
       </div>`;
     }
@@ -712,7 +718,7 @@
       <div class="cpDays" aria-hidden="true"><span>Lun</span><span>Mar</span><span>Mer</span><span>Gio</span><span>Ven</span><span>Sab</span><span>Dom</span></div>
       <div class="cpGrid" style="grid-template-rows: repeat(${weeks}, minmax(0, 1fr))">${cells}</div>
       <div class="cpTray" data-drop="date:"><div class="cpTrayHead">Senza data · ${nodate.length}<small>trascina su un giorno per pianificare</small></div>
-        <div class="cpTrayList">${nodate.slice(0, 24).map((t) => `<button class="cpTask ${inkOn(color(t))}" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${esc(t.title || 'Senza titolo')}</button>`).join('') || '<span class="railHint">Tutto ha una data</span>'}</div></div>`;
+        <div class="cpTrayList">${nodate.slice(0, 24).map((t) => `<button class="cpTask ${inkOn(color(t))}" data-open="${t.id}" data-drag="${t.id}" style="--c:${esc(color(t))}" title="${esc(t.title)}">${ic('check')}${esc(t.title || 'Senza titolo')}</button>`).join('') || '<span class="railHint">Tutto ha una data</span>'}</div></div>`;
   }
   let paneTimer = null;
   window.addEventListener('resize', () => { clearTimeout(paneTimer); paneTimer = setTimeout(() => { if (desk()) renderPane(); }, 150); });
