@@ -1512,6 +1512,7 @@
       : `<span class="kicker"><i style="background:${esc(p ? p.color : NO_PROJECT)}"></i>${esc(p ? p.name : 'Senza progetto')}</span>`;
     $('#fSubsBox').hidden = !t || !!par;
     $('#fSubNew').value = '';
+    $('#fSubAdd').disabled = false;
     $('#fDone').hidden = !t;
     $('#fDone').textContent = t && t.status === 'done' ? 'Segna da fare' : 'Segna come fatto';
     $('#fSnoozeBox').hidden = !t || t.status === 'done';
@@ -1587,12 +1588,19 @@
     const cur = S.task(editing.id);
     if (f && cur && Object.keys(f).some((k) => (f[k] ?? null) !== (cur[k] ?? null))) S.saveTask(f);
   }
+  // «domani alle 9», «avvisami» funzionano anche qui; il progetto è quello del padre.
+  const subParse = (text) => (P && text ? P.parse(text, { projects: [], newProjects: false }) : null);
+  // Come la barra veloce: solo data e ora non crea nulla, il + si spegne.
+  // Priorità e luogo i sottotask non li usano: lì il titolo resta il testo.
+  const SUB_KINDS = ['date', 'time', 'part', 'repeat', 'remind', 'offset'];
+  const subEmpty = (r) => !!r && !r.title && r.tokens.some((t) => SUB_KINDS.includes(t.kind));
+  const paintSubAdd = () => { $('#fSubAdd').disabled = subEmpty(subParse($('#fSubNew').value.trim())); };
   function addSub() {
     const inp = $('#fSubNew');
     const text = inp.value.trim();
     if (!text || !editing) return;
-    // «domani alle 9», «avvisami» funzionano anche qui; il progetto è quello del padre.
-    const r = P ? P.parse(text, { projects: [], newProjects: false }) : null;
+    const r = subParse(text);
+    if (subEmpty(r)) return inp.focus();
     const f = { parent_id: editing.id, title: (r && r.title) || text, status: 'todo', position: Date.now() };
     if (r && r.tokens.length) {
       Object.assign(f, { due_date: r.due_date, due_time: r.due_time, repeat: r.repeat, remind: r.remind, remind_offset: r.remind_offset });
@@ -1600,11 +1608,13 @@
     }
     S.saveTask(f);
     inp.value = '';
+    paintSubAdd();
     paintSubs();
     inp.focus();
   }
   $('#fSubNew').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addSub(); } });
   $('#fSubAdd').addEventListener('click', addSub);
+  $('#fSubNew').addEventListener('input', paintSubAdd);
   $('#fSubs').addEventListener('click', (e) => {
     const tg = e.target.closest('[data-sub-toggle]');
     if (tg) { S.toggleDone(tg.dataset.subToggle); return paintSubs(); }
