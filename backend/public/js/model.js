@@ -149,7 +149,8 @@
   // ── Sveglie ─────────────────────────────────────────────────
   // time HH:MM; days: i giorni della settimana come cifre (1 lunedì … 7
   // domenica, es. «12345»); vuoto = una volta sola, il giorno «date».
-  // skip: un giorno da saltare (la prossima volta, una tantum).
+  // skip: giorni da saltare, «2026-12-10,2026-12-17».
+  const skipList = (s) => String(s || '').split(',').filter(Boolean);
   const isoDow = (d) => ((d.getDay() + 6) % 7) + 1;
   function nextAlarm(a, after = Date.now()) {
     if (!a || a.deleted || !a.enabled || !/^\d\d:\d\d$/.test(a.time || '')) return null;
@@ -162,8 +163,9 @@
     }
     const d = new Date(after); d.setHours(hh, mm, 0, 0);
     if (d.getTime() <= after) d.setDate(d.getDate() + 1);
-    for (let i = 0; i < 15; i++) {
-      if (days.includes(String(isoDow(d))) && ymd(d) !== a.skip) return d.getTime();
+    const skip = skipList(a.skip);
+    for (let i = 0; i < 60; i++) {
+      if (days.includes(String(isoDow(d))) && !skip.includes(ymd(d))) return d.getTime();
       d.setDate(d.getDate() + 1); d.setHours(hh, mm, 0, 0);
     }
     return null;
@@ -200,5 +202,5 @@
   const OFFSETS = [[0, "All'ora"], [10, '10 min prima'], [30, '30 min prima'], [60, '1 ora prima'], [1440, '1 giorno prima']];
 
   return { DEFAULT_TIME, uuid, parseEvery, isRepeat, repeatLabel, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, today, computeRemindAt, nextDue, nextAfterDone, childrenAfterDone,
-    eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, onceDate, daysLabel, isoDow, DOW_SHORT, REPEAT_LABEL, OFFSETS };
+    eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, skipList, onceDate, daysLabel, isoDow, DOW_SHORT, REPEAT_LABEL, OFFSETS };
 });

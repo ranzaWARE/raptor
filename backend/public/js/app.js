@@ -692,7 +692,7 @@
     }
     // Sveglie accese, da oggi in poi: nel giorno in cui suonano.
     const alarms = S.alarms().filter((a) => a.enabled && /^\d\d:\d\d$/.test(a.time || '')).sort((a, b) => a.time.localeCompare(b.time));
-    const alarmsOn = (d, s) => s < t0 ? [] : alarms.filter((a) => (a.days ? String(a.days).includes(String(M.isoDow(d))) && s !== a.skip : (a.date || M.onceDate(a.time)) === s));
+    const alarmsOn = (d, s) => s < t0 ? [] : alarms.filter((a) => (a.days ? String(a.days).includes(String(M.isoDow(d))) && !M.skipList(a.skip).includes(s) : (a.date || M.onceDate(a.time)) === s));
     let cells = '';
     for (let i = 0; i < weeks * 7; i++) {
       const d = new Date(y, m, 1 - lead + i), s = M.ymd(d);
@@ -703,7 +703,7 @@
       const cut = total > paneMax ? paneMax - 1 : paneMax;
       const alCut = Math.min(als.length, cut);
       const evCut = Math.min(evs.length, cut - alCut);
-      const alHtml = als.slice(0, alCut).map((a) => `<button class="cpTask cpAl" data-open-alarm="${esc(a.id)}" title="${esc('Sveglia ' + a.time + (a.label ? ' · ' + a.label : ''))}">${ic('alarm')}<span class="tm">${esc(a.time)}</span>${esc(a.label || 'Sveglia')}</button>`).join('');
+      const alHtml = als.slice(0, alCut).map((a) => `<button class="cpTask cpAl" data-open-alarm="${esc(a.id)}" data-al-day="${s}" title="${esc('Sveglia ' + a.time + (a.label ? ' · ' + a.label : ''))}">${ic('alarm')}<span class="tm">${esc(a.time)}</span>${esc(a.label || 'Sveglia')}</button>`).join('');
       const evHtml = evs.slice(0, evCut).map(({ e, o }) => `<button class="cpTask cpEv ${inkOn(evColor(e))} ${o.first ? '' : 'cont'} ${o.last ? '' : 'more'} ${d.getDay() === 1 ? 'wk' : ''}" data-open-ev="${esc(e.id)}" data-ev-day="${esc(o.start)}" style="--c:${esc(evColor(e))}" title="${esc((e.title || 'Evento') + ' · ' + evWhen(e, o) + (e.location ? ' · ' + e.location : ''))}">${ic('cal')}${e.start_time && o.first ? `<span class="tm">${esc(e.start_time)}</span>` : ''}${esc(e.title || 'Evento')}</button>`).join('');
       const cls = ['cpCell', d.getMonth() !== m && 'out', s === t0 && 'today', s < t0 && 'past', d.getDay() % 6 === 0 && 'we', ui.tab === 'prossimi' && ui.sel === s && 'sel'].filter(Boolean).join(' ');
       cells += `<div class="${cls}" data-drop="date:${s}">
@@ -906,7 +906,7 @@
     if (!t || t.closest('dialog') || t.closest('#intro')) return;
     if (t.dataset.openEv) return openEvent(S.event(t.dataset.openEv), {}, t.dataset.evDay);
     if (t.dataset.newEv) return openEvent(null, { start_date: t.dataset.newEv, end_date: t.dataset.newEv });
-    if (t.dataset.openAlarm) return openAlarm(S.alarm(t.dataset.openAlarm));
+    if (t.dataset.openAlarm) return openAlarm(S.alarm(t.dataset.openAlarm), {}, t.dataset.alDay);
     if (t.dataset.quick) { const [k, id] = t.dataset.quick.split(':'); return quickDate(id, k); }
     if (t.dataset.toggle) return toggle(t.dataset.toggle);
     if (t.dataset.open) return openTask(S.task(t.dataset.open));
@@ -3117,7 +3117,7 @@
       const list = S.alarms();
       body.innerHTML = head('Sveglie') + `<div class="setList">
         ${list.map((a) => { const at = M.nextAlarm(a); return `<div class="alRow ${at ? '' : 'off'}">
-          <button class="alOpen" data-al-open="${esc(a.id)}"><span class="alTime">${esc(a.time)}</span><span class="alTxt"><b>${esc(a.label || 'Sveglia')}</b><small>${esc(M.daysLabel(a.days))}${at ? ' · ' + esc(inLabel(at)) : ' · spenta'}${a.skip ? ' · salta ' + esc(longDate(a.skip)) : ''}</small></span></button>
+          <button class="alOpen" data-al-open="${esc(a.id)}"><span class="alTime">${esc(a.time)}</span><span class="alTxt"><b>${esc(a.label || 'Sveglia')}</b><small>${esc(M.daysLabel(a.days))}${at ? ' · ' + esc(inLabel(at)) : ' · spenta'}${a.skip ? ' · salta ' + esc(M.skipList(a.skip).map(longDate).join(', ')) : ''}</small></span></button>
           <label class="aurorSwitch"><input type="checkbox" data-al-on="${esc(a.id)}" ${at ? 'checked' : ''} aria-label="Sveglia delle ${esc(a.time)} ${at ? 'attiva' : 'spenta'}"><span class="track"><span class="thumb"></span></span></label>
         </div>`; }).join('') || `<div class="empty">${rap('dorme')}<b>Nessuna sveglia</b>Aggiungine una: suona a schermo intero anche a telefono bloccato.</div>`}
         <button class="btn primary" data-al-new>+ Nuova sveglia</button>
@@ -3140,12 +3140,14 @@
     };
     if (!side.open) side.showModal();
   }
-  function openAlarm(al, defaults = {}) {
+  // occ: il giorno da cui la si è aperta nel calendario (per «elimina solo questo»).
+  function openAlarm(al, defaults = {}, occ = null) {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null; body.oninput = null;
     const v = al || { time: defaults.time || '07:00', label: defaults.label || '', days: defaults.days || '', snooze: 10, skip: null };
     let days = v.days || '';
-    let skip = v.skip || null;
+    let skip = M.skipList(v.skip);
+    if (al && al.days && !occ) { const n = M.nextAlarm(al); occ = n ? M.ymd(new Date(n)) : null; }
     body.innerHTML = head(al ? 'Sveglia' : 'Nuova sveglia') + `<form class="setList alForm" id="alForm" novalidate>
       <label class="sr" for="alTime">Ora</label>
       <input class="inp alBig" type="time" id="alTime" name="time" value="${esc(v.time)}" required>
@@ -3159,18 +3161,18 @@
       <label class="field"><span>Posticipa di</span><select class="inp" name="snooze">${[5, 10, 15, 20, 30].map((m) => `<option value="${m}" ${m === (v.snooze || 10) ? 'selected' : ''}>${m} minuti</option>`).join('')}</select></label>
       <div id="alSkip"></div>
       <p class="hint" id="alHint"></p>
-      <div class="btns">${al ? '<button type="button" class="btn danger" data-al-del>Elimina</button>' : ''}<button type="submit" class="btn primary grow">Salva</button></div>
+      <div class="btns" id="alBtns">${al ? '<button type="button" class="btn danger" data-al-del>Elimina</button>' : ''}<button type="submit" class="btn primary grow">Salva</button></div>
     </form>`;
     const f = $('#alForm', body);
-    const draft = () => ({ ...v, time: f.time.value || '07:00', days, skip, enabled: 1, date: days ? null : M.onceDate(f.time.value || '07:00') });
+    const draft = () => ({ ...v, time: f.time.value || '07:00', days, skip: skip.join(','), enabled: 1, date: days ? null : M.onceDate(f.time.value || '07:00') });
     const paint = () => {
       $('#alDays', body).innerHTML = [1, 2, 3, 4, 5, 6, 7].map((n) => `<button type="button" data-al-day="${n}" aria-pressed="${days.includes(String(n))}" aria-label="${['', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica'][n]}">${M.DOW_SHORT[n]}</button>`).join('');
       for (const b of $$('[data-al-days]', body)) b.setAttribute('aria-pressed', String(b.dataset.alDays === days));
-      if (skip && !days) skip = null;
-      const next = M.nextAlarm({ ...draft(), skip: null });
+      if (!days) skip = [];
+      const next = M.nextAlarm(draft());
       const nextS = next && M.ymd(new Date(next));
-      $('#alSkip', body).innerHTML = al && days && next ? (skip ? `<button type="button" class="btn sm" data-al-skip="">Non saltare ${esc(longDate(skip))}</button>`
-        : `<button type="button" class="btn sm" data-al-skip="${nextS}">Salta la prossima (${esc(longDate(nextS))})</button>`) : '';
+      $('#alSkip', body).innerHTML = al && days ? skip.map((d) => `<button type="button" class="btn sm" data-al-unskip="${d}">Non saltare ${esc(longDate(d))}</button>`).join('')
+        + (next ? `<button type="button" class="btn sm" data-al-skip="${nextS}">Salta la prossima (${esc(longDate(nextS))})</button>` : '') : '';
       const at = M.nextAlarm(draft());
       $('#alHint', body).textContent = at ? `Suona ${inLabel(at)}.` : '';
     };
@@ -3181,19 +3183,34 @@
       const p = e.target.closest('[data-al-days]');
       if (p) { days = p.dataset.alDays; paint(); return; }
       const sk = e.target.closest('[data-al-skip]');
-      if (sk) { skip = sk.dataset.alSkip || null; paint(); return; }
-      if (e.target.closest('[data-al-del]')) {
-        const id = al.id;
-        S.deleteAlarm(id);
-        toast(`Sveglia delle ${al.time} eliminata`, 'Annulla', () => S.saveAlarm({ id, deleted: 0 }));
-        openAlarms();
+      if (sk) { skip = [...skip, sk.dataset.alSkip].sort(); paint(); return; }
+      const us = e.target.closest('[data-al-unskip]');
+      if (us) { skip = skip.filter((d) => d !== us.dataset.alUnskip); paint(); return; }
+      const del = e.target.closest('[data-al-del]');
+      if (!del) return;
+      const id = al.id;
+      // Sveglia che si ripete: prima si chiede se togliere solo quel giorno o tutta la serie.
+      if (al.days && occ && !del.dataset.alDel) {
+        $('#alBtns', body).innerHTML = `<button type="button" class="btn danger" data-al-del="one">Solo ${esc(relDate(occ).toLowerCase())}</button><button type="button" class="btn danger" data-al-del="all">Tutta la serie</button><button type="button" class="btn" data-al-del="no">Annulla</button>`;
+        return;
       }
+      if (del.dataset.alDel === 'no') return openAlarm(S.alarm(id), {}, occ);
+      if (del.dataset.alDel === 'one') {
+        const old = al.skip || null;
+        S.saveAlarm({ id, skip: [...M.skipList(old), occ].join(',') });
+        side.close();
+        toast(`Sveglia delle ${al.time} tolta ${relDate(occ).toLowerCase()}`, 'Annulla', () => S.saveAlarm({ id, skip: old }));
+        return;
+      }
+      S.deleteAlarm(id);
+      toast(`Sveglia delle ${al.time} eliminata`, 'Annulla', () => S.saveAlarm({ id, deleted: 0 }));
+      openAlarms();
     };
     body.oninput = (e) => { if (e.target.name === 'time') paint(); };
     f.onsubmit = (e) => {
       e.preventDefault();
       if (!f.time.value) return f.time.focus();
-      const saved = S.saveAlarm({ ...(al ? { id: al.id } : {}), time: f.time.value, label: f.label.value.trim(), days, skip, snooze: Number(f.snooze.value) || 10, enabled: 1, date: null });
+      const saved = S.saveAlarm({ ...(al ? { id: al.id } : {}), time: f.time.value, label: f.label.value.trim(), days, skip: skip.join(','), snooze: Number(f.snooze.value) || 10, enabled: 1, date: null });
       const at = M.nextAlarm(saved);
       if (S.isApp) ensureNativePermissions(true);
       if (at) toast(`Sveglia ${inLabel(at)}`);

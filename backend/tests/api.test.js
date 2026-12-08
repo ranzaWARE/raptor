@@ -626,3 +626,11 @@ test('serie di eventi: saltare una sola volta', async () => {
   const txt = await (await fetch(base + new URL(r.json.url).pathname)).text();
   assert.match(txt, /EXDATE:20261209T\d{6}Z/);
 });
+
+test('sveglie: saltare più giorni della serie', () => {
+  const a = { time: '06:45', days: '12345', enabled: 1, skip: '2026-12-09,2026-12-10' };
+  const after = new Date(2026, 11, 8, 12).getTime();   // martedì 8 dopo le 6:45
+  assert.equal(M.ymd(new Date(M.nextAlarm(a, after))), '2026-12-11');
+  assert.equal(db.cleanAlarm({ id: 'x', time: '06:45', days: '12345', skip: '2026-12-10,boh,2026-12-09' }).skip, '2026-12-09,2026-12-10');
+  assert.equal(db.cleanAlarm({ id: 'x', time: '06:45', days: '', skip: '2026-12-10' }).skip, null);
+});
