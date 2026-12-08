@@ -235,8 +235,10 @@ test('ore parlate (#18)', () => {
 // Issue #23: il campo sottotask usa le stesse opzioni e la stessa regola.
 test('campo sottotask: solo data e ora non crea nulla (#23)', () => {
   const sub = (text) => parse(text, { now: new Date(2026, 11, 8, 10, 0), projects: [], newProjects: false });
-  assert.equal(sub('venerdì alle 18').title, '');
-  assert.deepEqual([sub('domani alle 9 chiama Mario').title, sub('domani alle 9 chiama Mario').due_time], ['Chiama Mario', '09:00']);
+  const vuoto = sub('venerdì alle 18');
+  assert.deepEqual([vuoto.title, vuoto.tokens.map((t) => t.kind)], ['', ['date', 'time']]);
+  const mario = sub('domani alle 9 chiama Mario');
+  assert.deepEqual([mario.title, mario.due_time], ['Chiama Mario', '09:00']);
   assert.equal(sub('svegliami domani alle 6').title, 'Sveglia');
   assert.equal(sub('ricordami domani alle 9').title, 'Promemoria');
   assert.equal(sub('comprare latte #Casa').title, 'comprare latte #Casa'); // niente progetti: resta testo

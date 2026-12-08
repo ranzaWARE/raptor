@@ -24,7 +24,8 @@ svg.i{ width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; 
 .back{ min-height: 44px; margin-left: -10px; padding: 0 10px 0 2px; border: 0; background: transparent; display: flex; align-items: center; gap: 2px; font-size: 15px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--text-muted); }
 .top .actions{ display: flex; gap: 8px; }
 .iconBtn{ width: 44px; height: 44px; border: 1px solid var(--border-soft); border-radius: var(--auror-r); background: var(--surface-raised); display: inline-flex; align-items: center; justify-content: center; color: var(--text); position: relative; }
-.iconBtn:hover:not(:disabled){ background: var(--surface-sunken); }
+.iconBtn:hover{ background: var(--surface-sunken); }
+.iconBtn:disabled{ background: var(--surface-raised); }
 .iconBtn .dot{ position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 .search{ display: none; margin-top: 10px; }
 .search.on{ display: block; }
