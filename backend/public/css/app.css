@@ -792,3 +792,56 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
   .cpTrayList{ display: flex; flex-wrap: wrap; gap: 6px; overflow-y: auto; min-height: 0; }
   .cpTrayList .cpTask{ width: auto; max-width: 220px; }
 }
+
+/* ── Eventi del calendario ───────────────────────────────── */
+.evRow{ border-left: 4px solid var(--c); background: color-mix(in srgb, var(--c) 7%, var(--surface-raised)); padding-left: 0; }
+.evRow.now{ border-color: var(--c); box-shadow: 0 0 0 1px var(--c) inset; }
+.evMark{ width: 42px; height: 48px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--c); }
+.evMark svg.i{ width: 20px; height: 20px; }
+.evRow .meta .tm{ font-weight: 600; }
+.meta .loc{ display: inline-flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.nowPill{ margin-left: 8px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--c); vertical-align: 2px; }
+.secTitle i.ev{ background: #0f766e; border-radius: 50%; }
+.dots i.ev{ border-radius: 50%; }
+.addRow{ display: flex; gap: 8px; }
+.addRow .addCol{ flex: 1; }
+.pchip.k-kind{ background: var(--accent-soft); color: var(--text); cursor: default; padding-right: 10px; }
+.kindSeg{ margin: 0 0 12px; }
+.sheet.isEdit .kindSeg{ display: none; }
+.evGrid{ display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 10px; }
+.evForm.allDay .evT{ display: none; }
+.evForm.allDay .evGrid{ grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.swatches{ display: flex; flex-wrap: wrap; gap: 8px; }
+.swatch{ width: 32px; height: 32px; border-radius: 50%; border: 2px solid var(--surface-raised); background: var(--c); box-shadow: 0 0 0 1px var(--border); padding: 0; }
+.swatch[aria-pressed="true"]{ box-shadow: 0 0 0 2px var(--text); }
+
+/* ── Sveglie ─────────────────────────────────────────────── */
+.nextAlarm{ display: flex; align-items: center; gap: 8px; width: 100%; margin: 0 0 14px; min-height: 40px; padding: 0 12px; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--surface-raised); color: var(--text-secondary); font-size: 14px; text-align: left; }
+.nextAlarm svg.i{ width: 18px; height: 18px; color: var(--warn); flex: none; }
+.nextAlarm b{ font-family: var(--auror-mono); color: var(--text); }
+.alRow{ display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border-soft); }
+.alOpen{ flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; border: 0; background: transparent; padding: 0; text-align: left; color: var(--text); }
+.alTime{ font-family: var(--auror-mono); font-size: 34px; line-height: 1; font-variant-numeric: tabular-nums; }
+.alTxt{ display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.alTxt small{ color: var(--text-muted); font-size: 13px; }
+.alRow.off .alTime, .alRow.off .alTxt b{ color: var(--text-muted); }
+.switch{ position: relative; width: 48px; height: 28px; flex: none; }
+.switch input{ position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; z-index: 1; }
+.switch span{ position: absolute; inset: 0; border-radius: 14px; background: var(--border-strong); transition: background var(--auror-dur-fast) ease; }
+.switch span::after{ content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform var(--auror-dur-fast) ease; }
+.switch input:checked + span{ background: var(--accent); }
+.switch input:checked + span::after{ transform: translateX(20px); }
+.switch input:focus-visible + span{ outline: 2px solid var(--accent); outline-offset: 2px; }
+.alBig{ font-family: var(--auror-mono); font-size: 44px; height: auto; min-height: 72px; text-align: center; font-variant-numeric: tabular-nums; }
+.days{ display: flex; gap: 6px; justify-content: space-between; margin-bottom: 10px; }
+.days button{ flex: 1; max-width: 46px; aspect-ratio: 1; border-radius: 50%; border: 1px solid var(--border); background: var(--surface-raised); color: var(--text-secondary); font-weight: 700; font-size: 14px; padding: 0; }
+.days button[aria-pressed="true"]{ background: var(--accent); border-color: var(--accent); color: #111827; }
+.alarmOverlay .k{ font-size: 15px; font-weight: 700; color: #f5a000; text-transform: uppercase; letter-spacing: .08em; }
+@media (min-width: 1280px){
+  .railAlarms{ display: flex; flex-direction: column; gap: 2px; margin-bottom: 12px; }
+  .railItem.alarm b{ font-family: var(--auror-mono); font-size: 13px; color: var(--text); font-weight: 400; }
+  .railItem.alarm.off b, .railItem.alarm.off span{ color: var(--text-muted); text-decoration: line-through; }
+  .cpTask.cpEv{ background: color-mix(in srgb, var(--c) 16%, var(--surface-raised)); color: var(--text); border-left: 3px solid var(--c); cursor: pointer; font-weight: 600; }
+  .cpTask.cpEv.cont{ border-top-left-radius: 0; border-bottom-left-radius: 0; }
+  .cpTask.cpEv.more{ border-top-right-radius: 0; border-bottom-right-radius: 0; }
+}

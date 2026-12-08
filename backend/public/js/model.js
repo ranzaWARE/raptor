@@ -82,6 +82,109 @@
       .map((c) => (again ? { id: c.id, status: 'todo', completed_at: null } : { id: c.id, status: 'done', completed_at: now }));
   }
 
+
+  // ── Eventi del calendario ───────────────────────────────────
+  // Un evento non si spunta: ha un inizio (start_date, start_time) e una fine
+  // (end_date, end_time). Senza orario dura tutto il giorno. Può ripetersi come
+  // i task; un evento di più giorni si ripete intero.
+  const evEnd = (e) => (e.end_date && e.end_date >= e.start_date ? e.end_date : e.start_date);
+  const daysBetween = (a, b) => Math.round((parseYmd(b) - parseYmd(a)) / 86400000);
+  // Date di inizio delle volte in cui l'evento accade, da from a to compresi.
+  function eventStarts(e, from, to, max = 400) {
+    if (!e || !e.start_date) return [];
+    const out = [];
+    if (!isRepeat(e.repeat)) { if (e.start_date >= from && e.start_date <= to) out.push(e.start_date); return out; }
+    let d = e.start_date, n = 0;
+    // Ripetizione giornaliera o «ogni N giorni»: si salta subito vicino a from.
+    const ev = parseEvery(e.repeat);
+    const step = e.repeat === 'daily' ? 1 : ev && ev.unit === 'day' ? ev.n : ev && ev.unit === 'week' ? 7 * ev.n : e.repeat === 'weekly' ? 7 : 0;
+    if (step && d < from) d = addDays(d, Math.floor(daysBetween(d, from) / step) * step);
+    while (d && d <= to && n++ < 5000) {
+      if (d >= from) { out.push(d); if (out.length >= max) break; }
+      d = nextDue(d, e.repeat);
+    }
+    return out;
+  }
+  // Giorni in cui l'evento è in calendario (anche quelli in mezzo a un evento lungo).
+  function eventDays(e, from, to) {
+    const len = daysBetween(e.start_date, evEnd(e));
+    const days = [];
+    for (const s of eventStarts(e, addDays(from, -len), to)) {
+      for (let i = 0; i <= len; i++) {
+        const d = addDays(s, i);
+        if (d >= from && d <= to) days.push({ date: d, start: s, first: i === 0, last: i === len });
+      }
+    }
+    return days;
+  }
+  const occursOn = (e, day) => eventDays(e, day, day)[0] || null;
+  // Inizio e fine (ms) della volta che parte il giorno s.
+  function eventSpan(e, s) {
+    const [h1, m1] = (e.start_time || '00:00').split(':').map(Number);
+    const a = parseYmd(s); a.setHours(h1, m1, 0, 0);
+    const endDay = addDays(s, daysBetween(e.start_date, evEnd(e)));
+    const b = parseYmd(endDay);
+    if (e.start_time && e.end_time) { const [h2, m2] = e.end_time.split(':').map(Number); b.setHours(h2, m2, 0, 0); }
+    else if (e.start_time) { b.setTime(a.getTime() + 60 * 60000); }
+    else b.setDate(b.getDate() + 1);
+    return { start: a.getTime(), end: Math.max(b.getTime(), a.getTime()) };
+  }
+  // Promemoria delle prossime volte dopo «after» (ms), fino a «days» giorni.
+  function eventReminders(e, after = Date.now(), days = 30, max = 20) {
+    if (!e || !e.remind || e.remind === 'none' || e.deleted) return [];
+    const off = (Number(e.remind_offset) || 0) * 60000;
+    const from = ymd(new Date(after)), to = ymd(new Date(after + (days + 31) * 86400000));
+    const out = [];
+    for (const s of eventStarts(e, addDays(from, -1), to)) {
+      const [hh, mm] = (e.start_time || DEFAULT_TIME).split(':').map(Number);
+      const d = parseYmd(s); d.setHours(hh, mm, 0, 0);
+      const at = d.getTime() - off;
+      if (at > after && at <= after + days * 86400000) out.push({ start: s, at });
+      if (out.length >= max) break;
+    }
+    return out;
+  }
+
+  // ── Sveglie ─────────────────────────────────────────────────
+  // time HH:MM; days: i giorni della settimana come cifre (1 lunedì … 7
+  // domenica, es. «12345»); vuoto = una volta sola, il giorno «date».
+  // skip: un giorno da saltare (la prossima volta, una tantum).
+  const isoDow = (d) => ((d.getDay() + 6) % 7) + 1;
+  function nextAlarm(a, after = Date.now()) {
+    if (!a || a.deleted || !a.enabled || !/^\d\d:\d\d$/.test(a.time || '')) return null;
+    const [hh, mm] = a.time.split(':').map(Number);
+    const days = String(a.days || '');
+    if (!days) {
+      if (!a.date) return null;
+      const d = parseYmd(a.date); d.setHours(hh, mm, 0, 0);
+      return d.getTime() > after ? d.getTime() : null;
+    }
+    const d = new Date(after); d.setHours(hh, mm, 0, 0);
+    if (d.getTime() <= after) d.setDate(d.getDate() + 1);
+    for (let i = 0; i < 15; i++) {
+      if (days.includes(String(isoDow(d))) && ymd(d) !== a.skip) return d.getTime();
+      d.setDate(d.getDate() + 1); d.setHours(hh, mm, 0, 0);
+    }
+    return null;
+  }
+  // Una sveglia «una volta» senza data suona la prossima volta che arriva quell'ora.
+  function onceDate(time, now = new Date()) {
+    const [hh, mm] = time.split(':').map(Number);
+    const d = new Date(now); d.setHours(hh, mm, 0, 0);
+    if (d <= now) d.setDate(d.getDate() + 1);
+    return ymd(d);
+  }
+  const DOW_SHORT = ['', 'L', 'M', 'M', 'G', 'V', 'S', 'D'];
+  const DOW_NAME = ['', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'];
+  function daysLabel(days) {
+    const s = [...new Set(String(days || ''))].filter((c) => c >= '1' && c <= '7').sort().join('');
+    if (!s) return 'Una volta';
+    if (s === '1234567') return 'Ogni giorno';
+    if (s === '12345') return 'Giorni feriali';
+    if (s === '67') return 'Fine settimana';
+    return [...s].map((c) => DOW_NAME[c]).join(' ');
+  }
+
   const REMIND_LABEL = { none: 'Nessuno', notify: 'Notifica', alarm: 'Sveglia' };
   const REPEAT_LABEL = { none: 'Non si ripete', daily: 'Ogni giorno', weekdays: 'Giorni feriali', weekly: 'Ogni settimana', monthly: 'Ogni mese', yearly: 'Ogni anno' };
   const UNIT_LABEL = { day: ['giorno', 'giorni'], week: ['settimana', 'settimane'], month: ['mese', 'mesi'], year: ['anno', 'anni'] };
@@ -96,5 +199,6 @@
   const PRIORITY_COLOR = { 1: '#d64545', 2: '#d98c00', 3: '#2f6f9f' };
   const OFFSETS = [[0, "All'ora"], [10, '10 min prima'], [30, '30 min prima'], [60, '1 ora prima'], [1440, '1 giorno prima']];
 
-  return { DEFAULT_TIME, uuid, parseEvery, isRepeat, repeatLabel, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, today, computeRemindAt, nextDue, nextAfterDone, childrenAfterDone, REMIND_LABEL, REPEAT_LABEL, OFFSETS };
+  return { DEFAULT_TIME, uuid, parseEvery, isRepeat, repeatLabel, PRIORITY_LABEL, PRIORITY_COLOR, ymd, parseYmd, addDays, today, computeRemindAt, nextDue, nextAfterDone, childrenAfterDone, REMIND_LABEL,
+    eventStarts, eventDays, occursOn, eventSpan, eventReminders, evEnd, nextAlarm, onceDate, daysLabel, isoDow, DOW_SHORT, REPEAT_LABEL, OFFSETS };
 });

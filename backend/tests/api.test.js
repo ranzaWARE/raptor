@@ -484,3 +484,102 @@ test('conflitti: unione campo per campo, stesso campo segnalato, orologio avanti
   s = r.json.tasks.find((x) => x.id === id);
   assert.equal(s.title, 'Ora');
 });
+
+// Con il token di un dispositivo: niente login (il limite dei tentativi vale per tutta la suite).
+function asUser(name) {
+  const token = db.createDevice(db.getUserByUsername(name).id, 'test');
+  const c = client();
+  return (p, opts = {}) => c(p, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + token } });
+}
+
+test('eventi e sveglie: sync, pulizia, isolamento, unione dei campi', async () => {
+  const c = asUser('marco');
+  const ev = { id: uid(), title: 'Dentista', start_date: '2026-12-10', start_time: '17:30', end_time: '17:00', end_date: '2026-12-09', location: 'Via Roma 12', repeat: 'weekly', remind: 'alarm', remind_offset: 30, color: 'rosso', updated_at: 1000 };
+  const al = { id: uid(), label: 'Lavoro', time: '06:45', days: '5x3129', skip: '2026-12-11', enabled: true, snooze: 500, updated_at: 1000 };
+  let r = await c('/api/sync', { body: { since: 0, events: [ev], alarms: [al, { id: uid(), time: 'ore 7', updated_at: 1000 }] } });
+  assert.equal(r.json.applied, 3);
+  const e = r.json.events.find((x) => x.id === ev.id);
+  assert.equal(e.end_date, null);           // fine prima dell'inizio: tolta
+  assert.equal(e.end_time, null);           // stesso giorno, ora di fine prima: tolta
+  assert.equal(e.color, null);
+  assert.equal(e.location, 'Via Roma 12');
+  const a = r.json.alarms.find((x) => x.id === al.id);
+  assert.equal(a.days, '1235');
+  assert.equal(a.snooze, 60);
+  assert.equal(a.enabled, 1);
+  assert.equal(r.json.alarms.find((x) => x.id !== al.id).time, '07:00');
+  const rev = r.json.rev;
+
+  // un altro utente non li vede e non li tocca
+  const o = asUser('ospite');
+  r = await o('/api/sync?since=0');
+  assert.equal(r.json.events.length, 0);
+  assert.equal(r.json.alarms.length, 0);
+  r = await o('/api/sync', { body: { since: 0, alarms: [{ ...al, label: 'rubata', updated_at: 99999 }] } });
+  assert.equal(r.json.applied, 0);
+
+  // due dispositivi cambiano campi diversi della stessa sveglia: restano entrambi
+  const base = { ...a };
+  await c('/api/sync', { body: { since: rev, alarms: [{ ...a, time: '07:00', updated_at: 2000, _base: base }] } });
+  r = await c('/api/sync', { body: { since: rev, alarms: [{ ...a, enabled: 0, updated_at: 2100, _base: base }] } });
+  const merged = r.json.alarms.find((x) => x.id === al.id);
+  assert.equal(merged.time, '07:00');
+  assert.equal(merged.enabled, 0);
+
+  // cancellazione come per i task
+  r = await c('/api/sync', { body: { since: r.json.rev, events: [{ ...e, deleted: 1, updated_at: Date.now() }] } });
+  assert.equal(r.json.events[0].deleted, 1);
+});
+
+test('model: eventi ripetuti, di più giorni e promemoria', () => {
+  const e = { start_date: '2026-12-01', start_time: '10:00', end_time: '11:00', repeat: 'weekly', remind: 'notify', remind_offset: 15 };
+  assert.deepEqual(M.eventStarts(e, '2026-12-08', '2026-12-31'), ['2026-12-08', '2026-12-15', '2026-12-22', '2026-12-29']);
+  const long = { start_date: '2026-12-07', end_date: '2026-12-09' };
+  assert.deepEqual(M.eventDays(long, '2026-12-08', '2026-12-31').map((d) => [d.date, d.first, d.last]), [['2026-12-08', false, false], ['2026-12-09', false, true]]);
+  assert.equal(M.occursOn(long, '2026-12-10'), null);
+  const sp = M.eventSpan(e, '2026-12-08');
+  assert.equal(sp.end - sp.start, 60 * 60000);
+  const after = new Date(2026, 11, 8, 12).getTime();
+  const r = M.eventReminders(e, after, 10);
+  assert.equal(r[0].start, '2026-12-15');
+  assert.equal(r[0].at, new Date(2026, 11, 15, 9, 45).getTime());
+  assert.deepEqual(M.eventReminders({ ...e, remind: 'none' }, after), []);
+});
+
+test('model: prossima sveglia, giorni, salta e una volta sola', () => {
+  const fri = new Date(2026, 11, 11, 8).getTime();     // venerdì 11 dicembre, 8:00
+  const a = { enabled: 1, time: '07:00', days: '12345' };
+  assert.equal(M.nextAlarm(a, fri), new Date(2026, 11, 14, 7).getTime());
+  assert.equal(M.nextAlarm({ ...a, skip: '2026-12-14' }, fri), new Date(2026, 11, 15, 7).getTime());
+  assert.equal(M.nextAlarm({ ...a, enabled: 0 }, fri), null);
+  assert.equal(M.nextAlarm({ enabled: 1, time: '09:00', days: '', date: '2026-12-11' }, fri), new Date(2026, 11, 11, 9).getTime());
+  assert.equal(M.nextAlarm({ enabled: 1, time: '07:00', days: '', date: '2026-12-11' }, fri), null);
+  assert.equal(M.daysLabel('12345'), 'Giorni feriali');
+  assert.equal(M.daysLabel('135'), 'lun mer ven');
+  assert.equal(M.daysLabel(''), 'Una volta');
+});
+
+test('push e ICS: eventi e sveglie', async () => {
+  const u = db.getUserByUsername('marco');
+  const now = Date.now();
+  const hm = (ms) => { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  const soon = now + 60000;
+  const ymd = M.ymd(new Date(soon));
+  db.applyChanges(u.id, {
+    alarms: [{ id: 'push-alarm-1', time: hm(soon), days: '1234567', updated_at: now }],
+    events: [{ id: 'push-event-1', title: 'Call', start_date: ymd, start_time: hm(soon), remind: 'notify', remind_offset: 0, location: 'Teams', updated_at: now }],
+  });
+  const due = push.dueOthers(now, now + 2 * 60000).filter((x) => x.user === u.id);
+  assert.ok(due.some((x) => x.payload.alarmId === 'push-alarm-1' && x.payload.alarm));
+  assert.ok(due.some((x) => x.payload.eventId === 'push-event-1' && /Teams/.test(x.payload.body)));
+  assert.equal(push.dueOthers(now + 3 * 60000, now + 4 * 60000).filter((x) => x.user === u.id).length, 0);
+
+  const c = asUser('marco');
+  await c('/api/sync', { body: { since: 0, events: [{ id: 'ics-event-1', title: 'Ferie', start_date: '2026-12-21', end_date: '2026-12-24', updated_at: Date.now() }] } });
+  const r = await c('/api/calendar', { body: {} });
+  const txt = await (await fetch(base + new URL(r.json.url).pathname)).text();
+  assert.match(txt, /UID:ev-ics-event-1@raptor/);
+  assert.match(txt, /DTSTART;VALUE=DATE:20261221\r\nDTEND;VALUE=DATE:20261225/);
+  assert.match(txt, /LOCATION:Teams/);
+  assert.match(txt, /BEGIN:VALARM/);
+});

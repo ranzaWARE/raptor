@@ -34,17 +34,59 @@ object Reminders {
     private const val KEY_LIST = "reminders"
     private const val KEY_ACTIONS = "actions"
 
-    data class Item(val id: String, val at: Long, val title: String, val body: String, val alarm: Boolean) {
+    /**
+     * kind: "task" (promemoria di un task), "event" (evento del calendario) o
+     * "clock" (sveglia). Una sveglia che si ripete porta con sé ora, giorni
+     * (1 lunedì … 7 domenica) e il giorno da saltare: dopo che ha suonato,
+     * la successiva si programma qui, anche se l'interfaccia resta chiusa.
+     */
+    data class Item(
+        val id: String, val at: Long, val title: String, val body: String, val alarm: Boolean,
+        val kind: String = "task", val time: String = "", val days: String = "", val skip: String = "", val snooze: Int = SNOOZE_MIN,
+    ) {
+        val isTask get() = kind == "task"
+        val isSnoozed get() = id.endsWith(SNOOZED)
+
         fun toJson(): JSONObject = JSONObject().put("id", id).put("at", at).put("title", title).put("body", body).put("alarm", alarm)
+            .put("kind", kind).put("time", time).put("days", days).put("skip", skip).put("snooze", snooze)
         fun putInto(i: Intent): Intent = i.putExtra("id", id).putExtra("at", at).putExtra("title", title).putExtra("body", body).putExtra("alarm", alarm)
+            .putExtra("kind", kind).putExtra("time", time).putExtra("days", days).putExtra("skip", skip).putExtra("snooze", snooze)
 
         companion object {
-            fun from(o: JSONObject) = Item(o.getString("id"), o.getLong("at"), o.optString("title", "Task"), o.optString("body", ""), o.optBoolean("alarm"))
+            fun from(o: JSONObject) = Item(o.getString("id"), o.getLong("at"), o.optString("title", "Task"), o.optString("body", ""), o.optBoolean("alarm"),
+                o.optString("kind", "task").ifEmpty { "task" }, o.optString("time", ""), o.optString("days", ""), o.optString("skip", ""),
+                o.optInt("snooze", SNOOZE_MIN).coerceIn(1, 60))
             fun from(i: Intent): Item? {
                 val id = i.getStringExtra("id") ?: return null
-                return Item(id, i.getLongExtra("at", 0L), i.getStringExtra("title") ?: "Task", i.getStringExtra("body") ?: "", i.getBooleanExtra("alarm", false))
+                return Item(id, i.getLongExtra("at", 0L), i.getStringExtra("title") ?: "Task", i.getStringExtra("body") ?: "", i.getBooleanExtra("alarm", false),
+                    i.getStringExtra("kind") ?: "task", i.getStringExtra("time") ?: "", i.getStringExtra("days") ?: "", i.getStringExtra("skip") ?: "",
+                    i.getIntExtra("snooze", SNOOZE_MIN))
             }
         }
+    }
+
+    const val SNOOZED = "#posticipa"
+
+    /** Prossima volta di una sveglia che si ripete, dopo «after». */
+    fun nextAlarm(item: Item, after: Long): Long? {
+        val m = Regex("^(\\d{2}):(\\d{2})$").find(item.time) ?: return null
+        if (item.days.isEmpty()) return null
+        val c = java.util.Calendar.getInstance().apply {
+            timeInMillis = after
+            set(java.util.Calendar.HOUR_OF_DAY, m.groupValues[1].toInt())
+            set(java.util.Calendar.MINUTE, m.groupValues[2].toInt())
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        if (c.timeInMillis <= after) c.add(java.util.Calendar.DAY_OF_MONTH, 1)
+        val ymd = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT)
+        repeat(15) {
+            // Calendar: domenica 1 … sabato 7; qui lunedì 1 … domenica 7
+            val dow = (c.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7 + 1
+            if (item.days.contains(dow.toString()) && ymd.format(c.time) != item.skip) return c.timeInMillis
+            c.add(java.util.Calendar.DAY_OF_MONTH, 1)
+        }
+        return null
     }
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -70,11 +112,17 @@ object Reminders {
     @Synchronized
     fun setAll(ctx: Context, items: List<Item>) {
         val am = ctx.getSystemService(AlarmManager::class.java)
-        for (old in load(ctx)) {
+        val before = load(ctx)
+        // Sveglie ed eventi posticipati: l'interfaccia non li conosce, restano.
+        val snoozed = before.filter { it.isSnoozed && it.at > System.currentTimeMillis() }
+        for (old in before) {
             pending(ctx, old, PendingIntent.FLAG_NO_CREATE)?.let { am.cancel(it); it.cancel() }
         }
         val now = System.currentTimeMillis()
-        val future = items.filter { it.at > now }.distinctBy { it.id }
+        // Una sveglia che si ripete e che doveva suonare a telefono spento
+        // passa alla prossima volta.
+        val future = (items + snoozed).mapNotNull { if (it.at > now) it else if (it.kind == "clock" && !it.isSnoozed) nextAlarm(it, now)?.let { at -> it.copy(at = at) } else null }
+            .distinctBy { it.id }
         save(ctx, future)
         future.forEach { schedule(ctx, it) }
     }
@@ -140,7 +188,7 @@ object Reminders {
         if (nm.getNotificationChannel(CH_ALARM) == null) {
             val sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: Settings.System.DEFAULT_ALARM_ALERT_URI
             nm.createNotificationChannel(NotificationChannel(CH_ALARM, "Sveglie", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Task con promemoria a sveglia: suonano anche in silenzioso"
+                description = "Sveglie e promemoria a sveglia: suonano anche in silenzioso"
                 setSound(sound, AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ALARM)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -172,9 +220,10 @@ object Reminders {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(open)
         // La fine di un pomodoro non è un task: niente Fatto / Posticipa.
+        // Eventi e sveglie non si spuntano: solo Posticipa.
         if (item.id != "pomodoro") {
-            b.addAction(0, "Fatto", actionIntent(ctx, ACTION_DONE, item))
-                .addAction(0, "Tra $SNOOZE_MIN min", actionIntent(ctx, ACTION_SNOOZE, item))
+            if (item.isTask) b.addAction(0, "Fatto", actionIntent(ctx, ACTION_DONE, item))
+            b.addAction(0, "Tra ${item.snooze} min", actionIntent(ctx, ACTION_SNOOZE, item))
         }
         if (item.alarm) {
             val full = PendingIntent.getActivity(ctx, nid,

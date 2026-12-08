@@ -1,6 +1,6 @@
 // Calendario in sola lettura (iCalendar) per Outlook, Google e telefono:
 // ogni utente può creare un link segreto /cal/<codice>.ics da aggiungere come
-// "calendario da Internet". Contiene i task aperti con una data.
+// "calendario da Internet". Contiene i task aperti con una data e gli eventi.
 const M = require('./public/js/model.js');
 
 const esc = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
@@ -26,7 +26,7 @@ function rrule(r) {
   return { daily: 'RRULE:FREQ=DAILY', weekdays: `RRULE:FREQ=WEEKLY;BYDAY=${BYDAY}`, weekly: 'RRULE:FREQ=WEEKLY', monthly: 'RRULE:FREQ=MONTHLY', yearly: 'RRULE:FREQ=YEARLY' }[r] || null;
 }
 
-function build(tasks, projects, { name = 'Raptor', now = Date.now() } = {}) {
+function build(tasks, projects, { name = 'Raptor', now = Date.now(), events = [] } = {}) {
   const proj = new Map(projects.map((p) => [p.id, p]));
   const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ranzaWARE//Raptor//IT', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
     `X-WR-CALNAME:${esc(name)}`, 'X-PUBLISHED-TTL:PT15M', 'REFRESH-INTERVAL;VALUE=DURATION:PT15M'];
@@ -51,6 +51,27 @@ function build(tasks, projects, { name = 'Raptor', now = Date.now() } = {}) {
     if (p) L.push(`CATEGORIES:${esc(p.name)}`);
     const rr = rrule(t.repeat);
     if (rr) L.push(rr);
+    L.push('END:VEVENT');
+  }
+  // Eventi del calendario: inizio e fine veri, luogo, promemoria.
+  for (const e of events) {
+    if (e.deleted || !e.start_date) continue;
+    L.push('BEGIN:VEVENT', `UID:ev-${e.id}@raptor`, `DTSTAMP:${stamp(e.updated_at || now)}`);
+    const end = M.evEnd(e);
+    if (e.start_time) {
+      const sp = M.eventSpan(e, e.start_date);
+      L.push(`DTSTART:${stamp(sp.start)}`, `DTEND:${stamp(sp.end)}`);
+    } else {
+      L.push(`DTSTART;VALUE=DATE:${day(e.start_date)}`, `DTEND;VALUE=DATE:${day(M.addDays(end, 1))}`, 'TRANSP:TRANSPARENT');
+    }
+    L.push(`SUMMARY:${esc(e.title || 'Evento')}`);
+    if (e.location) L.push(`LOCATION:${esc(e.location)}`);
+    if (e.notes) L.push(`DESCRIPTION:${esc(e.notes)}`);
+    const rr = rrule(e.repeat);
+    if (rr) L.push(rr);
+    if (e.remind && e.remind !== 'none') {
+      L.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(e.title || 'Evento')}`, `TRIGGER:-PT${Number(e.remind_offset) || 0}M`, 'END:VALARM');
+    }
     L.push('END:VEVENT');
   }
   L.push('END:VCALENDAR');

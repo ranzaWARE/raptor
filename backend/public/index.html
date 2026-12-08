@@ -85,6 +85,11 @@
       <h2 id="taskSheetTitle">Nuovo task</h2>
       <button type="button" class="iconBtn" data-close aria-label="Chiudi"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
+    <div class="seg kindSeg" id="fKind" role="group" aria-label="Cosa aggiungi">
+      <button type="button" data-kind="task" aria-pressed="true">Task</button>
+      <button type="button" data-kind="event">Evento</button>
+      <button type="button" data-kind="alarm">Sveglia</button>
+    </div>
     <label class="sr" for="fTitle">Titolo</label>
     <div class="titleRow">
       <input class="inp title" id="fTitle" name="title" placeholder="Es. domani alle 9 chiama Mario #lavoro" required maxlength="500" autocomplete="off" enterkeyhint="done">
