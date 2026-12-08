@@ -659,15 +659,16 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
   .gHelp{ display: none; }
 }
 
-/* ── PC largo: menu, elenco, calendario ────────────────── */
-.rail, .calPane{ display: none; }
+/* ── PC largo: header di AUROR, progetti, elenco, calendario ── */
+.rail, .calPane, .dsHeaderRail{ display: none; }
 @media (min-width: 1280px){
   :root{ --railW: clamp(200px, 15vw, 240px); --midW: clamp(430px, 33vw, 600px); --calW: calc(100vw - var(--railW) - var(--midW)); }
-  .app{ display: grid; grid-template-columns: var(--railW) var(--midW) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: "rail top cal" "rail main cal" "rail dock cal"; }
+  .app{ display: grid; grid-template-columns: var(--railW) var(--midW) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; grid-template-areas: "head head head" "rail top cal" "rail main cal" "rail dock cal"; }
   body.wideBoard .app{ grid-template-columns: var(--railW) minmax(0, 1fr) 0; }
   body.wideBoard .top > *{ max-width: none; }
   body.wideBoard .calPane{ display: none; }
-  .top{ grid-area: top; }
+  .top{ grid-area: top; background-image: none; }
+  .top .actions{ display: none; }
   .main{ grid-area: main; padding-bottom: 24px; }
   .dock{ grid-area: dock; position: static; padding: 6px 16px 16px; background: none; }
   .tabs{ display: none; }
@@ -678,28 +679,43 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
   body.selecting .toast{ bottom: 150px; }
   body.wideBoard .toast{ left: calc(var(--railW) + (100vw - var(--railW)) / 2); }
 
-  /* Menu */
-  .rail{ grid-area: rail; display: flex; flex-direction: column; gap: 4px; min-height: 0; padding: 16px 12px; background: var(--surface-raised); border-right: 1px solid var(--border-soft); overflow-y: auto; }
-  .railHead{ display: flex; align-items: center; gap: 10px; padding: 4px 8px 14px; }
-  .railHead b{ font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
-  .railLogo{ width: 34px; height: 34px; border-radius: 9px; }
-  .railItem{ display: flex; align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; color: var(--text-secondary); font-size: 15px; font-weight: 500; text-align: left; }
+  /* Header flottante: lo stesso di AUROR (ui.css, .dsHeader). Segno scuro su
+     --text, alto 28 px; l'impronta è una maschera e segue il tema. */
+  .dsHeaderRail{ grid-area: head; display: block; position: relative; z-index: 50; padding: 10px 10px 0; background: var(--surface); }
+  .dsHeader{ height: 48px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--auror-r); box-shadow: var(--shadow-sm); display: flex; align-items: center; justify-content: space-between; padding: 0 16px; gap: 12px; }
+  .dsBrand{ display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: .3px; font-size: 15px; color: var(--text); min-width: 0; flex-shrink: 0; }
+  .dsBrandMark{ height: 28px; min-width: 28px; padding: 0 5px; border-radius: var(--auror-r); background: var(--text); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .markFoot{ display: block; width: 18px; height: 20px; background: var(--surface-raised); -webkit-mask: url(../icons/mark.svg) center / contain no-repeat; mask: url(../icons/mark.svg) center / contain no-repeat; }
+  .dsBrand .dsPage{ display: flex; align-items: center; gap: 10px; min-width: 0; font-weight: 500; color: var(--text-secondary); }
+  .dsBrand .dsPage:empty{ display: none; }
+  .dsBrand .dsPage::before{ content: ""; width: 1px; height: 16px; background: var(--border); transform: rotate(18deg); flex-shrink: 0; }
+  .dsHeader nav{ flex: 1 1 auto; min-width: 0; display: flex; gap: 2px; overflow-x: auto; justify-content: center; font-size: 12px; scrollbar-width: none; }
+  .dsHeader nav button{ font: inherit; border: none; background: transparent; color: var(--text-muted); padding: 6px 10px; border-radius: var(--auror-r); white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; transition: background var(--auror-dur-fast) ease, color var(--auror-dur-fast) ease; }
+  .dsHeader nav button:hover{ background: var(--surface); color: var(--text); }
+  .dsHeader nav button[aria-current="page"]{ color: var(--text); font-weight: 600; background: var(--accent-soft); }
+  .dsHeader nav .n{ font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text-muted); font-weight: 500; }
+  .dsHeaderRight{ display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .hBtn{ width: 32px; height: 32px; border-radius: var(--auror-r); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text-secondary); display: inline-grid; place-items: center; padding: 0; }
+  .hBtn:hover{ background: var(--surface); color: var(--text); }
+  .hBtn svg.i{ width: 16px; height: 16px; }
+  .hBtn.accent{ background: var(--accent); border-color: var(--accent); color: var(--text-on-accent); }
+  .hBtn.accent:hover{ background: var(--accent-hover); border-color: var(--accent-hover); color: var(--text-on-accent); }
+
+  /* Progetti */
+  .rail{ grid-area: rail; display: flex; flex-direction: column; gap: 4px; min-height: 0; padding: 12px 12px 16px; overflow-y: auto; }
+  .railItem{ display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--auror-r); background: transparent; color: var(--text-secondary); font-size: 14px; font-weight: 500; text-align: left; }
   .railItem span:not(.n){ flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .railItem:hover{ background: var(--surface-sunken); color: var(--text); }
-  .railItem[aria-current="page"]{ background: var(--accent-soft); color: var(--text); font-weight: 700; box-shadow: inset 3px 0 0 var(--accent); }
-  .railItem svg.i{ width: 19px; height: 19px; color: var(--text-muted); }
-  .railItem[aria-current="page"] svg.i{ color: var(--accent); }
-  .railItem .n{ font-size: 12px; font-weight: 600; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-  .railItem kbd{ font-size: 11px; padding: 1px 5px; min-width: 0; }
-  .railItem .pdot{ width: 10px; height: 10px; border-radius: 3px; flex: none; margin: 0 4px; }
+  .railItem:hover{ background: var(--surface-raised); color: var(--text); }
+  .railItem[aria-current="page"]{ background: var(--accent-soft); color: var(--text); font-weight: 600; }
+  .railItem .n{ font-size: 11px; font-weight: 500; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .railItem .pdot{ width: 8px; height: 8px; border-radius: 2px; flex: none; margin: 0 2px; }
   .railItem.over{ outline: 2px dashed var(--accent); outline-offset: -2px; }
-  .railSec{ display: flex; align-items: center; justify-content: space-between; margin: 18px 10px 4px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--kick); }
-  .railAdd{ width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: var(--text-muted); display: flex; align-items: center; justify-content: center; }
-  .railAdd:hover{ background: var(--surface-sunken); }
+  .railSec{ display: flex; align-items: center; justify-content: space-between; margin: 4px 10px 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--text-muted); }
+  .railAdd{ width: 26px; height: 26px; border: 0; border-radius: var(--auror-r); background: transparent; color: var(--text-muted); display: flex; align-items: center; justify-content: center; }
+  .railAdd:hover{ background: var(--surface-raised); }
   .railAdd svg.i{ width: 16px; height: 16px; }
   .railProj{ display: flex; flex-direction: column; gap: 2px; }
   .railHint{ margin: 4px 10px; font-size: 13px; color: var(--text-muted); }
-  .railFoot{ margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border-soft); display: flex; flex-direction: column; gap: 2px; }
 
   /* Calendario */
   .calPane{ grid-area: cal; display: flex; flex-direction: column; min-height: 0; padding: 16px 16px 12px; background: var(--surface-raised); border-left: 1px solid var(--border-soft); }

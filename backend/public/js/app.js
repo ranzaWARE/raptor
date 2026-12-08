@@ -624,33 +624,29 @@
     toast(`${t.title}: ${relDate(day).toLowerCase()}`, 'Annulla', () => S.saveTask(prev));
   });
 
-  // ── PC largo: menu a sinistra e calendario a destra ────────
-  // Da 1280 px la schermata ha tre colonne: menu con le sezioni e i progetti,
-  // l'elenco al centro, il mese a destra con i task di ogni giorno. Si
-  // trascinano i task su un giorno, su «Senza data» o su un progetto.
+  // ── PC largo: header di AUROR, progetti a sinistra, calendario a destra ──
+  // Da 1280 px: in alto l'header flottante di AUROR (segno, nome, pagina,
+  // sezioni, comandi); sotto tre colonne: progetti, elenco, mese con i task
+  // di ogni giorno. Si trascinano i task su un giorno, su «Senza data» o su
+  // un progetto.
   const deskMq = matchMedia('(min-width: 1280px)');
   const desk = () => deskMq.matches;
   function renderRail() {
     const d = today(), t0 = M.today();
     const navTab = ui.tab === 'progetto' ? 'progetti' : ui.tab;
-    const item = (tab, icon, label, n) => `<button class="railItem" data-tab="${tab}" aria-current="${navTab === tab && ui.tab !== 'progetto' ? 'page' : 'false'}">${ic(icon)}<span>${label}</span>${n ? `<span class="n">${n}</span>` : ''}</button>`;
+    const item = (tab, label, n) => `<button data-tab="${tab}" aria-current="${navTab === tab ? 'page' : 'false'}">${label}${n ? `<span class="n">${n}</span>` : ''}</button>`;
+    $('#deskNav').innerHTML = item('oggi', 'Oggi', d.late.length + d.todayAll.length)
+      + item('prossimi', 'Prossimi', open().filter((t) => t.due_date && t.due_date > t0).length)
+      + item('progetti', 'Progetti', 0);
+    const proj = ui.tab === 'progetto' && projectList().find((p) => p.id === ui.project);
+    $('#deskPage').textContent = proj ? proj.name : ({ oggi: 'Oggi', prossimi: 'Prossimi', progetti: 'Progetti' })[ui.tab] || '';
     const projs = projectList().map((p) => {
       const n = open().filter((t) => inProject(t, p.id) && !isSub(t)).length;
       const on = ui.tab === 'progetto' && ui.project === p.id;
       return `<button class="railItem proj" data-proj="${esc(p.id)}" data-drop="proj:${p.id === 'none' ? '' : esc(p.id)}" aria-current="${on ? 'page' : 'false'}"><i class="pdot" style="background:${esc(p.color)}"></i><span>${esc(p.name)}</span>${n ? `<span class="n">${n}</span>` : ''}</button>`;
     }).join('');
-    $('#rail').innerHTML = `<div class="railHead"><img class="railLogo" src="icons/icon.svg" alt="" aria-hidden="true"><b>Raptor</b></div>
-      <nav class="railNav" aria-label="Sezioni">
-        ${item('oggi', 'sun', 'Oggi', d.late.length + d.todayAll.length)}
-        ${item('prossimi', 'cal', 'Prossimi', open().filter((t) => t.due_date && t.due_date > t0).length)}
-        ${item('progetti', 'folder', 'Progetti', 0)}
-      </nav>
-      <div class="railSec"><span>Progetti</span><button class="railAdd" data-act="projects" aria-label="Gestisci progetti">${ic('plus')}</button></div>
-      <div class="railProj">${projs || '<p class="railHint">Nessun progetto</p>'}</div>
-      <div class="railFoot">
-        <button class="railItem" data-act="cmd">${ic('term')}<span>Comandi</span><kbd>Ctrl K</kbd></button>
-        <button class="railItem" data-act="settings">${ic('gear')}<span>Impostazioni</span></button>
-      </div>`;
+    $('#rail').innerHTML = `<div class="railSec"><span>Progetti</span><button class="railAdd" data-act="projects" aria-label="Gestisci progetti">${ic('plus')}</button></div>
+      <div class="railProj">${projs || '<p class="railHint">Nessun progetto</p>'}</div>`;
   }
   let paneMax = 3;
   function renderPane() {
@@ -899,6 +895,8 @@
     if (a === 'projects') openProjects();
     if (a === 'cmd') openCmd();
     if (a === 'settings') openSettings();
+    if (a === 'search') $('#btnSearch').click();
+    if (a === 'theme') setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
     if (a === 'paneToday' || a === 'panePrev' || a === 'paneNext') {
       const now = new Date(), cur = ui.pane || { y: now.getFullYear(), m: now.getMonth() };
       const d = a === 'paneToday' ? now : new Date(cur.y, cur.m + (a === 'paneNext' ? 1 : -1), 1);
