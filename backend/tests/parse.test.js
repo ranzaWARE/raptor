@@ -34,7 +34,7 @@ test('giorni della settimana', () => {
   check('questo sabato cinema', { due_date: '2026-12-05' });
   check('mercoledi riunione', { title: 'Riunione', due_date: '2026-12-09' });
   check('entro venerdì consegna', { title: 'Consegna', due_date: '2026-12-11' });
-  check('chiamare Mario lunedì alle 3', { title: 'Chiamare Mario', due_date: '2026-12-07', due_time: '15:00' });
+  check('chiamare Mario lunedì alle 3', { title: 'Chiamare Mario', due_date: '2026-12-07', due_time: '03:00' });
   check('lunedì 9:30 standup', { title: 'Standup', due_date: '2026-12-07', due_time: '09:30' });
 });
 
@@ -60,8 +60,8 @@ test('tra quanto', () => {
 
 test('ore', () => {
   check('alle 9 chiama fornitore', { title: 'Chiama fornitore', due_date: '2026-12-06', due_time: '09:00' });
-  check('alle 3 e mezza dentista', { due_time: '15:30' });
-  check("all'una pranzo", { title: 'Pranzo', due_time: '13:00' });
+  check('alle 3 e mezza dentista', { due_time: '03:30' });
+  check("all'una pranzo", { title: 'Pranzo', due_time: '01:00' });
   check('a mezzogiorno pranzo', { title: 'Pranzo', due_time: '12:00' });
   check('alle 23 controllo', { due_date: '2026-12-05', due_time: '23:00' });
 });
@@ -124,4 +124,53 @@ test('luogo: quando arrivo / quando esco', () => {
   assert.deepEqual([r.place.name, r.place.on, r.place.lat], ['Casa', 'arrive', 45.4]);
   const u = check("chiama Mario quando esco dall'ufficio", { title: 'Chiama Mario' }, { places });
   assert.deepEqual([u.place.name, u.place.on, u.place.lat], ['Ufficio', 'leave', undefined]);
+});
+
+// Issue #21: come Todoist. Riferimento: martedì 8 dicembre 2026, ore 10:00.
+const now8 = new Date(2026, 11, 8, 10, 0);
+const p8 = (text, extra = {}) => parse(text, { now: now8, projects, ...extra });
+
+test('ore letterali: niente +12', () => {
+  assert.deepEqual([p8('alle 6 palestra').due_date, p8('alle 6 palestra').due_time], ['2026-12-09', '06:00']);
+  assert.equal(p8('alle 6 di sera palestra').due_time, '18:00');
+  assert.equal(p8('alle 18 palestra').due_time, '18:00');
+});
+
+test('«prossimo»: il giorno della settimana dopo', () => {
+  assert.equal(p8('venerdì prossimo spesa').due_date, '2026-12-18');
+  assert.equal(p8('prossimo lunedì spesa').due_date, '2026-12-14');
+  assert.equal(p8('domenica prossima spesa').due_date, '2026-12-20');
+  assert.equal(p8('venerdì spesa').due_date, '2026-12-11');
+  assert.equal(parse('venerdì prossimo spesa', { now: new Date(2026, 11, 12, 10, 0) }).due_date, '2026-12-18');
+});
+
+test('giorno della settimana che non combacia: resta nel titolo', () => {
+  const r = p8('lunedì 15 dicembre dentista');
+  assert.deepEqual([r.title, r.due_date], ['Lunedì dentista', '2026-12-15']);
+  const t = p8('martedì 15 dicembre dentista');
+  assert.deepEqual([t.title, t.due_date], ['Dentista', '2026-12-15']);
+  const k = p8('lunedì 15 dicembre dentista', { ignore: [r.tokens[0].text] });
+  assert.deepEqual([k.title, k.due_date], ['lunedì 15 dicembre dentista', null]);
+});
+
+test('tenere nel titolo salta solo un\'occorrenza', () => {
+  const r = p8('domani spesa domani', { ignore: ['domani'] });
+  assert.deepEqual([r.title, r.due_date], ['Domani spesa', '2026-12-09']);
+  const t = p8('domani spesa domani', { ignore: ['domani', 'domani'] });
+  assert.deepEqual([t.title, t.due_date], ['domani spesa domani', null]);
+});
+
+test('ora già passata: token segnato, data letterale', () => {
+  const r = p8('oggi alle 7 chiama');
+  assert.deepEqual([r.due_date, r.due_time], ['2026-12-08', '07:00']);
+  assert.deepEqual(r.tokens.map((t) => !!t.past), [true, true]);
+  assert.ok(!p8('oggi alle 11 chiama').tokens.some((t) => t.past));
+  assert.ok(!p8('alle 7 chiama').tokens.some((t) => t.past)); // senza giorno: domani
+  assert.ok(!p8('oggi chiama').tokens.some((t) => t.past));
+});
+
+test('solo data e ora: titolo vuoto, sveglie e promemoria no', () => {
+  assert.equal(p8('venerdì alle 18').title, '');
+  assert.equal(p8('svegliami domani alle 6').title, 'Sveglia');
+  assert.equal(p8('ricordami domani alle 9').title, 'Promemoria');
 });

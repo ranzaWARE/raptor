@@ -70,7 +70,7 @@ function taskFromMail(mail, { now = new Date() } = {}) {
   const subject = String(mail.subject || '').replace(/^\s*((re|r|fw|fwd|i|inoltra)\s*:\s*)+/i, '').trim() || 'Task da email';
   const r = P.parse(subject, { now, projects, newProjects: false });
   const t = {
-    id: crypto.randomUUID(), title: r.title, notes: cleanBody(mail.text), status: 'todo', project_id: r.project_id,
+    id: crypto.randomUUID(), title: r.title || subject, notes: cleanBody(mail.text), status: 'todo', project_id: r.project_id,
     due_date: r.due_date, due_time: r.due_time, repeat: r.repeat, priority: r.priority || 0, remind: r.remind,
     remind_offset: r.remind_offset, position: Date.now(), created_at: Date.now(), updated_at: Date.now(),
   };

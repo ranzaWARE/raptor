@@ -333,6 +333,8 @@ test('task via email: mittente registrato, oggetto letto come la barra', async (
   assert.equal(r.task.notes, 'Dettagli qui.');
   assert.equal(r.files, 1);
   assert.equal(db.listAttachments(r.task.id)[0].name, 'offerta.pdf');
+  const only = mail.taskFromMail({ from: { value: [{ address: 'marco@azienda.it' }] }, subject: 'venerdì alle 18', text: '' }, { now: new Date() });
+  assert.equal(only.task.title, 'venerdì alle 18');
 });
 
 test('luogo del task: validato e restituito come oggetto', async () => {
