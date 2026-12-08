@@ -1876,6 +1876,8 @@
     const body = $('#sideBody');
     const draw = () => {
       body.innerHTML = head('Progetti') + `<div class="setList">
+        <form class="projRow" id="newProj"><label class="sr" for="np">Nuovo progetto</label><input class="inp" id="np" placeholder="Nome del nuovo progetto" maxlength="120" required><button class="btn primary sm" type="submit">Aggiungi</button></form>
+        ${S.projects().length ? '<p class="hint">I tuoi progetti: tocca un nome per rinominarlo.</p>' : ''}
         ${S.projects().map((p) => p.owner ? `<div class="projRow">
           <i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt grow"><b>${esc(p.name)}</b><small>Condiviso da ${esc(p.owner)}</small></div>
           <button class="btn sm" data-pshare="${p.id}">Persone</button>
@@ -1885,7 +1887,6 @@
           ${S.hasServer() ? `<button class="iconBtn" data-pshare="${p.id}" aria-label="Condividi ${esc(p.name)}">${ic('people')}${p.members ? `<span class="badge">${p.members}</span>` : ''}</button>` : ''}
           <button class="iconBtn" data-pdel="${p.id}" aria-label="Elimina ${esc(p.name)}">${ic('close')}</button>
         </div>`).join('') || '<p class="hint">Nessun progetto. I progetti raggruppano i task e li colorano nelle viste.</p>'}
-        <form class="projRow" id="newProj"><label class="sr" for="np">Nuovo progetto</label><input class="inp" id="np" placeholder="Nuovo progetto" maxlength="120" required><button class="btn primary sm" type="submit">Aggiungi</button></form>
       </div>`;
       $('#newProj', body).addEventListener('submit', (e) => {
         e.preventDefault();
@@ -1912,6 +1913,8 @@
     };
     draw();
     if (!side.open) side.showModal();
+    // Il cursore va sul nuovo progetto: scrivere subito non rinomina quello esistente.
+    $('#np', body).focus();
   }
 
   // Condividi un progetto con un collega (stesso server): vede e modifica i
