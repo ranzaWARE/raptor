@@ -1534,6 +1534,7 @@
     fRemind = v.remind || 'none'; fOffset = v.remind_offset || 0;
     paintRemind();
     $('#fDelete').hidden = !t;
+    $('#fDelAsk').hidden = true;
     parsed = null; keepText = []; byHand = new Set();
     base = { date: $('#fDate').value, time: $('#fTime').value, project: $('#fProject').value, repeat: $('#fRepeat').value, remind: fRemind, offset: fOffset, priority: fPriority, place: fPlace };
     $('#fParsed').hidden = true;
@@ -1814,9 +1815,29 @@
   }
   $('#fDelete').addEventListener('click', () => {
     if (!editing) return;
-    const id = editing.id;
+    const t = editing;
+    // Task ricorrente: prima si chiede se saltare solo questa volta o togliere tutta la serie.
+    if (M.isRepeat(t.repeat) && t.due_date && t.status !== 'done') {
+      $('#fDelOne').textContent = `Solo ${relDate(t.due_date).toLowerCase()}`;
+      $('#fDelAsk').hidden = false;
+      $('#fDelAsk').scrollIntoView({ block: 'nearest' });
+      return;
+    }
     sheet.close();
-    deleteWithUndo(id);
+    deleteWithUndo(t.id);
+  });
+  $('#fDelAsk').addEventListener('click', (e) => {
+    const k = e.target.closest('[data-del]')?.dataset.del;
+    if (!k || !editing) return;
+    if (k === 'no') { $('#fDelAsk').hidden = true; return; }
+    const t = editing;
+    sheet.close();
+    if (k === 'all') return deleteWithUndo(t.id);
+    // Solo questa volta: passa alla prossima data, senza contarla come fatta.
+    const { status, completed_at, ...next } = M.nextAfterDone(t);
+    const old = { due_date: t.due_date, remind_at: t.remind_at, reminded_at: t.reminded_at };
+    S.saveTask({ ...t, ...next });
+    toast(`Saltato ${relDate(old.due_date).toLowerCase()}: ora ${relDate(next.due_date).toLowerCase()}`, 'Annulla', () => { const x = S.task(t.id); if (x) S.saveTask({ ...x, ...old }); });
   });
   // «#spesa» senza un progetto con quel nome: lo crea.
   function newProjectFromText() {
