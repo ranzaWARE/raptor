@@ -160,6 +160,19 @@
   --accent-tint:        var(--auror-brand-tint);
   --accent-ring:        var(--auror-brand-ring);
 
+  /* Stati interattivi — REGOLA RAPTOR: niente hover o selezioni tenui.
+     Hover, elemento selezionato (tastiera, aria-current, aria-pressed,
+     aria-expanded) e zona di rilascio usano SOLO questa coppia:
+     sfondo pieno + testo a contrasto. Vietati per gli stati: grigi
+     leggeri (--surface-sunken), --accent-soft/--accent-tint, color-mix
+     trasparenti, filtri brightness, ombre o bordi che compaiono al
+     passaggio del mouse. I figli (icone, small, contatori) ereditano il
+     colore del testo. Gli hover stanno dentro @media (hover: hover),
+     così al tocco sul telefono non restano accesi. Azioni distruttive:
+     sfondo --danger pieno e testo bianco. */
+  --state-bg:           var(--accent);
+  --state-text:         #111827;
+
   /* Status */
   --success:            var(--auror-success);
   --warn:               var(--auror-warn);
@@ -239,14 +252,13 @@
     background var(--auror-dur-base) var(--auror-ease);
 }
 .aurorSwitch input:checked + .track{
-  background: var(--accent-soft);
-  border-color: var(--accent-ring);
+  background: var(--state-bg);
+  border-color: var(--state-bg);
 }
 .aurorSwitch input:checked + .track .thumb{
   left: calc(var(--aurorSw-w) - var(--aurorSw-thumb) - var(--aurorSw-pad) - 2px);
-  background: var(--accent);
+  background: var(--state-text);
 }
-.aurorSwitch:hover .track{ border-color: var(--text-secondary); }
 .aurorSwitch input:focus-visible + .track{
   box-shadow: var(--focus-ring);
 }
@@ -285,6 +297,8 @@
   --accent-soft:        rgba(245,160,0,.18);
   --accent-tint:        rgba(245,160,0,.10);
   --accent-ring:        rgba(245,160,0,.55);
+  /* Sull'ambra il testo resta scuro anche nel tema scuro (contrasto). */
+  --text-on-accent:     #111827;
 
   /* Inverse stays dark — same values, but borders pop a little more */
   --inverse-surface:    #0a121a;
@@ -343,7 +357,7 @@
 
   --surface:            #ffffff;
   --surface-raised:     #ffffff;
-  --surface-sunken:     #ededed;   /* hover / well — only grey in the system */
+  --surface-sunken:     #ededed;   /* well — only grey in the system (mai per hover) */
   --surface-canvas:     #ffffff;
   --surface-overlay:    rgba(0,0,0,.35);
 
@@ -363,6 +377,8 @@
   --accent-soft:        #ffffff;
   --accent-tint:        #ffffff;
   --accent-ring:        #000;
+  --state-bg:           #000;
+  --state-text:         #ffffff;
 
   --success:            #000;
   --warn:               #000;
