@@ -290,7 +290,7 @@
         <div class="rows">${evs.map(eventRowHtml).join('')}${ts.map((t) => rowHtml(t, { date: false })).join('')}</div></section>`;
     }
     html += section('Senza data', open().filter((t) => !t.due_date).sort(byDue), { cls: 'muted' });
-    if (!days.length && !open().some((t) => !t.due_date)) html += emptyHtml('aspetta', 'Niente in arrivo', 'Scrivi un task qui sotto: «venerdì alle 9 riunione».');
+    if (!days.length && !open().some((t) => !t.due_date)) html += emptyHtml('aspetta', 'Niente in arrivo', 'Tocca + e scrivi come parli: «venerdì alle 9 riunione».');
     return html + '</div>';
   }
   function dotsFor(s) {
@@ -384,7 +384,7 @@
     html += section('Oggi', o.filter((t) => t.due_date === t0 && !isLate(t)).sort(byDue), { cls: 'amber', meta: { date: false, project: false } });
     html += section('Prossimi giorni', o.filter((t) => t.due_date > t0).sort(byDue), { meta: { project: false } });
     html += section('Senza data', o.filter((t) => !t.due_date).sort(byDue), { cls: 'muted', meta: { project: false } });
-    if (!o.length) html += emptyHtml('dorme', 'Niente da fare', 'Scrivi un task qui sotto: finisce in questo progetto.');
+    if (!o.length) html += emptyHtml('dorme', 'Niente da fare', 'Tocca + per un task: finisce in questo progetto.');
     if (done.length) {
       html += `<section><h2 class="secTitle muted"><i></i><button data-act="toggleDone" aria-expanded="${ui.showDone}">Fatti · ${done.length} <span class="more">${ui.showDone ? 'Nascondi' : 'Mostra'}</span></button></h2>
         ${ui.showDone ? `<div class="rows">${done.map((t) => rowHtml(t, { project: false })).join('')}</div>` : ''}</section>`;
@@ -428,7 +428,7 @@
       <div class="seg mini" role="group" aria-label="Scala"><button data-act="gDay" aria-pressed="${ui.gZoom === 'day'}">Giorni</button><button data-act="gWeek" aria-pressed="${ui.gZoom === 'week'}">Settimane</button></div>
       ${doneN ? `<button class="chip" data-act="gDone" aria-pressed="${ui.gDone}">Fatti · ${doneN}</button>` : ''}
       <span class="gHelp">Trascina una barra per spostarla, un bordo per cambiare la durata, il pallino su un altro task: viene dopo.</span></div>`;
-    if (!order.length) return `<div class="gantt">${tools}${emptyHtml('dorme', 'Niente da pianificare', 'Scrivi un task qui sotto: compare qui, poi lo trascini sui giorni.')}</div>`;
+    if (!order.length) return `<div class="gantt">${tools}${emptyHtml('dorme', 'Niente da pianificare', 'Tocca + per un task: compare qui, poi lo trascini sui giorni.')}</div>`;
     const dw = gDW(), { a, n } = ganttRange(order), W = n * dw, H = order.length * G_RH, t0 = M.today();
     const idx = new Map(order.map((t, i) => [t.id, i]));
     // Intestazione: mesi, poi giorni (o settimane).
@@ -874,7 +874,7 @@
     const na = nextAlarmOverall();
     $('#nSveglie').textContent = na ? na.a.time : '–';
     const p = ui.tab === 'progetto' ? currentProject() : null;
-    $('#quick').placeholder = p ? `Nuovo task in ${p.name}…` : ui.tab === 'prossimi' && ui.sel ? `Nuovo task ${relDate(ui.sel).toLowerCase()}…` : ui.tab === 'sveglie' ? 'Nuova sveglia: alle 7 giorni feriali' : 'Scrivi un task: domani alle 9 chiama Mario';
+    $('#quick').placeholder = p ? `Nuovo task in ${p.name}…` : ui.tab === 'prossimi' && ui.sel ? `Nuovo task ${relDate(ui.sel).toLowerCase()}…` : 'Scrivi un task: domani alle 9 chiama Mario';
     $('#settingsDot').hidden = !needsAttention();
     document.body.classList.toggle('wideBoard', ui.tab === 'progetto' && ui.projView !== 'list');
     if (desk()) { renderRail(); renderPane(); }
@@ -962,7 +962,7 @@
     if (a === 'settings') openSettings();
     if (a === 'search') $('#btnSearch').click();
     if (a === 'conflicts') openConflicts();
-    if (a === 'newTask') openTask(null, composeDefaults());
+    if (a === 'newTask') newItem();
     if (a === 'alarms') showAlarms();
     if (a === 'newAlarm') openAlarm(null);
     if (a === 'newEvent') openEvent(null, { start_date: composeDefaults().due_date || M.today() });
@@ -974,7 +974,7 @@
       renderPane();
     }
     if (a === 'colNew') addColumn(ui.project);
-    if (a === 'compose') openTask(null, composeDefaults());
+    if (a === 'compose') newItem();
     if (a === 'intro') playIntro();
     if (a === 'stats') openStats();
     if (a === 'lateToToday') {
@@ -1019,7 +1019,6 @@
   }
   function quickSave() {
     const text = $('#quick').value.trim();
-    if (ui.tab === 'sveglie') return text ? quickOther(/^\s*(sveglia|evento|appuntamento)\b/i.test(text) ? text : 'sveglia ' + text) : openAlarm(null);
     if (!text) return openTask(null, composeDefaults());
     if (quickOther(text)) return;
     const r = qParse();
@@ -1044,7 +1043,6 @@
   $('#qParsed').addEventListener('click', (e) => { const b = e.target.closest('[data-qkeep]'); if (b) { qKeep.push(b.dataset.qkeep); paintQuick(); $('#quick').focus(); } });
   // Dettagli: il pannello completo con quello che hai già scritto.
   $('#qMore').addEventListener('click', () => {
-    if (ui.tab === 'sveglie') return openAlarm(null);
     const text = $('#quick').value;
     openTask(null, composeDefaults());
     if (text.trim()) { $('#fTitle').value = text; keepText = [...qKeep]; liveParse(); $('#quick').value = ''; qKeep = []; paintQuick(); }
@@ -2771,7 +2769,7 @@
     if (typing || e.ctrlKey || e.metaKey || e.altKey || modalOpen() || document.querySelector('.alarmOverlay')) return;
     const k = e.key.toLowerCase();
     const act = {
-      n: () => (desk() ? openTask(null, composeDefaults()) : $('#quick').focus()),
+      n: newItem,
       '+': () => openTask(null, composeDefaults()),
       e: () => openEvent(null, { start_date: composeDefaults().due_date || M.today() }),
       a: showAlarms,
@@ -3217,6 +3215,12 @@
   }
   function renderSveglie() {
     return `<div class="setList alPage">${alarmRowsHtml()}<p class="hint">${esc(alarmHint())}</p></div>`;
+  }
+  // Il + (header sul PC, in basso a destra sul telefono): un task nuovo nella
+  // vista in cui sei, o una sveglia nuova nella scheda Sveglie.
+  function newItem() {
+    if (ui.tab === 'sveglie' && !desk()) return openAlarm(null);
+    openTask(null, composeDefaults());
   }
   // Telefono: la scheda Sveglie. PC: il pannello laterale.
   function showAlarms() {
