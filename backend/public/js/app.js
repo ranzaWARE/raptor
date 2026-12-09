@@ -2138,6 +2138,7 @@
     if (!S.isApp) html += `<div class="setRow"><div class="txt"><b>Scorciatoie da tastiera</b><small>N nuovo task, / cerca, 1 2 3 schede, ? aiuto.</small></div><button class="btn sm" data-s="keys">Mostra</button></div>`;
     html += grp('Integrazioni');
     if (!S.isApp || S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Calendario (Outlook, Google)</b><small>Un link da aggiungere come calendario da Internet: mostra i task con una data. Solo lettura, si aggiorna da solo.</small></div><div class="btns" id="calBtns"><button class="btn sm" data-s="calNew">Crea link</button></div></div><div id="calOut"></div>`;
+    if (S.hasServer()) html += `<div class="setRow" id="olRow" hidden><div class="txt"><b>Outlook (Microsoft 365)</b><small id="olTxt">Eventi in tutte e due le direzioni.</small></div><div class="btns" id="olBtns"></div></div>`;
     if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Task via email</b><small>Scrivi o inoltra una mail a Raptor: l'oggetto diventa il task.</small></div><button class="btn sm" data-s="mail">Imposta</button></div>`;
     html += `<div class="setRow"><div class="txt"><b>Importa da Todoist</b><small>Da file CSV${S.hasServer() ? ' o direttamente dal tuo account' : ''}.</small></div><button class="btn sm" data-s="import">Importa</button></div>`;
     // Collega l'app (dal browser)
@@ -2155,6 +2156,7 @@
 
     if (!S.isApp && ui.user) loadDevices();
     if ($('#calBtns', body)) S.api('/api/calendar').then((r) => { if (r.active) $('#calBtns', body).innerHTML = '<button class="btn sm" data-s="calNew">Nuovo link</button><button class="btn sm danger" data-s="calOff">Disattiva</button>'; }).catch(() => {});
+    if ($('#olRow', body)) loadOutlook(body);
     const lf = $('#linkForm', body);
     if (lf) lf.addEventListener('submit', (e) => { e.preventDefault(); linkServer(lf); });
     body.onclick = async (e) => {
@@ -2200,9 +2202,27 @@
           $('#calBtns', body).innerHTML = '<button class="btn sm" data-s="calNew">Nuovo link</button><button class="btn sm danger" data-s="calOff">Disattiva</button>';
         }
         if (s === 'calOff') { await S.api('/api/calendar', { method: 'DELETE' }); $('#calOut', body).innerHTML = ''; $('#calBtns', body).innerHTML = '<button class="btn sm" data-s="calNew">Crea link</button>'; toast('Link del calendario disattivato'); }
+        if (s === 'olOn') location.href = '/auth/outlook';
+        if (s === 'olSync') { b.disabled = true; $('#olTxt', body).textContent = 'Sincronizzo…'; await S.api('/api/outlook/sync', { body: {} }); await S.sync(); loadOutlook(body); }
+        if (s === 'olOff' && confirm('Scollegare Outlook? Gli eventi di Outlook spariscono da Raptor; quelli creati in Raptor restano anche in Outlook.')) { await S.api('/api/outlook', { method: 'DELETE' }); await S.sync(); loadOutlook(body); toast('Outlook scollegato'); }
         if (s === 'users') openUsers();
       } catch (err) { toast(err.message); }
     };
+  }
+  // Outlook: stato del collegamento. Si collega solo dal browser (accesso Microsoft).
+  async function loadOutlook(body) {
+    let r;
+    try { r = await S.api('/api/outlook'); } catch { return; }
+    const row = $('#olRow', body);
+    if (!row || !r.enabled) return;
+    row.hidden = false;
+    const when = r.lastSync ? new Date(r.lastSync).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : null;
+    $('#olTxt', body).innerHTML = r.connected
+      ? `${esc(r.account || 'Collegato')}${when ? ' · aggiornato alle ' + when : ''}${r.error ? `<br><span class="warn">${esc(r.error)}</span>` : ''}`
+      : 'Riunioni e appuntamenti di Outlook in Raptor, e gli eventi di Raptor in Outlook.';
+    $('#olBtns', body).innerHTML = r.connected
+      ? '<button class="btn sm" data-s="olSync">Sincronizza</button><button class="btn sm danger" data-s="olOff">Scollega</button>'
+      : S.isApp ? '<small>Collega dal browser</small>' : '<button class="btn sm primary" data-s="olOn">Collega</button>';
   }
   function setSeg2(el, v) { for (const b of $$('button', el)) b.setAttribute('aria-pressed', String(b.dataset.themeV === v)); }
   const systemDark = () => (S.native?.isNight ? !!S.native.isNight() : matchMedia('(prefers-color-scheme: dark)').matches);
@@ -3380,6 +3400,11 @@
         if (localStorage.getItem('raptor.owner') !== String(user.id)) { S.resetLocal(); localStorage.setItem('raptor.owner', String(user.id)); }
       } catch { return; }
       if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(refreshPush).then(render).catch(() => {});
+    }
+    const ol = new URLSearchParams(location.search).get('outlook');
+    if (ol) {
+      history.replaceState(null, '', location.pathname);
+      setTimeout(() => toast(ol === 'ok' ? 'Outlook collegato: gli eventi arrivano tra poco' : ol === 'off' ? 'Outlook non è configurato sul server' : 'Collegamento a Outlook non riuscito'), 800);
     }
     S.onChange(render);
     S.onChange(schedulePull);

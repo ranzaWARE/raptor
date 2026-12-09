@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const db = require('./db');
 const auth = require('./auth');
 const push = require('./push');
+const outlook = require('./outlook');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -211,6 +212,7 @@ app.post('/api/sync', requireAuth, (req, res) => {
   const since = Number(req.body.since) || 0;
   const conflicts = [];
   const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [] }, conflicts);
+  if (Array.isArray(req.body.events) && req.body.events.length) outlook.kick(req.user.id);
   res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since) });
 });
 
@@ -261,6 +263,37 @@ const calUrl = (req, token) => `${baseUrl(req)}/cal/${token}.ics`;
 app.get('/api/calendar', requireAuth, (req, res) => res.json({ active: db.hasCalendarToken(req.user.id) }));
 app.post('/api/calendar', requireAuth, (req, res) => res.json({ url: calUrl(req, db.createCalendarToken(req.user.id)) }));
 app.delete('/api/calendar', requireAuth, (req, res) => { db.deleteCalendarToken(req.user.id); res.json({ ok: true }); });
+
+// ── Outlook (Microsoft 365), in tutte e due le direzioni ─────
+app.get('/api/outlook', requireAuth, (req, res) => res.json(outlook.status(req.user.id)));
+app.post('/api/outlook/sync', requireAuth, async (req, res) => {
+  await outlook.syncUser(req.user.id);
+  res.json(outlook.status(req.user.id));
+});
+app.delete('/api/outlook', requireAuth, (req, res) => { outlook.disconnect(req.user.id); res.json(outlook.status(req.user.id)); });
+// Il collegamento parte dal browser: serve la sessione, non il token dell'app.
+app.get('/auth/outlook', (req, res) => {
+  const u = currentUser(req);
+  if (!u) return res.redirect('/login.html');
+  const c = outlook.config();
+  if (!c.enabled) return res.redirect('/?outlook=off');
+  const { url, pending } = outlook.startConnect(c.redirectUri || `${baseUrl(req)}/auth/outlook/callback`);
+  req.session.outlook = pending;
+  req.session.save(() => res.redirect(url));
+});
+app.get('/auth/outlook/callback', async (req, res) => {
+  const u = currentUser(req);
+  const pending = req.session?.outlook;
+  if (req.session) delete req.session.outlook;
+  if (!u || !pending || !req.query.code || req.query.state !== pending.state) return res.redirect('/?outlook=error');
+  try {
+    await outlook.finishConnect(u.id, pending, String(req.query.code));
+    res.redirect('/?outlook=ok');
+  } catch (e) {
+    console.error('[outlook] collegamento fallito:', e.message);
+    res.redirect('/?outlook=error');
+  }
+});
 
 // ── Allegati ─────────────────────────────────────────────────
 // Il file arriva com'è nel corpo della richiesta, il nome nell'intestazione
@@ -420,6 +453,7 @@ function start() {
   push.init();
   push.startScheduler();
   mail.start();
+  outlook.start();
   setInterval(() => { db.purgeAttachments(); db.purgeTombstones(); }, 6 * 3600000).unref();
   http.createServer(app).listen(PORT, () => console.log(`[raptor] HTTP su :${PORT}`));
   if (HAS_CERTS) {
