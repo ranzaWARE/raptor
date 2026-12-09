@@ -2137,7 +2137,8 @@
     html += `<div class="setRow"><div class="txt"><b>La tua settimana</b><small>Task fatti, giorni di fila, pomodori.</small></div><button class="btn sm" data-s="stats">Apri</button></div>`;
     if (!S.isApp) html += `<div class="setRow"><div class="txt"><b>Scorciatoie da tastiera</b><small>N nuovo task, / cerca, 1 2 3 schede, ? aiuto.</small></div><button class="btn sm" data-s="keys">Mostra</button></div>`;
     html += grp('Integrazioni');
-    if (!S.isApp || S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Calendario (Outlook, Google)</b><small>Un link da aggiungere come calendario da Internet: mostra i task con una data. Solo lettura, si aggiorna da solo.</small></div><div class="btns" id="calBtns"><button class="btn sm" data-s="calNew">Crea link</button></div></div><div id="calOut"></div>`;
+    if (!S.isApp || S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Link calendario (sola lettura)</b><small>Un link .ics da aggiungere come calendario da Internet in qualsiasi app: task con una data ed eventi.</small></div><div class="btns" id="calBtns"><button class="btn sm" data-s="calNew">Crea link</button></div></div><div id="calOut"></div>`;
+    if (S.hasServer()) html += '<div id="calProviders"></div>';
     if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Task via email</b><small>Scrivi o inoltra una mail a Raptor: l'oggetto diventa il task.</small></div><button class="btn sm" data-s="mail">Imposta</button></div>`;
     html += `<div class="setRow"><div class="txt"><b>Importa da Todoist</b><small>Da file CSV${S.hasServer() ? ' o direttamente dal tuo account' : ''}.</small></div><button class="btn sm" data-s="import">Importa</button></div>`;
     // Collega l'app (dal browser)
@@ -2155,6 +2156,7 @@
 
     if (!S.isApp && ui.user) loadDevices();
     if ($('#calBtns', body)) S.api('/api/calendar').then((r) => { if (r.active) $('#calBtns', body).innerHTML = '<button class="btn sm" data-s="calNew">Nuovo link</button><button class="btn sm danger" data-s="calOff">Disattiva</button>'; }).catch(() => {});
+    if ($('#calProviders', body)) loadCalendars(body);
     const lf = $('#linkForm', body);
     if (lf) lf.addEventListener('submit', (e) => { e.preventDefault(); linkServer(lf); });
     body.onclick = async (e) => {
@@ -2200,9 +2202,49 @@
           $('#calBtns', body).innerHTML = '<button class="btn sm" data-s="calNew">Nuovo link</button><button class="btn sm danger" data-s="calOff">Disattiva</button>';
         }
         if (s === 'calOff') { await S.api('/api/calendar', { method: 'DELETE' }); $('#calOut', body).innerHTML = ''; $('#calBtns', body).innerHTML = '<button class="btn sm" data-s="calNew">Crea link</button>'; toast('Link del calendario disattivato'); }
+        if (s.startsWith('cal:')) {
+          const [, act, id] = s.split(':');
+          if (act === 'on') location.href = '/auth/cal/' + id;
+          if (act === 'form') { const f = $('#calForm-' + id, body); f.hidden = !f.hidden; if (!f.hidden) f.querySelector('input').focus(); }
+          if (act === 'sync') { b.disabled = true; $('#calTxt-' + id, body).textContent = 'Sincronizzo…'; await S.api(`/api/calendars/${id}/sync`, { body: {} }); await S.sync(); loadCalendars(body); }
+          if (act === 'off' && confirm('Scollegare questo calendario? I suoi eventi spariscono da Raptor; quelli creati in Raptor restano anche lì.')) { await S.api('/api/calendars/' + id, { method: 'DELETE' }); await S.sync(); loadCalendars(body); toast('Calendario scollegato'); }
+        }
         if (s === 'users') openUsers();
       } catch (err) { toast(err.message); }
     };
+  }
+  // Calendari esterni (Outlook, Google, CalDAV): solo quelli attivi sul server.
+  // Outlook e Google si collegano dal browser (accesso al servizio), CalDAV con utente e password.
+  async function loadCalendars(body) {
+    let r;
+    try { r = await S.api('/api/calendars'); } catch { return; }
+    const box = $('#calProviders', body);
+    if (!box) return;
+    box.innerHTML = (r.providers || []).map((p) => {
+      const when = p.lastSync ? new Date(p.lastSync).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : null;
+      const txt = p.connected ? `${esc(p.account || 'Collegato')}${when ? ' · aggiornato alle ' + when : ''}${p.error ? `<br><span class="warn">${esc(p.error)}</span>` : ''}` : esc(p.hint);
+      const btns = p.connected
+        ? `<button class="btn sm" data-s="cal:sync:${p.id}">Sincronizza</button><button class="btn sm danger" data-s="cal:off:${p.id}">Scollega</button>`
+        : p.kind === 'password' ? `<button class="btn sm primary" data-s="cal:form:${p.id}">Collega</button>`
+        : S.isApp ? '<small>Collega dal browser</small>' : `<button class="btn sm primary" data-s="cal:on:${p.id}">Collega</button>`;
+      const form = p.kind === 'password' && !p.connected ? `<form class="calForm" id="calForm-${p.id}" hidden>
+        <input class="inp" name="url" type="url" required placeholder="Indirizzo (es. https://caldav.icloud.com)" autocomplete="url">
+        <input class="inp" name="username" required placeholder="Utente o email" autocomplete="username">
+        <input class="inp" name="password" type="password" required placeholder="Password (per iCloud: specifica per app)" autocomplete="current-password">
+        <input class="inp" name="calendar" placeholder="Nome del calendario (vuoto = il primo)">
+        <div class="btns"><button class="btn sm primary">Collega</button></div><p class="hint" hidden></p></form>` : '';
+      return `<div class="setRow"><div class="txt"><b>${esc(p.label)}</b><small id="calTxt-${p.id}">${txt}</small></div><div class="btns">${btns}</div></div>${form}`;
+    }).join('');
+    for (const f of $$('.calForm', box)) f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const id = f.id.slice(8), msg = f.querySelector('.hint'), btn = f.querySelector('button');
+      btn.disabled = true; msg.hidden = false; msg.className = 'hint'; msg.textContent = 'Collego…';
+      try {
+        await S.api('/api/calendars/' + id, { body: Object.fromEntries(new FormData(f)) });
+        toast('Calendario collegato: gli eventi arrivano tra poco');
+        loadCalendars(body);
+      } catch (err) { msg.className = 'hint warn'; msg.textContent = err.message; btn.disabled = false; }
+    });
   }
   function setSeg2(el, v) { for (const b of $$('button', el)) b.setAttribute('aria-pressed', String(b.dataset.themeV === v)); }
   const systemDark = () => (S.native?.isNight ? !!S.native.isNight() : matchMedia('(prefers-color-scheme: dark)').matches);
@@ -3380,6 +3422,11 @@
         if (localStorage.getItem('raptor.owner') !== String(user.id)) { S.resetLocal(); localStorage.setItem('raptor.owner', String(user.id)); }
       } catch { return; }
       if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(refreshPush).then(render).catch(() => {});
+    }
+    const cal = new URLSearchParams(location.search).get('calendar');
+    if (cal) {
+      history.replaceState(null, '', location.pathname);
+      setTimeout(() => toast(cal === 'ok' ? 'Calendario collegato: gli eventi arrivano tra poco' : cal === 'off' ? 'Questo calendario non è attivo sul server' : 'Collegamento del calendario non riuscito'), 800);
     }
     S.onChange(render);
     S.onChange(schedulePull);

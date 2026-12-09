@@ -2,30 +2,14 @@
    AUROR — Design Tokens
    ========================================================= */
 
-/* ---- Type faces ------------------------------------------------------
-   Space Grotesk carries the whole interface: a grotesque with enough
-   character to belong to a surveying tool rather than to every SaaS
-   dashboard. Space Mono is its monospaced sibling — one family, so the
-   figures in a status bar read as part of the same voice.
-   Both SIL Open Font License; see fonts/*-OFL.txt. */
+/* ---- Type face -------------------------------------------------------
+   Un font solo: Space Grotesk, per testo, titoli e numeri. Le cifre di
+   orari e conti usano le cifre tabellari (--auror-num) per stare in colonna.
+   SIL Open Font License; see fonts/SpaceGrotesk-OFL.txt. */
 @font-face{
   font-family: "Space Grotesk";
   src: url("../fonts/SpaceGrotesk%5Bwght%5D.woff2") format("woff2");
   font-weight: 300 700;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face{
-  font-family: "Space Mono";
-  src: url("../fonts/SpaceMono-Regular.woff2") format("woff2");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face{
-  font-family: "Space Mono";
-  src: url("../fonts/SpaceMono-Bold.woff2") format("woff2");
-  font-weight: 700;
   font-style: normal;
   font-display: swap;
 }
@@ -99,7 +83,8 @@
 
   /* ---- Type ---- */
   --auror-font:  "Space Grotesk", sans-serif;
-  --auror-mono:  "Space Mono", ui-monospace, monospace;
+  --auror-mono:  var(--auror-font);   /* alias: un font solo */
+  --auror-num:   tabular-nums;   /* cifre in colonna: orari, conti */
 
   --auror-fs-11: 11px;   /* badges */
   --auror-fs-12: 12px;   /* small / labels / kbd */
