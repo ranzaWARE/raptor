@@ -10,7 +10,7 @@ const crypto = require('crypto');
 const db = require('./db');
 const auth = require('./auth');
 const push = require('./push');
-const outlook = require('./outlook');
+const calendars = require('./calsync');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -212,7 +212,7 @@ app.post('/api/sync', requireAuth, (req, res) => {
   const since = Number(req.body.since) || 0;
   const conflicts = [];
   const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [] }, conflicts);
-  if (Array.isArray(req.body.events) && req.body.events.length) outlook.kick(req.user.id);
+  if (Array.isArray(req.body.events) && req.body.events.length) calendars.kick(req.user.id);
   res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since) });
 });
 
@@ -264,34 +264,49 @@ app.get('/api/calendar', requireAuth, (req, res) => res.json({ active: db.hasCal
 app.post('/api/calendar', requireAuth, (req, res) => res.json({ url: calUrl(req, db.createCalendarToken(req.user.id)) }));
 app.delete('/api/calendar', requireAuth, (req, res) => { db.deleteCalendarToken(req.user.id); res.json({ ok: true }); });
 
-// ── Outlook (Microsoft 365), in tutte e due le direzioni ─────
-app.get('/api/outlook', requireAuth, (req, res) => res.json(outlook.status(req.user.id)));
-app.post('/api/outlook/sync', requireAuth, async (req, res) => {
-  await outlook.syncUser(req.user.id);
-  res.json(outlook.status(req.user.id));
+// ── Calendari esterni (Outlook, Google, CalDAV), in tutte e due le direzioni ─
+// Facoltativi: compaiono solo quelli configurati sul server (.env).
+const PROVIDER = /^[a-z]{2,20}$/;
+app.get('/api/calendars', requireAuth, (req, res) => res.json({ providers: calendars.status(req.user.id) }));
+app.post('/api/calendars/:provider/sync', requireAuth, async (req, res) => {
+  await calendars.syncUser(req.user.id, req.params.provider);
+  res.json({ providers: calendars.status(req.user.id) });
 });
-app.delete('/api/outlook', requireAuth, (req, res) => { outlook.disconnect(req.user.id); res.json(outlook.status(req.user.id)); });
-// Il collegamento parte dal browser: serve la sessione, non il token dell'app.
-app.get('/auth/outlook', (req, res) => {
+// CalDAV: indirizzo, utente e password.
+app.post('/api/calendars/:provider', requireAuth, async (req, res) => {
+  try {
+    await calendars.connectWithPassword(req.user.id, req.params.provider, req.body || {});
+    res.json({ providers: calendars.status(req.user.id) });
+  } catch (e) { res.status(e.status && e.status < 500 ? 400 : 502).json({ error: e.message }); }
+});
+app.delete('/api/calendars/:provider', requireAuth, (req, res) => {
+  calendars.disconnect(req.user.id, req.params.provider);
+  res.json({ providers: calendars.status(req.user.id) });
+});
+// Outlook e Google: il collegamento parte dal browser (serve la sessione).
+app.get('/auth/cal/:provider', (req, res) => {
   const u = currentUser(req);
   if (!u) return res.redirect('/login.html');
-  const c = outlook.config();
-  if (!c.enabled) return res.redirect('/?outlook=off');
-  const { url, pending } = outlook.startConnect(c.redirectUri || `${baseUrl(req)}/auth/outlook/callback`);
-  req.session.outlook = pending;
-  req.session.save(() => res.redirect(url));
-});
-app.get('/auth/outlook/callback', async (req, res) => {
-  const u = currentUser(req);
-  const pending = req.session?.outlook;
-  if (req.session) delete req.session.outlook;
-  if (!u || !pending || !req.query.code || req.query.state !== pending.state) return res.redirect('/?outlook=error');
+  if (!PROVIDER.test(req.params.provider)) return res.redirect('/?calendar=error');
   try {
-    await outlook.finishConnect(u.id, pending, String(req.query.code));
-    res.redirect('/?outlook=ok');
+    const envKey = { outlook: 'MS_REDIRECT_URI', google: 'GOOGLE_REDIRECT_URI' }[req.params.provider];
+    const redirect = (envKey && process.env[envKey]) || `${baseUrl(req)}/auth/cal/${req.params.provider}/callback`;
+    const { url, pending } = calendars.startOAuth(req.params.provider, redirect);
+    req.session.calOAuth = pending;
+    req.session.save(() => res.redirect(url));
+  } catch { res.redirect('/?calendar=off'); }
+});
+app.get('/auth/cal/:provider/callback', async (req, res) => {
+  const u = currentUser(req);
+  const pending = req.session?.calOAuth;
+  if (req.session) delete req.session.calOAuth;
+  if (!u || !pending || pending.provider !== req.params.provider || !req.query.code || req.query.state !== pending.state) return res.redirect('/?calendar=error');
+  try {
+    await calendars.finishOAuth(u.id, pending, String(req.query.code));
+    res.redirect('/?calendar=ok');
   } catch (e) {
-    console.error('[outlook] collegamento fallito:', e.message);
-    res.redirect('/?outlook=error');
+    console.error('[calendari] collegamento fallito:', e.message);
+    res.redirect('/?calendar=error');
   }
 });
 
@@ -453,7 +468,7 @@ function start() {
   push.init();
   push.startScheduler();
   mail.start();
-  outlook.start();
+  calendars.start();
   setInterval(() => { db.purgeAttachments(); db.purgeTombstones(); }, 6 * 3600000).unref();
   http.createServer(app).listen(PORT, () => console.log(`[raptor] HTTP su :${PORT}`));
   if (HAS_CERTS) {

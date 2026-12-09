@@ -1,0 +1,250 @@
+// Connettore Google Calendar (Calendar API v3).
+// Attivo se nel .env ci sono GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET.
+//
+// Le serie che Raptor sa ripetere restano serie (con i giorni saltati); le
+// volte modificate in Google arrivano come eventi a sé. Le serie più complesse
+// («il secondo martedì», con una fine) arrivano una volta per volta.
+const M = require('../public/js/model.js');
+const { TZ, localStamp, span, fieldsFromSpan, rruleOf, repeatFromRRule, HttpError } = require('./common');
+
+const API = 'https://www.googleapis.com/calendar/v3';
+const SCOPE = 'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly';
+const PAST_DAYS = 30, FUTURE_DAYS = 400, FULL_EVERY_DAYS = 7;
+const cfg = () => ({ clientId: (process.env.GOOGLE_CLIENT_ID || '').trim(), secret: process.env.GOOGLE_CLIENT_SECRET || '' });
+const calId = () => encodeURIComponent(process.env.GOOGLE_CALENDAR_ID || 'primary');
+const evUrl = (gid = '') => `${API}/calendars/${calId()}/events${gid ? '/' + encodeURIComponent(gid) : ''}`;
+// Una volta di una serie complessa: rid «master#istanza».
+const gidOf = (rid) => (rid.includes('#') ? rid.split('#')[1] : rid);
+
+async function api(ctx, method, url, body) {
+  const res = await ctx.http(url, { method, body: body ? JSON.stringify(body) : undefined, headers: body ? { 'Content-Type': 'application/json' } : {} });
+  if (!res.ok) {
+    let j = null; try { j = res.json(); } catch {}
+    throw new HttpError(res.status, `Google: ${j?.error?.message || 'HTTP ' + res.status}`, j?.error?.status);
+  }
+  return res.status === 204 ? null : res.json();
+}
+
+// ── Conversioni ──────────────────────────────────────────────
+const compact = (d) => d.replace(/-/g, '');
+function exdates(e, keep) {
+  const out = [];
+  for (const d of String(e.skip || '').split(',').filter(Boolean)) {
+    if (keep && keep.has(d)) continue;
+    out.push(e.start_time ? `EXDATE;TZID=${TZ}:${compact(d)}T${e.start_time.replace(':', '')}00` : `EXDATE;VALUE=DATE:${compact(d)}`);
+  }
+  return out;
+}
+function toGoogle(e, { recurrence = true, keepDates = null } = {}) {
+  const out = { summary: e.title || 'Evento', description: e.notes || '', location: e.location || '' };
+  if (e.start_time) {
+    const sp = span(e);
+    out.start = { dateTime: localStamp(sp.start), timeZone: TZ };
+    out.end = { dateTime: localStamp(sp.end), timeZone: TZ };
+  } else {
+    out.start = { date: e.start_date };
+    out.end = { date: M.addDays(M.evEnd(e), 1) };
+  }
+  const on = !!e.remind && e.remind !== 'none';
+  out.reminders = { useDefault: false, overrides: on ? [{ method: 'popup', minutes: Number(e.remind_offset) || 0 }] : [] };
+  if (recurrence) { const r = rruleOf(e); out.recurrence = r ? [`RRULE:${r}`, ...exdates(e, keepDates)] : []; }
+  return out;
+}
+const msOf = (t) => (t?.dateTime ? Date.parse(t.dateTime) : null);
+const dateOf = (t) => (t?.date ? t.date : t?.dateTime ? M.ymd(new Date(Date.parse(t.dateTime))) : null);
+function fieldsOf(o, defaultMin) {
+  const f = { title: String(o.summary || '').trim() || '(senza titolo)', notes: String(o.description || '').trim(), location: o.location || '' };
+  if (o.start?.date) {
+    const last = M.addDays(o.end?.date || M.addDays(o.start.date, 1), -1);
+    Object.assign(f, { start_date: o.start.date, start_time: null, end_date: last > o.start.date ? last : null, end_time: null });
+  } else {
+    const a = msOf(o.start);
+    Object.assign(f, fieldsFromSpan(a, msOf(o.end) ?? a, false));
+  }
+  const r = o.reminders || {};
+  const mins = r.useDefault ? defaultMin : (r.overrides || []).map((x) => Number(x.minutes)).filter(Number.isFinite).sort((a, b) => a - b)[0];
+  f.remind = mins == null ? 'none' : 'notify';
+  f.remind_offset = mins == null ? 0 : mins;
+  return f;
+}
+// Date saltate dalle righe EXDATE (giorno locale).
+function skipFrom(lines) {
+  const out = [];
+  for (const l of lines.filter((x) => /^EXDATE/i.test(x))) {
+    const vals = l.slice(l.indexOf(':') + 1);
+    for (const v of vals.split(',')) {
+      const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/.exec(v.trim());
+      if (!m) continue;
+      const date = `${m[1]}-${m[2]}-${m[3]}`;
+      out.push(m[7] ? M.ymd(new Date(Date.parse(`${date}T${m[4]}:${m[5]}:${m[6]}Z`))) : date);
+    }
+  }
+  return out;
+}
+// Serie che Raptor sa esprimere? Allora repeat, altrimenti null.
+function seriesRepeat(o, f) {
+  const lines = o.recurrence || [];
+  const rr = lines.filter((x) => /^RRULE:/i.test(x));
+  if (rr.length !== 1 || lines.some((x) => /^(RDATE|EXRULE)/i.test(x))) return null;
+  return repeatFromRRule(rr[0], f.start_date);
+}
+const itemOf = (o, ctx, rid = o.id) => ({ rid, etag: o.etag || null, modifiedAt: Date.parse(o.updated) || 0, cancelled: o.status === 'cancelled', series: false, fields: fieldsOf(o, ctx.state.defaultReminder) });
+
+// Serie complessa: le volte nella finestra diventano eventi a sé.
+async function expand(ctx, o) {
+  const today = M.today();
+  const keep = new Set();
+  let page = null;
+  for (let i = 0; i < 50; i++) {
+    const u = new URL(evUrl(o.id) + '/instances');
+    u.search = new URLSearchParams({ timeMin: new Date(Date.parse(M.addDays(today, -PAST_DAYS) + 'T00:00:00')).toISOString(), timeMax: new Date(Date.parse(M.addDays(today, FUTURE_DAYS) + 'T00:00:00')).toISOString(), maxResults: '250', ...(page ? { pageToken: page } : {}) }).toString();
+    const j = await api(ctx, 'GET', u.toString());
+    for (const x of j.items || []) {
+      if (x.status === 'cancelled') continue;
+      const rid = `${o.id}#${x.id}`;
+      keep.add(rid);
+      ctx.upsertItem(itemOf(x, ctx, rid));
+    }
+    page = j.nextPageToken;
+    if (!page) break;
+  }
+  for (const m of ctx.mapsUnder(o.id)) if (!keep.has(m.remote_id)) ctx.removeMap(m);
+  return keep;
+}
+
+async function handle(ctx, o, seen) {
+  if (o.status === 'cancelled') {
+    if (o.recurringEventId) ctx.addSkip(o.recurringEventId, dateOf(o.originalStartTime));
+    for (const m of ctx.mapsUnder(o.id)) ctx.removeMap(m);
+    return;
+  }
+  if (o.recurringEventId) {
+    // Una volta modificata: in Raptor è un evento a sé, e la serie la salta.
+    const master = ctx.mapByRemote(o.recurringEventId);
+    if (master?.series || !ctx.mapsUnder(o.recurringEventId).some((m) => m.remote_id.includes('#'))) {
+      seen?.add(o.id);
+      ctx.addSkip(o.recurringEventId, dateOf(o.originalStartTime));
+      ctx.upsertItem(itemOf(o, ctx));
+    } else {
+      // Serie complessa: si rilegge intera.
+      const m = await api(ctx, 'GET', evUrl(o.recurringEventId)).catch(() => null);
+      if (m) for (const r of await expand(ctx, m)) seen?.add(r);
+    }
+    return;
+  }
+  const item = itemOf(o, ctx);
+  if (o.recurrence?.length) {
+    const rep = seriesRepeat(o, item.fields);
+    if (!rep) { seen?.add(o.id); for (const r of await expand(ctx, o)) seen?.add(r); return; }
+    // Prima era complessa: via le volte singole.
+    for (const m of ctx.mapsUnder(o.id)) if (m.remote_id.includes('#')) ctx.removeMap(m);
+    Object.assign(item, { series: true });
+    item.fields.repeat = rep;
+    item.fields.skip = skipFrom(o.recurrence).join(',');
+  }
+  seen?.add(o.id);
+  ctx.upsertItem(item);
+}
+
+module.exports = {
+  id: 'google',
+  label: 'Google Calendar',
+  hint: 'Gli eventi di Google Calendar in Raptor, e quelli di Raptor in Google.',
+  enabled: () => { const c = cfg(); return !!(c.clientId && c.secret); },
+  pollMs: () => Math.max(60, Number(process.env.GOOGLE_POLL_SECONDS) || 180) * 1000,
+  oauth: {
+    authorizeUrl({ redirectUri, state, challenge }) {
+      const u = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+      u.search = new URLSearchParams({ client_id: cfg().clientId, response_type: 'code', redirect_uri: redirectUri, scope: SCOPE, state,
+        access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true', code_challenge: challenge, code_challenge_method: 'S256' }).toString();
+      return u.toString();
+    },
+    exchange: ({ code, redirectUri, verifier }, post) => post('https://oauth2.googleapis.com/token', { client_id: cfg().clientId, client_secret: cfg().secret,
+      grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier }),
+    refresh: (rt, post) => post('https://oauth2.googleapis.com/token', { client_id: cfg().clientId, client_secret: cfg().secret, grant_type: 'refresh_token', refresh_token: rt }),
+  },
+  async authHeaders(ctx) { return { Authorization: 'Bearer ' + await ctx.token(), Accept: 'application/json' }; },
+  async account(ctx, tok) {
+    let email = '';
+    try { email = JSON.parse(Buffer.from(String(tok?.id_token || '').split('.')[1] || '', 'base64url').toString('utf8')).email || ''; } catch {}
+    // Promemoria predefinito del calendario (per gli eventi che usano quello).
+    const cal = await api(ctx, 'GET', `${API}/users/me/calendarList/${calId()}`).catch(() => null);
+    const def = (cal?.defaultReminders || []).map((x) => Number(x.minutes)).filter(Number.isFinite).sort((a, b) => a - b)[0];
+    ctx.saveState({ defaultReminder: def ?? null });
+    return email || cal?.id || '';
+  },
+
+  async pull(ctx) {
+    const today = M.today();
+    let full = null;
+    if (!ctx.state.syncToken || !ctx.state.fullAt || ctx.state.fullAt < M.addDays(today, -FULL_EVERY_DAYS)) full = { start: M.addDays(today, -PAST_DAYS), seen: new Set() };
+    const items = [];
+    let page = null, token = null;
+    for (let i = 0; i < 1000; i++) {
+      const params = { singleEvents: 'false', showDeleted: 'true', maxResults: '250' };
+      if (full) params.timeMin = new Date(Date.parse(full.start + 'T00:00:00')).toISOString();
+      else params.syncToken = ctx.state.syncToken;
+      if (page) params.pageToken = page;
+      let j;
+      try { j = await api(ctx, 'GET', `${evUrl()}?${new URLSearchParams(params)}`); } catch (err) {
+        if (!full && err.status === 410) { ctx.saveState({ syncToken: null }); return module.exports.pull(ctx); }
+        throw err;
+      }
+      items.push(...(j.items || []));
+      page = j.nextPageToken;
+      token = j.nextSyncToken || token;
+      if (!page) break;
+    }
+    // Prima le serie e gli eventi singoli, poi le volte modificate o cancellate.
+    items.sort((a, b) => (a.recurringEventId ? 1 : 0) - (b.recurringEventId ? 1 : 0));
+    for (const o of items) await handle(ctx, o, full?.seen);
+    if (token) ctx.saveState({ syncToken: token, ...(full ? { fullAt: today } : {}) });
+    if (full) await ctx.reconcile(full.seen, full.start, '9999-12-31');
+  },
+
+  async get(ctx, rid) {
+    let o;
+    try { o = await api(ctx, 'GET', evUrl(gidOf(rid))); } catch (err) { if (err.status === 404 || err.status === 410) return null; throw err; }
+    if (o.status === 'cancelled') return null;
+    const item = itemOf(o, ctx, rid);
+    if (!rid.includes('#') && o.recurrence?.length) {
+      const rep = seriesRepeat(o, item.fields);
+      if (!rep) return null;
+      item.series = true;
+      item.fields.repeat = rep;
+      item.fields.skip = skipFrom(o.recurrence).join(',');
+    }
+    return item;
+  },
+  async create(ctx, e) {
+    const body = toGoogle(e);
+    if (!body.recurrence.length) delete body.recurrence;
+    const o = await api(ctx, 'POST', evUrl(), body);
+    return { rid: o.id, etag: o.etag || null };
+  },
+  async update(ctx, m, e, changed) {
+    const series = !m.remote_id.includes('#') && (m.series || (m.origin === 'raptor' && M.isRepeat(e.repeat)));
+    // Le volte modificate a parte non vanno tolte con un EXDATE.
+    const keep = new Set();
+    for (const x of ctx.mapsOf('remote')) {
+      const mm = /^(.+)_(\d{8})(?:T\d{6}Z?)?$/.exec(x.remote_id);
+      if (mm && mm[1] === m.remote_id) keep.add(`${mm[2].slice(0, 4)}-${mm[2].slice(4, 6)}-${mm[2].slice(6, 8)}`);
+    }
+    const want = toGoogle(e, { recurrence: series, keepDates: keep });
+    const patch = {};
+    const has = (...k) => k.some((x) => changed.includes(x));
+    if (has('title')) patch.summary = want.summary;
+    if (has('notes')) patch.description = want.description;
+    if (has('location')) patch.location = want.location;
+    if (has('start_date', 'start_time', 'end_date', 'end_time')) Object.assign(patch, { start: want.start, end: want.end });
+    if (has('remind', 'remind_offset')) patch.reminders = want.reminders;
+    if (series && (has('repeat', 'skip') || patch.start)) patch.recurrence = want.recurrence;
+    if (!Object.keys(patch).length) return {};
+    const o = await api(ctx, 'PATCH', evUrl(gidOf(m.remote_id)), patch);
+    return { etag: o?.etag || null };
+  },
+  async remove(ctx, m) {
+    try { await api(ctx, 'DELETE', evUrl(gidOf(m.remote_id))); } catch (err) { if (err.status !== 404 && err.status !== 410) throw err; }
+  },
+  _internal: { toGoogle, fieldsOf, skipFrom },
+};

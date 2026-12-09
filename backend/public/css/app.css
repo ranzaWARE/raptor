@@ -270,6 +270,8 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 .setRow{ display: flex; align-items: center; gap: 10px; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--border-soft); flex-wrap: wrap; }
 .setRow:first-child{ border-top: 0; }
 .setRow .txt{ display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 200px; }
+.calForm{ display: flex; flex-direction: column; gap: 8px; padding: 0 0 12px; }
+.calForm .btns{ justify-content: flex-end; }
 .setRow .txt small{ color: var(--text-muted); font-size: 13px; }
 .projRow{ display: flex; align-items: center; gap: 8px; }
 .projRow input[type=color]{ width: 44px; height: 44px; border: 1px solid var(--border); border-radius: var(--auror-r); padding: 4px; background: var(--surface-raised); }
