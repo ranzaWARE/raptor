@@ -3,10 +3,12 @@
     <style name="Theme.Raptor" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:colorAccent">@color/brand</item>
+        <item name="android:fontFamily">@font/space_grotesk</item>
     </style>
     <style name="Theme.Raptor.Alarm" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/ink</item>
         <item name="android:colorAccent">@color/brand</item>
+        <item name="android:fontFamily">@font/space_grotesk</item>
     </style>
     <style name="WidgetRow">
         <item name="android:layout_width">match_parent</item>
@@ -16,6 +18,7 @@
         <item name="android:ellipsize">end</item>
         <item name="android:textColor">#FFFFFF</item>
         <item name="android:textSize">15sp</item>
+        <item name="android:fontFamily">@font/space_grotesk</item>
         <item name="android:visibility">gone</item>
     </style>
 </resources>

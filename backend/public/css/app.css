@@ -275,7 +275,7 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 .setRow .txt small{ color: var(--text-muted); font-size: 13px; }
 .projRow{ display: flex; align-items: center; gap: 8px; }
 .projRow input[type=color]{ width: 44px; height: 44px; border: 1px solid var(--border); border-radius: var(--auror-r); padding: 4px; background: var(--surface-raised); }
-.token{ font-family: ui-monospace, monospace; font-size: 13px; word-break: break-all; background: var(--surface-sunken); padding: 10px; border-radius: var(--auror-r); user-select: all; }
+.token{ font-size: 13px; font-variant-numeric: var(--auror-num); word-break: break-all; background: var(--surface-sunken); padding: 10px; border-radius: var(--auror-r); user-select: all; }
 .toast{ position: fixed; left: 50%; bottom: calc(150px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--inverse-surface); color: var(--text-on-inverse); padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 60; box-shadow: var(--shadow-lg); display: flex; gap: 12px; align-items: center; width: max-content; max-width: calc(100vw - 32px); }
 .toast button{ border: 0; background: transparent; color: var(--accent); font-weight: 700; min-height: 32px; }
 
@@ -780,7 +780,7 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
   .cpTask{ display: block; width: 100%; min-height: 20px; padding: 2px 7px; border: 0; border-radius: var(--auror-r); background: var(--c); font-size: 12px; line-height: 16px; font-weight: 600; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: grab; user-select: none; flex: none; transition: filter var(--auror-dur-fast) ease; }
   .cpTask.onDark{ color: var(--ink-on-dark); }
   .cpTask.onLight{ color: var(--ink-on-light); }
-    .cpTask .tm{ font-family: var(--auror-mono); font-size: 11px; font-weight: 400; margin-right: 4px; opacity: .85; }
+    .cpTask .tm{ font-variant-numeric: var(--auror-num); font-size: 11px; font-weight: 400; margin-right: 4px; opacity: .85; }
   @container (max-width: 120px){ .cpTask .tm{ display: none; } }
   .cpTask.done{ opacity: .45; text-decoration: line-through; }
   .cpTask.late{ background: var(--danger); color: var(--ink-on-dark); }
@@ -837,21 +837,21 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 /* ── Sveglie ─────────────────────────────────────────────── */
 .nextAlarm{ display: flex; align-items: center; gap: 8px; width: 100%; margin: 0 0 14px; min-height: 40px; padding: 0 12px; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--surface-raised); color: var(--text-secondary); font-size: 14px; text-align: left; }
 .nextAlarm svg.i{ width: 18px; height: 18px; color: var(--warn); flex: none; }
-.nextAlarm b{ font-family: var(--auror-mono); color: var(--text); }
+.nextAlarm b{ font-variant-numeric: var(--auror-num); color: var(--text); }
 .alRow{ display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border-soft); }
 .alOpen{ flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; border: 0; background: transparent; padding: 0; text-align: left; color: var(--text); }
-.alTime{ font-family: var(--auror-mono); font-size: 34px; line-height: 1; font-variant-numeric: tabular-nums; }
+.alTime{ font-size: 34px; line-height: 1; font-variant-numeric: var(--auror-num); }
 .alTxt{ display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .alTxt small{ color: var(--text-muted); font-size: 13px; }
 .alRow.off .alTime, .alRow.off .alTxt b{ color: var(--text-muted); }
-.alBig{ font-family: var(--auror-mono); font-size: 44px; height: auto; min-height: 72px; text-align: center; font-variant-numeric: tabular-nums; }
+.alBig{ font-size: 44px; height: auto; min-height: 72px; text-align: center; font-variant-numeric: var(--auror-num); }
 .days{ display: flex; gap: 6px; justify-content: space-between; margin-bottom: 10px; }
 .days button{ flex: 1; max-width: 46px; aspect-ratio: 1; border-radius: 50%; border: 1px solid var(--border); background: var(--surface-raised); color: var(--text-secondary); font-weight: 700; font-size: 14px; padding: 0; }
 .days button[aria-pressed="true"]{ background: var(--accent); border-color: var(--accent); color: #111827; }
 .alarmOverlay .k{ font-size: 15px; font-weight: 700; color: #f5a000; text-transform: uppercase; letter-spacing: .08em; }
 @media (min-width: 1280px){
   .railAlarms{ display: flex; flex-direction: column; gap: 2px; margin-bottom: 12px; }
-  .railItem.alarm b{ font-family: var(--auror-mono); font-size: 13px; color: var(--text); font-weight: 400; }
+  .railItem.alarm b{ font-variant-numeric: var(--auror-num); font-size: 13px; color: var(--text); font-weight: 400; }
   .railItem.alarm.off b, .railItem.alarm.off span{ color: var(--text-muted); text-decoration: line-through; }
 }
 #alSkip:not(:empty){ display: flex; flex-wrap: wrap; gap: 8px; }

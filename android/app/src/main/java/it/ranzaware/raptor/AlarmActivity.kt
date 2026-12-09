@@ -2,7 +2,6 @@ package it.ranzaware.raptor
 
 import android.content.Intent
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.util.TypedValue
@@ -46,6 +45,11 @@ class AlarmActivity : ComponentActivity() {
         render()
     }
 
+    // Lo stesso font dell'app (Space Grotesk).
+    private val fontRegular by lazy { resources.getFont(R.font.space_grotesk_regular) }
+    private val fontLight by lazy { resources.getFont(R.font.space_grotesk_light) }
+    private val fontBold by lazy { resources.getFont(R.font.space_grotesk_bold) }
+
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
     private fun text(s: String, sp: Float, color: Int, bold: Boolean = false, light: Boolean = false) = TextView(this).apply {
@@ -53,18 +57,14 @@ class AlarmActivity : ComponentActivity() {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
         setTextColor(color)
         gravity = Gravity.CENTER
-        typeface = when {
-            bold -> Typeface.DEFAULT_BOLD
-            light -> Typeface.create("sans-serif-light", Typeface.NORMAL)
-            else -> Typeface.DEFAULT
-        }
+        typeface = if (bold) fontBold else if (light) fontLight else fontRegular
     }
 
     private fun button(label: String, primary: Boolean, onClick: () -> Unit) = Button(this).apply {
         text = label
         isAllCaps = false
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-        typeface = Typeface.DEFAULT_BOLD
+        typeface = fontBold
         setTextColor(if (primary) Color.parseColor("#111827") else Color.WHITE)
         background = GradientDrawable().apply {
             cornerRadius = dp(18).toFloat()

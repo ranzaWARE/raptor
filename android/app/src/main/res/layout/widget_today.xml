@@ -17,6 +17,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Oggi"
+            android:fontFamily="@font/space_grotesk"
             android:textColor="#FFFFFF"
             android:textSize="20sp" />
 
@@ -26,6 +27,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:paddingStart="8dp"
+            android:fontFamily="@font/space_grotesk"
             android:textColor="#F5A000"
             android:textSize="14sp"
             android:textStyle="bold" />
@@ -38,6 +40,7 @@
             android:contentDescription="Nuovo task"
             android:gravity="center"
             android:text="+"
+            android:fontFamily="@font/space_grotesk"
             android:textColor="#111827"
             android:textSize="22sp"
             android:textStyle="bold" />
