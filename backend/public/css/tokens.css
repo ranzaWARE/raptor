@@ -83,6 +83,7 @@
 
   /* ---- Type ---- */
   --auror-font:  "Space Grotesk", sans-serif;
+  --auror-mono:  var(--auror-font);   /* alias: un font solo */
   --auror-num:   tabular-nums;   /* cifre in colonna: orari, conti */
 
   --auror-fs-11: 11px;   /* badges */
