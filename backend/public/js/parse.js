@@ -22,8 +22,9 @@
   const GIORNI = ['domenica', 'luned[iì]', 'marted[iì]', 'mercoled[iì]', 'gioved[iì]', 'venerd[iì]', 'sabato'];
   const GIORNI_PL = ['domeniche', 'luned[iì]', 'marted[iì]', 'mercoled[iì]', 'gioved[iì]', 'venerd[iì]', 'sabati'];
   // Abbreviati: «15 mar» resta marzo, perché vince la regola che parte prima.
-  // Accanto a «-» o prima di un anno restano testo: «gio-ven», «mar 2027».
-  const GIORNI_AB = '(?<!-\\s*)(?:lun|mar|mer|gio|ven|sab|dom)\\.?(?!\\s*-|\\s+\\d{4})';
+  // Restano testo in un intervallo o prima di un anno: «gio-ven», «mar 2027». «lun - standup» invece è lunedì.
+  const AB = '(?:lun|mar|mer|gio|ven|sab|dom)';
+  const GIORNI_AB = `(?<!${AB}\\.?\\s*-\\s*)${AB}\\.?(?!\\s*-\\s*${AB}\\.?(?![\\p{L}\\p{N}])|\\s+\\d{4})`;
   const GIORNO = `(${GIORNI.join('|')}|${GIORNI_AB})`;
   const dayIndex = (w) => { const f = fold(w); return ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'].findIndex((p) => f.startsWith(p)); };
   const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];

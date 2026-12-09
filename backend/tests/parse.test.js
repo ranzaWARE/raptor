@@ -289,6 +289,9 @@ test('abbreviazioni, intervalli feriali, ordinali e ISO: casi limite (#19)', () 
   c('ven 18 alle 20', '2026-12-18', '20:00', 'none', '');
   c('gio 10 dic 2027', '2027-12-10', null, 'none', 'Gio'); // il 10/12/2027 è venerdì
   for (const t of ['dal lun al ven palestra', 'lun-ven palestra', 'lunedì-venerdì palestra']) c(t, '2026-12-08', null, 'weekdays', 'Palestra');
+  c('lun - standup', '2026-12-14', null, 'none', 'Standup');
+  c('ven - aperitivo', '2026-12-11', null, 'none', 'Aperitivo');
+  c('lun - ven palestra', '2026-12-08', null, 'weekdays', 'Palestra');
   c('dal lun al ven alle 7 corsa', '2026-12-09', '07:00', 'weekdays', 'Corsa');
   c('il primo del mese prossimo', '2027-01-01', null, 'none', '');
   c('il primo del prossimo mese', '2027-01-01', null, 'none', '');
