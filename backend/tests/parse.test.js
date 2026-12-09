@@ -273,3 +273,27 @@ test('date abbreviate, ISO, ordinali e mesi (#19)', () => {
     assert.equal(p8(t).due_date, null, t);
   }
 });
+
+test('abbreviazioni, intervalli feriali, ordinali e ISO: casi limite (#19)', () => {
+  const c = (text, d, h, r, title = text) => { const x = p8(text); assert.deepEqual([x.due_date, x.due_time, x.repeat, x.title], [d, h, r, title], text); };
+  // Un'abbreviazione da sola cede a qualsiasi altra data o ripetizione.
+  c('chiama Gio domani', '2026-12-09', null, 'none', 'Chiama Gio');
+  c('chiama Gio il 20', '2026-12-20', null, 'none', 'Chiama Gio');
+  c('chiama Gio venerdì', '2026-12-11', null, 'none', 'Chiama Gio');
+  c('Gio fine mese', '2026-12-31', null, 'none', 'Gio');
+  c('Gio ogni lunedì', '2026-12-14', null, 'weekly', 'Gio');
+  c('lun 2026-12-20', '2026-12-20', null, 'none', 'Lun');
+  c('mer lun', '2026-12-09', null, 'none', 'Lun');
+  c('sab alle 10 calcetto', '2026-12-12', '10:00', 'none', 'Calcetto');
+  c('ven. pom. call', '2026-12-11', '12:00', 'none', 'Call');
+  c('ven 18 alle 20', '2026-12-18', '20:00', 'none', '');
+  c('gio 10 dic 2027', '2027-12-10', null, 'none', 'Gio'); // il 10/12/2027 è venerdì
+  for (const t of ['dal lun al ven palestra', 'lun-ven palestra', 'lunedì-venerdì palestra']) c(t, '2026-12-08', null, 'weekdays', 'Palestra');
+  c('dal lun al ven alle 7 corsa', '2026-12-09', '07:00', 'weekdays', 'Corsa');
+  c('il primo del mese prossimo', '2027-01-01', null, 'none', '');
+  c('il primo del prossimo mese', '2027-01-01', null, 'none', '');
+  c('il secondo del mese prossimo alle 9', '2027-01-02', '09:00', 'none', '');
+  c('release 2026-12-20', '2026-12-20', null, 'none', 'Release');
+  for (const t of ['gio-ven palestra', 'v1.2026-12-20', 'ticket 2026-12-20-01', '2026-13-40 bug', 'mar 2027', 'ogni primo dicembre', 'ogni primo del mese', 'il decimo anniversario', 'torta della pom', 'di pom']) c(t, null, null, 'none');
+  assert.equal(parse('mese prossimo', { now: new Date(2027, 0, 31, 10) }).due_date, '2027-02-28');
+});
