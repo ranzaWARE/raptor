@@ -69,7 +69,7 @@
   const emptyHtml = (pose, title, text) => `<div class="empty">${rap(pose, 'emptyRap')}<b>${title}</b>${text}</div>`;
 
   // ── Stato dell'interfaccia ──────────────────────────────────
-  const TABS = ['oggi', 'prossimi', 'progetti', 'progetto'];
+  const TABS = ['oggi', 'prossimi', 'sveglie', 'progetti', 'progetto'];
   const ui = {
     showNoDate: localStorage.getItem('raptor.noDate') === '1',
     tab: TABS.includes(localStorage.getItem('raptor.tab')) ? localStorage.getItem('raptor.tab') : 'oggi',
@@ -816,7 +816,7 @@
       return `<div class="hRow"><h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1></div>
         ${seg('projview', [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt']], ui.projView)}`;
     }
-    const heading = { oggi: 'Oggi', prossimi: 'Prossimi', progetti: 'Progetti' }[ui.tab];
+    const heading = { oggi: 'Oggi', prossimi: 'Prossimi', sveglie: 'Sveglie', progetti: 'Progetti' }[ui.tab];
     let right = '';
     if (ui.tab === 'prossimi' && !desk()) right = seg('cal', [['week', 'Settimana'], ['month', 'Mese']], ui.cal);
     // Sul PC larghi giornata e Raptor stanno in basso a sinistra (renderRail).
@@ -836,6 +836,7 @@
     if (ui.tab === 'progetto') return `<button class="back" data-act="back">${ic('left')}Progetti</button>`;
     const txt = ui.tab === 'oggi' ? cap(longDate(M.today()))
       : ui.tab === 'prossimi' ? (ui.cal === 'month' && !desk() ? 'Il calendario' : 'I prossimi 7 giorni')
+      : ui.tab === 'sveglie' ? alarmsKick()
       : `${S.projects().length} progetti · ${open().length} task aperti`;
     return `<i class="amber"></i>${esc(txt)}`;
   }
@@ -850,6 +851,8 @@
     kidIndex = null;
     evCache = new Map();
     if (ui.tab === 'progetto' && !currentProject()) ui.tab = 'progetti';
+    // Sul PC le sveglie stanno nella colonna a sinistra: niente scheda.
+    if (ui.tab === 'sveglie' && desk()) ui.tab = 'oggi';
     if (sheet.open && editing) { paintSubs(); paintDeps(); }
     $('#kick').innerHTML = kickHtml();
     $('#headMain').innerHTML = ui.q ? '' : headHtml();
@@ -857,6 +860,7 @@
     const scroll = main.scrollTop;
     main.innerHTML = conflictBarHtml() + (ui.q ? renderSearch()
       : ui.tab === 'prossimi' ? renderProssimi()
+      : ui.tab === 'sveglie' ? renderSveglie()
       : ui.tab === 'progetti' ? renderProgetti()
       : ui.tab === 'progetto' ? renderProgetto()
       : renderOggi()) + syncHtml();
@@ -867,8 +871,10 @@
     $('#nOggi').textContent = d.late.length + d.todayAll.length;
     $('#nProssimi').textContent = open().filter((t) => t.due_date && t.due_date > t0).length;
     $('#nProgetti').textContent = S.projects().length;
+    const na = nextAlarmOverall();
+    $('#nSveglie').textContent = na ? na.a.time : '–';
     const p = ui.tab === 'progetto' ? currentProject() : null;
-    $('#quick').placeholder = p ? `Nuovo task in ${p.name}…` : ui.tab === 'prossimi' && ui.sel ? `Nuovo task ${relDate(ui.sel).toLowerCase()}…` : 'Scrivi un task: domani alle 9 chiama Mario';
+    $('#quick').placeholder = p ? `Nuovo task in ${p.name}…` : ui.tab === 'prossimi' && ui.sel ? `Nuovo task ${relDate(ui.sel).toLowerCase()}…` : ui.tab === 'sveglie' ? 'Nuova sveglia: alle 7 giorni feriali' : 'Scrivi un task: domani alle 9 chiama Mario';
     $('#settingsDot').hidden = !needsAttention();
     document.body.classList.toggle('wideBoard', ui.tab === 'progetto' && ui.projView !== 'list');
     if (desk()) { renderRail(); renderPane(); }
@@ -957,7 +963,7 @@
     if (a === 'search') $('#btnSearch').click();
     if (a === 'conflicts') openConflicts();
     if (a === 'newTask') openTask(null, composeDefaults());
-    if (a === 'alarms') openAlarms();
+    if (a === 'alarms') showAlarms();
     if (a === 'newAlarm') openAlarm(null);
     if (a === 'newEvent') openEvent(null, { start_date: composeDefaults().due_date || M.today() });
     if (a === 'theme') setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
@@ -1013,6 +1019,7 @@
   }
   function quickSave() {
     const text = $('#quick').value.trim();
+    if (ui.tab === 'sveglie') return text ? quickOther(/^\s*(sveglia|evento|appuntamento)\b/i.test(text) ? text : 'sveglia ' + text) : openAlarm(null);
     if (!text) return openTask(null, composeDefaults());
     if (quickOther(text)) return;
     const r = qParse();
@@ -1037,6 +1044,7 @@
   $('#qParsed').addEventListener('click', (e) => { const b = e.target.closest('[data-qkeep]'); if (b) { qKeep.push(b.dataset.qkeep); paintQuick(); $('#quick').focus(); } });
   // Dettagli: il pannello completo con quello che hai già scritto.
   $('#qMore').addEventListener('click', () => {
+    if (ui.tab === 'sveglie') return openAlarm(null);
     const text = $('#quick').value;
     openTask(null, composeDefaults());
     if (text.trim()) { $('#fTitle').value = text; keepText = [...qKeep]; liveParse(); $('#quick').value = ''; qKeep = []; paintQuick(); }
@@ -2175,7 +2183,7 @@
       const s = b.dataset.s;
       try {
         if (s === 'logout') { await S.api('/api/logout', { body: {} }); S.resetLocal(); location.href = '/login.html'; }
-        if (s === 'alarms') return openAlarms();
+        if (s === 'alarms') return showAlarms();
         if (s === 'syncNow') { await S.sync(); openSettings(); }
         if (s === 'tips') { side.close(); openTips(); }
         if (s === 'unlink' && confirm('Scollegare il server? I task restano sul telefono.')) { S.setServer(null); openSettings(); }
@@ -2766,7 +2774,7 @@
       n: () => (desk() ? openTask(null, composeDefaults()) : $('#quick').focus()),
       '+': () => openTask(null, composeDefaults()),
       e: () => openEvent(null, { start_date: composeDefaults().due_date || M.today() }),
-      a: openAlarms,
+      a: showAlarms,
       '/': () => $('#btnSearch').click(),
       f: () => $('#btnSearch').click(),
       1: () => go('oggi', { sel: null }), 2: () => go('prossimi'), 3: () => go('progetti', { sel: null }),
@@ -2885,7 +2893,7 @@
       { label: 'Nuovo task', hint: 'N', icon: 'plus', run: () => openTask(null, composeDefaults()) },
       { label: 'Nuovo evento', hint: 'E', icon: 'cal', run: () => openEvent(null, { start_date: composeDefaults().due_date || M.today() }) },
       { label: 'Nuova sveglia', icon: 'alarm', run: () => openAlarm(null) },
-      { label: 'Sveglie', icon: 'alarm', run: openAlarms },
+      { label: 'Sveglie', icon: 'alarm', run: showAlarms },
       { label: 'Vai a Oggi', hint: '1', icon: 'sun', run: () => go('oggi', { sel: null }) },
       { label: 'Vai a Prossimi', hint: '2', icon: 'cal', run: () => go('prossimi') },
       { label: 'Vai a Progetti', hint: '3', icon: 'folder', run: () => go('progetti', { sel: null }) },
@@ -3193,18 +3201,54 @@
     return `<button class="nextAlarm" data-act="alarms">${ic('alarm')}<span>Sveglia <b>${esc(n.a.time)}</b> ${esc(inLabel(n.at))}${n.a.label ? ' · ' + esc(n.a.label) : ''}</span></button>`;
   }
   const alarmOn = (a) => !!M.nextAlarm(a);
+  // Righe delle sveglie: le stesse nella scheda Sveglie (telefono) e nel
+  // pannello laterale (PC).
+  function alarmRowsHtml() {
+    const list = S.alarms();
+    return `${list.map((a) => { const at = M.nextAlarm(a); return `<div class="alRow ${at ? '' : 'off'}">
+          <button class="alOpen" data-al-open="${esc(a.id)}"><span class="alTime">${esc(a.time)}</span><span class="alTxt"><b>${esc(a.label || 'Sveglia')}</b><small>${esc(M.daysLabel(a.days))}${at ? ' · ' + esc(inLabel(at)) : ' · spenta'}${a.skip ? ' · salta ' + esc(M.skipList(a.skip).map(longDate).join(', ')) : ''}</small></span></button>
+          <label class="aurorSwitch"><input type="checkbox" data-al-on="${esc(a.id)}" ${at ? 'checked' : ''} aria-label="Sveglia delle ${esc(a.time)} ${at ? 'attiva' : 'spenta'}"><span class="track"><span class="thumb"></span></span></label>
+        </div>`; }).join('') || `<div class="empty">${rap('dorme')}<b>Nessuna sveglia</b>Aggiungine una: suona a schermo intero anche a telefono bloccato.</div>`}`;
+  }
+  const alarmHint = () => (S.isApp ? 'Le sveglie suonano dal telefono anche ad app chiusa, senza rete e in modalità silenziosa.' : "Le sveglie suonano solo sul telefono, nell'app Android collegata a questo server. Da qui le prepari e le cambi.");
+  function alarmsKick() {
+    const n = nextAlarmOverall();
+    return n ? `Prossima ${inLabel(n.at)}` : 'Nessuna sveglia accesa';
+  }
+  function renderSveglie() {
+    return `<div class="setList alPage">${alarmRowsHtml()}<p class="hint">${esc(alarmHint())}</p></div>`;
+  }
+  // Telefono: la scheda Sveglie. PC: il pannello laterale.
+  function showAlarms() {
+    if (desk()) return openAlarms();
+    if (side.open) side.close();
+    go('sveglie');
+  }
+  // Scheda Sveglie: apri, accendi e spegni come nel pannello.
+  $('#main').addEventListener('click', (e) => {
+    const o = e.target.closest('[data-al-open]');
+    if (o) openAlarm(S.alarm(o.dataset.alOpen));
+  });
+  $('#main').addEventListener('change', (e) => {
+    const c = e.target.closest('[data-al-on]');
+    if (!c) return;
+    const a = S.saveAlarm({ id: c.dataset.alOn, enabled: c.checked ? 1 : 0 });
+    const at = M.nextAlarm(a);
+    if (at) { toast(`Sveglia ${inLabel(at)}`); if (S.isApp) ensureNativePermissions(true); }
+    render();
+  });
+  function backToAlarms() {
+    if (!desk() && ui.tab === 'sveglie') { if (side.open) side.close(); return render(); }
+    openAlarms();
+  }
   function openAlarms() {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null; body.oninput = null;
     const draw = () => {
-      const list = S.alarms();
       body.innerHTML = head('Sveglie') + `<div class="setList">
-        ${list.map((a) => { const at = M.nextAlarm(a); return `<div class="alRow ${at ? '' : 'off'}">
-          <button class="alOpen" data-al-open="${esc(a.id)}"><span class="alTime">${esc(a.time)}</span><span class="alTxt"><b>${esc(a.label || 'Sveglia')}</b><small>${esc(M.daysLabel(a.days))}${at ? ' · ' + esc(inLabel(at)) : ' · spenta'}${a.skip ? ' · salta ' + esc(M.skipList(a.skip).map(longDate).join(', ')) : ''}</small></span></button>
-          <label class="aurorSwitch"><input type="checkbox" data-al-on="${esc(a.id)}" ${at ? 'checked' : ''} aria-label="Sveglia delle ${esc(a.time)} ${at ? 'attiva' : 'spenta'}"><span class="track"><span class="thumb"></span></span></label>
-        </div>`; }).join('') || `<div class="empty">${rap('dorme')}<b>Nessuna sveglia</b>Aggiungine una: suona a schermo intero anche a telefono bloccato.</div>`}
+        ${alarmRowsHtml()}
         <button class="btn primary" data-al-new>+ Nuova sveglia</button>
-        <p class="hint">${S.isApp ? 'Le sveglie suonano dal telefono anche ad app chiusa, senza rete e in modalità silenziosa.' : "Le sveglie suonano solo sul telefono, nell'app Android collegata a questo server. Da qui le prepari e le cambi."}</p>
+        <p class="hint">${esc(alarmHint())}</p>
       </div>`;
     };
     draw();
@@ -3287,7 +3331,7 @@
       }
       S.deleteAlarm(id);
       toast(`Sveglia delle ${al.time} eliminata`, 'Annulla', () => S.saveAlarm({ id, deleted: 0 }));
-      openAlarms();
+      backToAlarms();
     };
     body.oninput = (e) => { if (e.target.name === 'time') paint(); };
     f.onsubmit = (e) => {
@@ -3297,7 +3341,7 @@
       const at = M.nextAlarm(saved);
       if (S.isApp) ensureNativePermissions(true);
       if (at) toast(`Sveglia ${inLabel(at)}`);
-      openAlarms();
+      backToAlarms();
     };
     if (!side.open) side.showModal();
   }

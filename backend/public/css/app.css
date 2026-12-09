@@ -200,7 +200,7 @@ svg.i{ width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; 
 .composer .plus{ width: 42px; height: 42px; flex: none; border-radius: 9px; background: var(--accent); color: var(--text-on-accent); display: flex; align-items: center; justify-content: center; }
 .composer .plus svg.i{ width: 22px; height: 22px; stroke-width: 2.4; }
 .composer .plus:disabled, .btn:disabled, .iconBtn:disabled{ opacity: .4; cursor: default; }
-.tabs{ position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; height: calc(68px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); background: var(--surface-raised); border-top: 1px solid var(--border-soft); display: grid; grid-template-columns: repeat(3, minmax(0, 120px)); justify-content: space-around; }
+.tabs{ position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; height: calc(68px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); background: var(--surface-raised); border-top: 1px solid var(--border-soft); display: grid; grid-template-columns: repeat(4, minmax(0, 100px)); justify-content: space-around; }
 .tabs button{ border: 0; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px; padding: 0; color: var(--text-muted); }
 .tabs .bar{ width: 28px; height: 3px; border-radius: 2px; margin-bottom: 6px; background: transparent; }
 .tabs .lbl{ font-size: 14px; font-weight: 500; }
