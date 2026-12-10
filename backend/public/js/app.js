@@ -1397,10 +1397,11 @@
   const schedulePull = () => { clearTimeout(pullTimer); pullTimer = setTimeout(autoPull, 400); };
   function autoPull() {
     const t0 = M.today();
+    let all = null; // letti una volta sola, e solo se serve
     for (const p of S.projects()) {
       const list = B.cols(p);
       if (!list.some((c) => c.pull)) continue;
-      for (const t of S.tasks()) {
+      for (const t of all || (all = S.tasks())) {
         if (t.project_id !== p.id || t.status === 'done' || isSub(t)) continue;
         const c = B.pullTarget(t, list, t0);
         if (c) moveToCol(t.id, c.id, { quiet: true });
@@ -2775,7 +2776,15 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (!b) return;
       const s = b.dataset.s;
       try {
-        if (s === 'logout') { await S.api('/api/logout', { body: {} }); S.resetLocal(); location.href = '/login.html'; }
+        if (s === 'logout') {
+          // Prima le ultime modifiche vanno al server: uscendo i dati locali spariscono.
+          await S.sync();
+          if (S.status().error && !confirm('Alcune modifiche non sono arrivate al server e andranno perse. Uscire lo stesso?')) return;
+          await S.api('/api/logout', { body: {} });
+          S.resetLocal();
+          for (const k of ['raptor.saved', 'raptor.places', 'raptor.pomo', 'raptor.owner']) localStorage.removeItem(k);
+          location.href = '/login.html';
+        }
         if (s === 'alarms') return showAlarms();
         if (s === 'syncNow') { await S.sync(); openSettings(); }
         if (s === 'tips') { side.close(); openTips(); }
@@ -4385,12 +4394,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     for (const { e, r } of evs) {
       const x = eventAlarm(e, r.start);
       if (e.remind === 'alarm') showAlarm(x);
-      else if ('Notification' in window && Notification.permission === 'granted') navigator.serviceWorker?.ready.then((reg) => reg.showNotification(x.title, { body: x.body, tag: 'event-' + e.id }));
+      else if ('Notification' in window && Notification.permission === 'granted') navigator.serviceWorker?.ready.then((reg) => reg.showNotification(x.title, { body: x.body, tag: 'event-' + e.id })).catch(() => toast(`${x.title}: ${x.body}`));
       else toast(`${x.title}: ${x.body}`);
     }
     for (const t of due) {
       if (t.remind === 'alarm') showAlarm(t);
-      else if ('Notification' in window && Notification.permission === 'granted') navigator.serviceWorker?.ready.then((r) => r.showNotification(t.title, { body: S.describe(t), tag: 'task-' + t.id, data: { taskId: t.id } }));
+      else if ('Notification' in window && Notification.permission === 'granted') navigator.serviceWorker?.ready.then((r) => r.showNotification(t.title, { body: S.describe(t), tag: 'task-' + t.id, data: { taskId: t.id } })).catch(() => toast(`Promemoria: ${t.title}`));
       else toast(`Promemoria: ${t.title}`);
     }
   }
@@ -4518,8 +4527,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     setInterval(pomoTick, 1000);
     pomoTick();
     // A mezzanotte "oggi" cambia
-    // e i conti alla rovescia vanno aggiornati
-    setInterval(() => { if (!document.querySelector('dialog[open]')) render(); }, 60000);
+    // e i conti alla rovescia vanno aggiornati. A scheda nascosta non si
+    // ridisegna: lo si fa appena torna visibile.
+    const minuteTick = () => { if (!document.hidden && !document.querySelector('dialog[open]')) render(); };
+    setInterval(minuteTick, 60000);
+    document.addEventListener('visibilitychange', minuteTick);
     window.raptorShowAlarm = (id) => showAlarm(S.task(id));
     window.raptorRender = render;
     // Tasto indietro di Android: chiude prima pannelli e ricerca

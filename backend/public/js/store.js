@@ -89,7 +89,16 @@
     if (!s) throw new Error('Nessun server collegato');
     const headers = { ...(opts.headers || {}) };
     if (s.token) headers.Authorization = 'Bearer ' + s.token;
-    const res = await fetch(s.url + path, { method: opts.method || 'GET', headers, body: opts.body, credentials: s.token ? 'omit' : 'same-origin' });
+    // Come api(): una rete appesa non resta in attesa per sempre. Tempo largo
+    // per gli invii, che su una linea lenta durano minuti.
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), opts.body ? 600000 : 120000);
+    let res;
+    try {
+      res = await fetch(s.url + path, { method: opts.method || 'GET', headers, body: opts.body, credentials: s.token ? 'omit' : 'same-origin', signal: ctrl.signal });
+    } catch (e) {
+      throw e.name === 'AbortError' ? new Error('Il server non risponde') : e;
+    } finally { clearTimeout(timer); }
     if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error || `Errore ${res.status}`); }
     return res;
   }
