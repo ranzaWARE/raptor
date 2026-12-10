@@ -10,6 +10,7 @@ const path = require('path');
 const fs = require('fs');
 const Board = require('./public/js/board.js');
 const Plan = require('./public/js/plan.js');
+const Parse = require('./public/js/parse.js');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'data', 'raptor.db');
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
@@ -746,8 +747,21 @@ function taskFollowers(taskId) {
   return [...new Set([t.user_id, ...cleanAssignees(t.assignees)])].filter((u) => u === t.user_id || canAccessProject(u, t.project_id));
 }
 
+// Le persone citate con @nome in un commento: solo fra chi vede il task.
+function mentioned(taskId, body) {
+  const t = db.prepare('SELECT user_id, project_id FROM tasks WHERE id = ? AND deleted = 0').get(String(taskId));
+  if (!t) return [];
+  const people = [...new Set([t.user_id, ...(t.project_id ? projectAudience(t.project_id) : [])])].map(personOf).filter(Boolean);
+  const out = new Set();
+  for (const m of String(body || '').matchAll(/(?<![\p{L}\p{N}._%+-])@([\p{L}\p{N}._-]{2,40})/gu)) {
+    const p = Parse.findPerson(m[1].replace(/[._-]+$/, ''), people);
+    if (p) out.add(p.id);
+  }
+  return [...out];
+}
+
 // ── Notifiche via mail (preferenze dell'utente) ──────────────
-const NOTIFY_KEYS = ['assign', 'comment', 'reminder'];
+const NOTIFY_KEYS = ['assign', 'comment', 'mention', 'reminder'];
 function notifyPrefs(userId) {
   const u = getUser(userId);
   let n = {};
@@ -1141,7 +1155,7 @@ module.exports = {
   ancestors, descendants, canAccessTask, canEditTask, canAccessProject, canManageProject, projectRight, projectAudience, shareProject, unshareProject, shareProjectTeam, unshareProjectTeam,
   projectOwner, projectMembers, projectTeams, cleanRole,
   getTeam, listTeams, teamMembers, createTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, setTeamAdmin, isTeamAdmin, isTeamMember,
-  taskActivity, listComments, getComment, addComment, editComment, deleteComment, taskFollowers,
+  taskActivity, listComments, getComment, addComment, mentioned, editComment, deleteComment, taskFollowers,
   notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, calendarRows, calEventsAfter, canSeeEvent, calShared,
   listLinks, createLink, deleteLink, linkByToken, linkPasswordOk, linkView, linkWrite,
   deleteUser, createInvite, inviteByToken, listInvites, revokeInvite, acceptInvite, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, purgeTombstones, attachPath,

@@ -443,5 +443,5 @@
     return out;
   }
 
-  return { parse, OFFSET_LABEL, PARTE_ORA };
+  return { parse, findPerson, OFFSET_LABEL, PARTE_ORA };
 });

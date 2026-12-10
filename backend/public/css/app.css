@@ -899,3 +899,44 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .pParent{ max-width: 150px; }
 .crumb{ display: inline-flex; align-items: center; gap: 4px; background: none; border: 0; color: var(--text-muted); font: inherit; font-size: 13px; padding: 4px 0; cursor: pointer; min-height: 32px; }
 .subProjs{ display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
+/* @nome nei commenti */
+.commentAdd{ flex-wrap: wrap; }
+.mentList{ order: -1; width: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+.mentList[hidden]{ display: none; }
+.mentList .chip{ display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-raised); font-size: 13px; }
+.cmt .ment{ color: var(--accent-text, var(--accent)); font-weight: 600; }
+/* Carico di lavoro */
+.peopleBtn{ background: none; border: 0; cursor: pointer; display: inline-flex; margin-left: auto; padding: 2px; border-radius: 999px; }
+.peopleBtn .av{ margin-left: -6px; box-shadow: 0 0 0 2px var(--surface); }
+.peopleBtn .av:first-child{ margin-left: 0; }
+.wlLegend{ display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--text-muted); }
+.wlLegend i{ display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.wlRow{ display: grid; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.wlHead{ background: none; border: 0; padding: 2px 0; font: inherit; color: inherit; cursor: pointer; display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; }
+.wlHead .wlName{ flex: 1; min-width: 0; }
+.wlBar{ display: flex; height: 8px; min-width: 4px; border-radius: 4px; overflow: hidden; background: var(--border); }
+.wlBar i{ display: block; height: 100%; }
+.wl-late{ background: var(--danger, #d64545); }
+.wl-today{ background: var(--accent); }
+.wl-week{ background: color-mix(in srgb, var(--accent) 55%, transparent); }
+.wl-later{ background: color-mix(in srgb, var(--text-muted) 45%, transparent); }
+.wlList{ display: grid; gap: 4px; padding-left: 38px; }
+.wlTask{ border: 1px solid var(--border); font: inherit; color: inherit; cursor: pointer; display: grid; text-align: left; padding: 6px 8px; border-radius: 8px; background: var(--surface-raised); }
+.wlTask small{ color: var(--text-muted); }
+.wlTask small.late{ color: var(--danger, #d64545); }
+/* Kanban a corsie per persona */
+.hRow2{ display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+.top .hRow2 .seg{ margin-top: 0; }
+.hRow2 .seg{ flex: 1; }
+.swimBtn{ flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.swimBtn[aria-pressed="true"]{ background: var(--accent); color: var(--text-on-accent); border-color: var(--accent); }
+.lanes{ display: grid; gap: 18px; max-width: 1200px; margin: 0 auto; }
+.laneHead{ display: flex; align-items: center; gap: 10px; margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+.laneHead small{ font-weight: 400; color: var(--text-muted); }
+.lane .board{ min-height: 0; }
+.lane .col{ padding: 8px; gap: 6px; min-height: 64px; }
+.colHead h3{ margin: 0; display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: var(--kick); flex: 1; min-width: 0; }
+.colHead h3 i{ width: 8px; height: 8px; border-radius: 2px; background: var(--text-muted); }
+.colHead h3 i.st-doing{ background: var(--accent); }
+.colHead h3 i.st-done{ background: var(--auror-fern); }
+.lane .addCol{ min-height: 30px; }

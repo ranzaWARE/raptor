@@ -449,12 +449,18 @@ app.post('/api/tasks/:id/comments', requireAuth, (req, res) => {
   if (!db.canEditTask(req.user.id, req.params.id)) return res.status(404).json({ error: 'Task non trovato sul server, o in sola lettura' });
   let c;
   try { c = db.addComment(req.user.id, req.params.id, req.body?.body); } catch (e) { return res.status(400).json({ error: e.message }); }
-  const t = db.raw.prepare('SELECT title FROM tasks WHERE id = ?').get(req.params.id);
-  for (const u of db.taskFollowers(req.params.id)) {
-    if (u !== req.user.id) notify(u, 'comment', { title: `${c.author} ha commentato «${t?.title || 'Task'}»`, body: c.body.slice(0, 300), tag: `comment-${req.params.id}`, taskId: req.params.id }, baseUrl(req));
-  }
+  commentNotices(req.params.id, c, req.user.id, baseUrl(req));
   res.json({ comment: c, comments: db.listComments(req.params.id) });
 });
+// Chi segue il task sa del commento; chi è citato con @nome lo sa anche se
+// non lo segue, con un avviso suo (preferenza mail «menzioni»).
+function commentNotices(taskId, c, by, base) {
+  const t = db.raw.prepare('SELECT title FROM tasks WHERE id = ?').get(taskId);
+  const title = t?.title || 'Task';
+  const tagged = new Set(db.mentioned(taskId, c.body));
+  for (const u of tagged) if (u !== by) notify(u, 'mention', { title: `${c.author} ti ha citato in «${title}»`, body: c.body.slice(0, 300), tag: `comment-${taskId}`, taskId }, base);
+  for (const u of db.taskFollowers(taskId)) if (u !== by && !tagged.has(u)) notify(u, 'comment', { title: `${c.author} ha commentato «${title}»`, body: c.body.slice(0, 300), tag: `comment-${taskId}`, taskId }, base);
+}
 // Un commento lo modifica chi l'ha scritto; lo cancella anche chi gestisce il progetto.
 function commentRight(req) {
   const c = db.getComment(req.params.id);
@@ -548,8 +554,7 @@ app.post('/api/link/tasks/:tid/comments', withLink(true), (req, res) => {
   if (!linkTask(req)) return res.status(404).json({ error: 'Task non trovato' });
   try {
     const c = db.addComment(null, req.params.tid, req.body?.body, `${req.link.name} (link)`);
-    const t = db.raw.prepare('SELECT title FROM tasks WHERE id = ?').get(req.params.tid);
-    for (const u of db.taskFollowers(req.params.tid)) notify(u, 'comment', { title: `${c.author} ha commentato «${t?.title || 'Task'}»`, body: c.body.slice(0, 300), tag: `comment-${req.params.tid}`, taskId: req.params.tid }, baseUrl(req));
+    commentNotices(req.params.tid, c, null, baseUrl(req));
     res.json({ comments: db.listComments(req.params.tid).map(({ user_id, ...x }) => x) });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });

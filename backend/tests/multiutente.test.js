@@ -349,3 +349,16 @@ test('sottoprogetti: #madre#figlio nella barra', () => {
   assert.equal(r.project_parent_id, null);
   assert.deepEqual(r.project_missing, ['Orto', 'Serra']);
 });
+
+test('menzioni: @nome nei commenti avvisa chi vede il task, gli altri no', async () => {
+  await A('/api/sync', { body: { since: 0, tasks: [{ id: 'mention-1', title: 'Piastrelle', project_id: 'sp-madre', updated_at: Date.now() }] } });
+  const sent = [];
+  const orig = push.sendToUser;
+  push.sendToUser = async (u, p) => { sent.push([u, p.title]); return 0; };
+  try {
+    const r = await A('/api/tasks/mention-1/comments', { body: { body: 'Ciao @dario, guarda. @gina no, mail: x@dario.it' } });
+    assert.equal(r.status, 200);
+    assert.deepEqual(sent, [[dario, 'anna ti ha citato in «Piastrelle»']]);
+    assert.deepEqual(db.mentioned('mention-1', '@Dario. @anna @nessuno'), [dario, anna]);
+  } finally { push.sendToUser = orig; }
+});

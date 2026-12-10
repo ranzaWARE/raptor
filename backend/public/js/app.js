@@ -76,6 +76,7 @@
     tab: TABS.includes(localStorage.getItem('raptor.tab')) ? localStorage.getItem('raptor.tab') : 'oggi',
     project: localStorage.getItem('raptor.openProject') || null,   // id, o 'none' per i task senza progetto
     projView: ['list', 'gantt'].includes(localStorage.getItem('raptor.projView')) ? localStorage.getItem('raptor.projView') : 'kanban',
+    swim: localStorage.getItem('raptor.swim') === 'on',
     gZoom: localStorage.getItem('raptor.gZoom') === 'week' ? 'week' : 'day',
     gDone: false,
     gx: null, gy: 0, gKey: null,   // scorrimento del Gantt
@@ -415,6 +416,23 @@
       for (const t of mine) { const c = B.colOf(t, list); if (c) by.get(c.id).push(t); }
       const card = (t) => `<button class="card ${t.status === 'done' ? 'done' : ''} ${prioCls(t)}" data-open="${t.id}" data-drag="${t.id}">
             <span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, { project: false })}</button>`;
+      // Corsie per persona: una riga per chi è nel progetto, più «Nessuno».
+      // Un task assegnato a due persone sta in entrambe le corsie.
+      const ps = people(p.id);
+      if (ui.swim && real && ps.length > 1) {
+        const lanes = [...ps.map((x) => ({ id: x.id, name: x.name })), { id: 0, name: 'Nessuno' }];
+        const inLane = (t, l) => (l.id ? (t.assignees || []).includes(l.id) : !(t.assignees || []).length);
+        return `<div class="lanes">${lanes.map((l) => {
+          const n = mine.filter((t) => t.status !== 'done' && inLane(t, l)).length;
+          return `<section class="lane" aria-label="${esc(l.name)}"><h2 class="laneHead">${l.id ? `<span class="av">${esc(initials(l.name))}</span>` : ''}<span>${esc(l.name)}${l.id === S.me() ? ' (tu)' : ''}</span><small>${n === 1 ? "1 aperto" : n + " aperti"}</small></h2>
+          <div class="board">${list.map((c) => {
+            const all = by.get(c.id).filter((t) => inLane(t, l));
+            const items = c.status === 'done' ? all.sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0)).slice(0, 10) : all.sort(byDue);
+            return `<div class="col" data-drop="col:${esc(c.id)}:${l.id}"><div class="colHead"><h3><i class="st-${c.status}"></i><span class="cn">${esc(c.name)}</span></h3><span class="count">${all.length}</span></div>
+              ${items.map(card).join('')}<button class="addCol" data-new-col="${esc(c.id)}" data-new-lane="${l.id}" aria-label="Aggiungi in ${esc(c.name)} per ${esc(l.name)}">+</button></div>`;
+          }).join('')}</div></section>`;
+        }).join('')}</div>`;
+      }
       return `<div class="board">${list.map((c) => {
         const all = by.get(c.id);
         const items = c.status === 'done' ? all.sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0)).slice(0, 30) : all.sort(byDue);
@@ -880,9 +898,9 @@
       const mom = p.parent_id && S.project(p.parent_id);
       const kids = S.projects().filter((x) => x.parent_id === p.id);
       return `${mom ? `<button class="crumb" data-proj="${esc(mom.id)}">${ic('left')}${esc(projPath(mom.id))}</button>` : ''}
-        <div class="hRow"><h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1></div>
+        <div class="hRow"><h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1>${p.people?.length > 1 ? `<button class="peopleBtn" data-act="workload" title="Carico di lavoro" aria-label="Carico di lavoro: ${p.people.length} persone">${p.people.slice(0, 4).map((x) => `<span class="av">${esc(initials(x.name))}</span>`).join('')}${p.people.length > 4 ? `<span class="av more">+${p.people.length - 4}</span>` : ''}</button>` : ''}</div>
         ${kids.length ? `<div class="subProjs" aria-label="Sottoprogetti">${kids.map((k) => `<button class="chip" data-proj="${esc(k.id)}"><i class="sw" style="background:${esc(k.color)}"></i>${esc(k.name)}</button>`).join('')}</div>` : ''}
-        ${seg('projview', [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt']], ui.projView)}`;
+        <div class="hRow2">${seg('projview', [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt']], ui.projView)}${ui.projView === 'kanban' && p.people?.length > 1 ? `<button class="btn sm swimBtn" data-act="swim" aria-pressed="${!!ui.swim}" title="Una riga per persona">${ic('subs')}Corsie</button>` : ''}</div>`;
     }
     const heading = { oggi: 'Oggi', prossimi: 'Prossimi', sveglie: 'Sveglie', progetti: 'Progetti' }[ui.tab];
     let right = '';
@@ -1012,7 +1030,8 @@
     if (t.dataset.newStatus) return openTask(null, { status: t.dataset.newStatus });
     if (t.dataset.newCol) {
       const c = B.cols(S.project(ui.project)).find((x) => x.id === t.dataset.newCol);
-      return openTask(null, { status: c ? c.status : 'todo', col: t.dataset.newCol });
+      const lane = Number(t.dataset.newLane);
+      return openTask(null, { status: c ? c.status : 'todo', col: t.dataset.newCol, assignees: lane ? [lane] : [] });
     }
     if (t.dataset.coledit) return openColEdit(ui.project, t.dataset.coledit);
     if (t.dataset.newDate) return openTask(null, { due_date: t.dataset.newDate });
@@ -1045,6 +1064,8 @@
     if (a === 'compose') newItem();
     if (a === 'intro') playIntro();
     if (a === 'stats') openStats();
+    if (a === 'workload') openWorkload(ui.project);
+    if (a === 'swim') { ui.swim = !ui.swim; localStorage.setItem('raptor.swim', ui.swim ? 'on' : 'off'); render(); }
     if (a === 'lateToToday') {
       const moved = today().late.filter((x) => x.due_date < M.today()).map((x) => ({ id: x.id, due_date: x.due_date }));
       for (const m of moved) S.saveTask({ id: m.id, due_date: M.today() });
@@ -1256,8 +1277,21 @@
   function dropOn(id, target) {
     const t = S.task(id);
     if (!t || !target) return;
-    const [kind, v] = target.split(':');
-    if (kind === 'col') return moveToCol(id, v);
+    const [kind, v, lane] = target.split(':');
+    if (kind === 'col') {
+      const r = moveToCol(id, v);
+      // Nella corsia di un'altra persona: il task passa a lei (se aveva una
+      // persona sola), o lei si aggiunge; in «Nessuno» non è più di nessuno.
+      if (lane != null) {
+        const now = S.task(id), who = now?.assignees || [], uid = Number(lane);
+        const next = !uid ? [] : who.includes(uid) ? who : who.length <= 1 ? [uid] : [...who, uid];
+        if (now && !readOnly(now.project_id) && JSON.stringify(next) !== JSON.stringify(who)) {
+          S.saveTask({ id, assignees: next });
+          if (!r) toast(uid ? `Assegnato a ${people(now.project_id).find((x) => x.id === uid)?.name || 'lei'}` : 'Non più assegnato', 'Annulla', () => S.saveTask({ id, assignees: who }));
+        }
+      }
+      return r;
+    }
     if (kind === 'status' && v !== t.status) {
       if (v === 'done') maybeUndo(S.toggleDone(id));
       else S.saveTask({ id, status: v });
@@ -1616,7 +1650,7 @@
   function openTask(t, defaults = {}) {
     editing = t;
     newCol = t ? null : defaults.col || null;
-    const v = t || { title: '', notes: '', due_date: defaults.due_date ?? null, due_time: null, project_id: defaults.project_id ?? (ui.tab === 'progetto' && ui.project !== 'none' ? ui.project : null), status: defaults.status || 'todo', repeat: 'none', remind: 'none', remind_offset: 0 };
+    const v = t || { title: '', notes: '', due_date: defaults.due_date ?? null, due_time: null, project_id: defaults.project_id ?? (ui.tab === 'progetto' && ui.project !== 'none' ? ui.project : null), status: defaults.status || 'todo', repeat: 'none', remind: 'none', remind_offset: 0, assignees: defaults.assignees || [] };
     const par = t && S.parent(t);
     sheet.className = 'sheet task ' + (t ? 'isEdit' : 'isNew') + (par ? ' isSub' : '');
     for (const b of $$('[data-more]', sheet)) b.setAttribute('aria-expanded', 'false');
@@ -2228,6 +2262,7 @@
         <b>Mandami una mail quando</b>
         ${chk('assign', 'Mi assegnano un task', 'Chi e quale task.')}
         ${chk('comment', 'Commentano un mio task', 'I task che ho creato o che mi sono assegnati.')}
+        ${chk('mention', 'Mi citano con @nome', 'In un commento, anche su task non miei.')}
         ${chk('reminder', 'Scatta un promemoria', 'Oltre alla notifica sul telefono o nel browser.')}
         <h3 class="setGroup">Calendari</h3>
         <label class="chkRow"><input type="checkbox" data-pref="calShared" ${p.calShared ? 'checked' : ''}> <span><b>Mostra anche quelli degli altri</b><br><small>Nel link .ics e nei calendari collegati (Outlook, Google, CalDAV): i task assegnati a te e gli eventi dei progetti condivisi. Lì restano in sola lettura: si modificano in Raptor.</small></span></label>
@@ -2478,6 +2513,7 @@
     html += grp('Organizza');
     html += `<div class="setRow"><div class="txt"><b>Progetti</b><small>${S.projects().length} ${S.projects().length === 1 ? 'progetto' : 'progetti'}</small></div><button class="btn sm" data-s="projects">Gestisci</button></div>`;
     if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Team</b><small>Gruppi di persone con cui condividere i progetti.</small></div><button class="btn sm" data-s="teams">Gestisci</button></div>`;
+    if (shared()) html += `<div class="setRow"><div class="txt"><b>Carico di lavoro</b><small>Quanti task aperti ha ognuno, e quali sono in ritardo.</small></div><button class="btn sm" data-s="workload">Apri</button></div>`;
     html += `<div class="setRow"><div class="txt"><b>La tua settimana</b><small>Task fatti, giorni di fila, pomodori.</small></div><button class="btn sm" data-s="stats">Apri</button></div>`;
     if (!S.isApp) html += `<div class="setRow"><div class="txt"><b>Scorciatoie da tastiera</b><small>N nuovo task, / cerca, 1 2 3 schede, ? aiuto.</small></div><button class="btn sm" data-s="keys">Mostra</button></div>`;
     html += grp('Integrazioni');
@@ -2536,6 +2572,7 @@
         }
         if (s === 'projects') openProjects();
         if (s === 'stats') openStats();
+        if (s === 'workload') openWorkload();
         if (s === 'import') openImport();
         if (s === 'mail') openMail();
         if (s === 'keys') openKeys();
@@ -2927,7 +2964,7 @@
         const manage = !editing.project_id || role === 'owner' || role === 'admin';
         box.innerHTML = comments.map((c) => `<div class="cmt"><div class="hd"><b>${esc(c.author)}</b><span>${esc(when(c.created_at))}${c.updated_at > c.created_at + 1000 ? ' · modificato' : ''}</span><span class="sp"></span>
           ${c.user_id === me && !readOnly(editing.project_id) ? `<button type="button" data-cedit="${esc(c.id)}">Modifica</button>` : ''}${c.user_id === me || manage ? `<button type="button" data-cdrop="${esc(c.id)}">Elimina</button>` : ''}</div>
-          <div class="bd">${esc(c.body)}</div></div>`).join('') || '<p class="hint">Nessun commento.</p>';
+          <div class="bd">${mentionHtml(c.body, editing.project_id)}</div></div>`).join('') || '<p class="hint">Nessun commento.</p>';
         box._comments = comments;
       } else {
         const { activity } = await S.api(`/api/tasks/${encodeURIComponent(id)}/activity`);
@@ -2939,6 +2976,34 @@
     } catch (err) { box.innerHTML = `<p class="hint warn">${esc(err.message)}</p>`; }
   }
   $('#fTalkSeg').addEventListener('click', (e) => { const b = e.target.closest('[data-talk]'); if (b) { talkTab = b.dataset.talk; paintTalk(); } });
+  // @nome nei commenti: evidenziato, e un elenco mentre si scrive.
+  const talkPeople = (pid) => { const l = people(pid); return l.length ? l : [S.me() && { id: S.me(), name: ui.user?.displayName || ui.user?.username || '', username: ui.user?.username || '' }].filter(Boolean); };
+  function mentionHtml(text, pid) {
+    const who = talkPeople(pid);
+    return esc(text).replace(/(^|[^\p{L}\p{N}._%+-])@([\p{L}\p{N}._-]{2,40})/gu, (m, pre, k) => (P.findPerson(k.replace(/[._-]+$/, ''), who) ? `${pre}<b class="ment">@${k}</b>` : m));
+  }
+  function mentionAt() {
+    const ta = $('#fComment');
+    const m = ta.value.slice(0, ta.selectionStart).match(/(?:^|\s)@([\p{L}\p{N}._-]{0,40})$/u);
+    return m ? { key: m[1], from: ta.selectionStart - m[1].length } : null;
+  }
+  function paintMention() {
+    const box = $('#fMention'), at = editing && mentionAt();
+    const k = at ? at.key.toLowerCase() : '';
+    const hits = at ? talkPeople(editing.project_id).filter((p) => !k || (p.username || '').toLowerCase().startsWith(k) || p.name.toLowerCase().split(/\s+/).some((w) => w.startsWith(k))).slice(0, 6) : [];
+    box.hidden = !hits.length;
+    box.innerHTML = hits.map((p) => `<button type="button" class="chip" data-ment="${esc(p.username)}"><span class="av">${esc(initials(p.name))}</span>${esc(p.name)}</button>`).join('');
+  }
+  $('#fComment').addEventListener('input', paintMention);
+  $('#fMention').addEventListener('mousedown', (e) => e.preventDefault());
+  $('#fMention').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ment]'), at = mentionAt();
+    if (!b || !at) return;
+    const ta = $('#fComment'), end = ta.selectionStart, ins = b.dataset.ment + ' ';
+    ta.value = ta.value.slice(0, at.from) + ins + ta.value.slice(end);
+    ta.selectionStart = ta.selectionEnd = at.from + ins.length;
+    ta.focus(); paintMention();
+  });
   async function sendComment() {
     const body = $('#fComment').value.trim();
     if (!body || !editing) return;
@@ -2946,6 +3011,7 @@
       await S.sync();
       await S.api(`/api/tasks/${encodeURIComponent(editing.id)}/comments`, { body: { body } });
       $('#fComment').value = '';
+      paintMention();
       paintTalk();
     } catch (err) { toast(err.message); }
   }
@@ -3091,6 +3157,49 @@
   // Task chiusi negli ultimi 7 giorni, confronto con i 7 prima, giorni di
   // fila con almeno un task fatto, tempo dei pomodori. Raptor festeggia se
   // stai facendo meglio della settimana scorsa.
+  // Carico di lavoro: per ogni persona dei progetti condivisi, i task aperti
+  // assegnati (in ritardo, oggi, entro 7 giorni, più avanti o senza data).
+  // Solo i task che vedo io; un progetto (con i sottoprogetti) per filtrare.
+  function openWorkload(pid = null) {
+    const body = $('#sideBody');
+    body.onchange = null; body.oninput = null;
+    let open = null;
+    const draw = () => {
+      const fam = pid ? projFamily(pid) : null;
+      const who = pid ? [...new Map([...fam].flatMap((id) => people(id)).map((x) => [x.id, x])).values()] : allPeople();
+      const t0 = M.today(), wk = M.addDays(t0, 7);
+      const todo = S.tasks().filter((t) => t.status !== 'done' && (t.assignees || []).length && (!fam || fam.has(t.project_id)));
+      const bucket = (t) => (isLate(t) ? 'late' : t.due_date === t0 ? 'today' : t.due_date && t.due_date <= wk ? 'week' : 'later');
+      const rows = who.map((p) => {
+        const mine = todo.filter((t) => t.assignees.includes(p.id)).sort((a, b) => (a.due_date || '9').localeCompare(b.due_date || '9'));
+        const n = { late: 0, today: 0, week: 0, later: 0 };
+        for (const t of mine) n[bucket(t)]++;
+        return { p, mine, n };
+      }).sort((a, b) => b.mine.length - a.mine.length || a.p.name.localeCompare(b.p.name));
+      const max = Math.max(1, ...rows.map((r) => r.mine.length));
+      const seg = (r, k) => (r.n[k] ? `<i class="wl-${k}" style="flex:${r.n[k]}"></i>` : '');
+      const fams = S.projects().filter((p) => p.people?.length > 1 && !(p.parent_id && S.project(p.parent_id)?.people?.length > 1));
+      body.innerHTML = head('Carico di lavoro') + `<div class="setList">
+        <label class="sr" for="wlProj">Progetto</label><select class="inp" id="wlProj"><option value="">Tutti i progetti condivisi</option>${fams.map((p) => `<option value="${esc(p.id)}" ${p.id === pid ? 'selected' : ''}>${esc(projPath(p.id))}</option>`).join('')}</select>
+        <div class="wlLegend"><span><i class="wl-late"></i>In ritardo</span><span><i class="wl-today"></i>Oggi</span><span><i class="wl-week"></i>7 giorni</span><span><i class="wl-later"></i>Più avanti</span></div>
+        ${rows.map((r) => `<div class="wlRow"><button type="button" class="wlHead" data-wl="${r.p.id}" aria-expanded="${open === r.p.id}"><span class="av">${esc(initials(r.p.name))}</span><span class="wlName">${esc(r.p.name)}${r.p.id === S.me() ? ' (tu)' : ''}</span><b>${r.mine.length}</b></button>
+          <div class="wlBar" style="width:${Math.round((r.mine.length / max) * 100)}%">${seg(r, 'late')}${seg(r, 'today')}${seg(r, 'week')}${seg(r, 'later')}</div>
+          ${open === r.p.id ? `<div class="wlList">${r.mine.map((t) => `<button type="button" class="wlTask" data-wlopen="${esc(t.id)}"><span>${esc(t.title || 'Senza titolo')}</span><small class="${isLate(t) ? 'late' : ''}">${t.due_date ? esc(relDate(t.due_date)) : 'Senza data'} · ${esc(projPath(t.project_id))}</small></button>`).join('') || '<p class="hint">Niente di aperto.</p>'}</div>` : ''}</div>`).join('')
+          || '<p class="hint">Nessun progetto condiviso: il carico di lavoro serve quando si lavora in più persone.</p>'}
+        <button class="btn" data-back="1">Indietro</button></div>`;
+    };
+    body.onchange = (e) => { if (e.target.id === 'wlProj') { pid = e.target.value || null; open = null; draw(); } };
+    body.onclick = (e) => {
+      if (e.target.closest('[data-back]')) return openSettings();
+      const h = e.target.closest('[data-wl]');
+      if (h) { const id = Number(h.dataset.wl); open = open === id ? null : id; return draw(); }
+      const o = e.target.closest('[data-wlopen]');
+      if (o) { const t = S.task(o.dataset.wlopen); side.close(); if (t) openTask(t); }
+    };
+    draw();
+    if (!side.open) side.showModal();
+  }
+
   function openStats() {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null;
@@ -3326,6 +3435,7 @@
       { label: 'Seleziona più task', icon: 'subs', run: () => { const f = $('#main [data-open]'); if (f) pick(f.dataset.open, true); else toast('Nessun task qui'); } },
       { label: 'Cerca nei task', hint: '/', icon: 'search', run: () => $('#btnSearch').click() },
       { label: 'La tua settimana', hint: 'S', icon: 'chart', run: openStats },
+      ...(shared() ? [{ label: 'Carico di lavoro', icon: 'chart', run: () => openWorkload(ui.tab === 'progetto' ? ui.project : null) }] : []),
       { label: 'Impostazioni', icon: 'gear', run: openSettings },
       { label: 'Tema scuro', icon: 'moon', run: () => setTheme('dark') },
       { label: 'Tema chiaro', icon: 'sun', run: () => setTheme('light') },
