@@ -362,3 +362,26 @@ test('menzioni: @nome nei commenti avvisa chi vede il task, gli altri no', async
     assert.deepEqual(db.mentioned('mention-1', '@Dario. @anna @nessuno'), [dario, anna]);
   } finally { push.sendToUser = orig; }
 });
+
+test('riepilogo del mattino: una volta al giorno, solo a chi lo vuole e se c\'è qualcosa', async () => {
+  const digest = require('../digest');
+  const day = '2026-12-10';
+  await A('/api/sync', { body: { since: 0, tasks: [
+    { id: 'digest-late', title: 'Bollette', due_date: '2026-12-01', updated_at: Date.now() },
+    { id: 'digest-today', title: 'Chiamata', due_date: day, due_time: '09:30', project_id: 'sp-madre', assignees: [dario], updated_at: Date.now() },
+    { id: 'digest-other', title: 'Non mio', due_date: day, project_id: 'sp-madre', assignees: [anna], updated_at: Date.now() }] } });
+  let d = digest.build(db, dario, day);
+  assert.deepEqual(d.today, ['Chiamata (09:30) · Casa']);
+  assert.ok(!d.late.length);
+  d = digest.build(db, anna, day);
+  assert.ok(d.late[0].startsWith('Bollette'));
+  assert.deepEqual(d.today, ['Non mio · Casa']);
+  const mailer = { enabled: () => true, sent: [], async sendNotice(to, m) { this.sent.push([to, m.subject]); } };
+  db.raw.prepare("UPDATE users SET email = 'dario@example.com', notify = '{\"digest\":true}' WHERE id = ?").run(dario);
+  const at = new Date(2026, 11, 10, 8, 0);
+  assert.equal(await digest.run(db, mailer, '', new Date(2026, 11, 10, 5, 0)), 0); // troppo presto
+  assert.equal(await digest.run(db, mailer, '', at), 1);
+  assert.equal(await digest.run(db, mailer, '', at), 0); // già mandato oggi
+  assert.equal(mailer.sent[0][0], 'dario@example.com');
+  assert.match(mailer.sent[0][1], /1 per oggi/);
+});

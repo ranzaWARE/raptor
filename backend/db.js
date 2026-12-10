@@ -187,7 +187,7 @@ if (!db.prepare('PRAGMA table_info(events)').all().some((c) => c.name === 'skip'
 // assegnati a me e gli eventi dei progetti condivisi.
 // projects.parent_id: sottoprogetto (come Vikunja eredita chi vede la madre).
 for (const [table, col, def] of [['project_members', 'role', "TEXT NOT NULL DEFAULT 'write'"], ['tasks', 'assignees', 'TEXT'], ['events', 'project_id', 'TEXT'], ['projects', 'parent_id', 'TEXT'],
-  ['users', 'email', 'TEXT'], ['users', 'email_pending', 'TEXT'], ['users', 'email_token', 'TEXT'], ['users', 'email_token_exp', 'INTEGER'],
+  ['users', 'email', 'TEXT'], ['users', 'email_pending', 'TEXT'], ['users', 'email_token', 'TEXT'], ['users', 'email_token_exp', 'INTEGER'], ['users', 'digest_day', 'TEXT'],
   ['users', 'notify', 'TEXT'], ['users', 'cal_shared', 'INTEGER NOT NULL DEFAULT 0']]) {
   if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
 }
@@ -761,7 +761,7 @@ function mentioned(taskId, body) {
 }
 
 // ── Notifiche via mail (preferenze dell'utente) ──────────────
-const NOTIFY_KEYS = ['assign', 'comment', 'mention', 'reminder'];
+const NOTIFY_KEYS = ['assign', 'comment', 'mention', 'reminder', 'digest'];
 function notifyPrefs(userId) {
   const u = getUser(userId);
   let n = {};
@@ -799,16 +799,23 @@ function mailFor(userId, kind) {
   return p[kind] ? u.email : null;
 }
 
+// Riepilogo del mattino: chi l'ha attivato, ha un indirizzo e oggi non l'ha avuto.
+const digestUsers = (day) => db.prepare("SELECT id, email, notify FROM users WHERE is_active = 1 AND email IS NOT NULL AND (digest_day IS NULL OR digest_day != ?)").all(day)
+  .filter((u) => { try { return JSON.parse(u.notify || '{}').digest === true; } catch { return false; } });
+const markDigest = (userId, day) => db.prepare('UPDATE users SET digest_day = ? WHERE id = ?').run(day, userId);
+
 // ── Calendario: anche assegnati e condivisi (se l'utente lo vuole) ─
 const calShared = (userId) => !!getUser(userId)?.cal_shared;
-function calendarRows(userId) {
+// withAssigned: i task assegnati a me ci sono sempre (riepilogo del mattino).
+function calendarRows(userId, withAssigned = false) {
   const own = liveRows(userId);
-  if (!calShared(userId)) return own;
+  const all = calShared(userId);
+  if (!all && !withAssigned) return own;
   const q = { u: userId };
   const seen = new Set(own.tasks.map((t) => t.id));
   const assigned = db.prepare(`SELECT * FROM tasks WHERE deleted = 0 AND user_id != @u AND assignees IS NOT NULL AND project_id IN ${MINE_OR_SHARED}`).all(q)
     .filter((t) => cleanAssignees(t.assignees).includes(userId) && !seen.has(t.id)).map(stripUser);
-  const events = db.prepare(`SELECT * FROM events WHERE deleted = 0 AND user_id != @u AND project_id IN ${MINE_OR_SHARED}`).all(q).map(stripUser);
+  const events = all ? db.prepare(`SELECT * FROM events WHERE deleted = 0 AND user_id != @u AND project_id IN ${MINE_OR_SHARED}`).all(q).map(stripUser) : [];
   const projects = db.prepare(`SELECT * FROM projects WHERE deleted = 0 AND user_id != @u AND id IN ${MINE_OR_SHARED}`).all(q).map(stripUser);
   return { tasks: [...own.tasks, ...assigned], events: [...own.events, ...events], projects: [...own.projects, ...projects] };
 }
@@ -1156,7 +1163,7 @@ module.exports = {
   projectOwner, projectMembers, projectTeams, cleanRole,
   getTeam, listTeams, teamMembers, createTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, setTeamAdmin, isTeamAdmin, isTeamMember,
   taskActivity, listComments, getComment, addComment, mentioned, editComment, deleteComment, taskFollowers,
-  notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, calendarRows, calEventsAfter, canSeeEvent, calShared,
+  notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, digestUsers, markDigest, calendarRows, calEventsAfter, canSeeEvent, calShared,
   listLinks, createLink, deleteLink, linkByToken, linkPasswordOk, linkView, linkWrite,
   deleteUser, createInvite, inviteByToken, listInvites, revokeInvite, acceptInvite, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, purgeTombstones, attachPath,
 };

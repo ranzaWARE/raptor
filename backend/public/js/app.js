@@ -2264,6 +2264,8 @@
         ${chk('comment', 'Commentano un mio task', 'I task che ho creato o che mi sono assegnati.')}
         ${chk('mention', 'Mi citano con @nome', 'In un commento, anche su task non miei.')}
         ${chk('reminder', 'Scatta un promemoria', 'Oltre alla notifica sul telefono o nel browser.')}
+        <b>Ogni mattina</b>
+        ${chk('digest', 'Riepilogo della giornata', 'Una mail con i task in ritardo, quelli di oggi (anche assegnati a te) e gli eventi. Se non c\'è nulla, non arriva.')}
         <h3 class="setGroup">Calendari</h3>
         <label class="chkRow"><input type="checkbox" data-pref="calShared" ${p.calShared ? 'checked' : ''}> <span><b>Mostra anche quelli degli altri</b><br><small>Nel link .ics e nei calendari collegati (Outlook, Google, CalDAV): i task assegnati a te e gli eventi dei progetti condivisi. Lì restano in sola lettura: si modificano in Raptor.</small></span></label>
         <button class="btn" data-back="1">Indietro</button></div>`;

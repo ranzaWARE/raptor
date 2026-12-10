@@ -716,6 +716,7 @@ app.use((err, req, res, next) => {
 function start() {
   push.init();
   push.startScheduler();
+  require('./digest').start(db, mailer, PUBLIC_URL);
   mail.start();
   calendars.start();
   setInterval(() => { db.purgeAttachments(); db.purgeTombstones(); }, 6 * 3600000).unref();
