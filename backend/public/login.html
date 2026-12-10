@@ -37,10 +37,25 @@
   if (q.get('error') === 'sso') err.textContent = 'Accesso SSO non riuscito. Riprova o contatta l\'amministratore.';
   const cfg = await fetch('/api/auth/config').then((r) => r.json()).catch(() => ({}));
   const setup = !!cfg.needsSetup;
+  // Invito: la persona sceglie nome utente e password.
+  const invite = q.get('invito');
+  let inv = null;
+  if (invite) {
+    const r = await fetch('/api/invite/' + encodeURIComponent(invite));
+    inv = await r.json().catch(() => ({}));
+    if (!r.ok) { err.textContent = inv.error || 'Invito non valido'; inv = null; }
+  }
   document.getElementById('intro').textContent = setup
     ? 'Primo avvio: crea l\'account amministratore.'
     : (cfg.orgName ? cfg.orgName + ' · ' : '') + 'I tuoi task, sul tuo server.';
-  if (setup) {
+  if (inv) {
+    document.getElementById('intro').textContent = 'Hai ricevuto un invito' + (cfg.orgName ? ' per Raptor di ' + cfg.orgName : ' per Raptor') + ': scegli nome utente e password.';
+    document.getElementById('nameField').hidden = false;
+    if (inv.email) f.username.value = inv.email.split('@')[0].replace(/[^\w.-]/g, '');
+    f.password.autocomplete = 'new-password';
+    f.password.minLength = 8;
+    document.getElementById('go').textContent = 'Crea account';
+  } else if (setup) {
     document.getElementById('nameField').hidden = false;
     f.password.autocomplete = 'new-password';
     f.password.minLength = 8;
@@ -55,7 +70,7 @@
     e.preventDefault();
     err.textContent = '';
     const body = { username: f.username.value.trim(), password: f.password.value, displayName: f.displayName.value.trim() };
-    const r = await fetch(setup ? '/api/setup' : '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const r = await fetch(inv ? '/api/invite/' + encodeURIComponent(invite) : setup ? '/api/setup' : '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { err.textContent = j.error || 'Accesso non riuscito'; return; }
     location.href = '/';

@@ -173,6 +173,50 @@ CREATE INDEX IF NOT EXISTS alarms_user_rev ON alarms(user_id, rev);`);
 // events.skip: giorni saltati di una serie, «2026-12-10,2026-12-17».
 if (!db.prepare('PRAGMA table_info(events)').all().some((c) => c.name === 'skip')) db.exec('ALTER TABLE events ADD COLUMN skip TEXT');
 
+// ── Più utenti, come Vikunja ─────────────────────────────────
+// Ogni condivisione ha un permesso: read (solo lettura), write (lettura e
+// scrittura), admin (in più gestisce la condivisione, rinomina il progetto).
+// Un progetto si condivide con una persona o con un team: valgono i membri
+// di oggi e quelli che entreranno. Vale il permesso più alto.
+// tasks.assignees: id degli utenti a cui il task è assegnato (JSON).
+// events.project_id: un evento in un progetto condiviso lo vedono tutti.
+for (const [table, col, def] of [['project_members', 'role', "TEXT NOT NULL DEFAULT 'write'"], ['tasks', 'assignees', 'TEXT'], ['events', 'project_id', 'TEXT']]) {
+  if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+}
+db.exec(`CREATE TABLE IF NOT EXISTS teams (
+  id          INTEGER PRIMARY KEY,
+  name        TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  created_by  INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS team_members (
+  team_id  INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  is_admin INTEGER NOT NULL DEFAULT 0,
+  added_at INTEGER NOT NULL,
+  PRIMARY KEY (team_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS team_members_user ON team_members(user_id);
+CREATE TABLE IF NOT EXISTS project_teams (
+  project_id TEXT NOT NULL,
+  team_id    INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  role       TEXT NOT NULL DEFAULT 'read',
+  added_at   INTEGER NOT NULL,
+  PRIMARY KEY (project_id, team_id)
+);
+CREATE INDEX IF NOT EXISTS project_teams_team ON project_teams(team_id);
+CREATE INDEX IF NOT EXISTS events_project ON events(project_id) WHERE project_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS invites (
+  token_hash TEXT PRIMARY KEY,
+  email      TEXT,
+  is_admin   INTEGER NOT NULL DEFAULT 0,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used_by    INTEGER REFERENCES users(id) ON DELETE SET NULL
+);`);
+
 // ── Impostazioni ─────────────────────────────────────────────
 const getSetting = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
 const setSetting = (k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
@@ -269,6 +313,12 @@ function cleanPlace(v) {
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
   return JSON.stringify({ name: str(p.name, 80) || 'Luogo', lat, lng, radius: Math.max(50, Math.min(5000, Math.round(Number(p.radius) || 200))), on: p.on === 'leave' ? 'leave' : 'arrive' });
 }
+function cleanAssignees(v) {
+  let a = v;
+  if (typeof a === 'string') { try { a = JSON.parse(a); } catch { return []; } }
+  if (!Array.isArray(a)) return [];
+  return [...new Set(a.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 20);
+}
 function cleanTask(t) {
   const remind = REMIND.has(t.remind) ? t.remind : 'none';
   return {
@@ -284,6 +334,7 @@ function cleanTask(t) {
     start_date: date(t.start_date),
     deadline: date(t.deadline),
     deps: (() => { const d = Plan.clean(t.deps, t.id); return d.length ? JSON.stringify(d) : null; })(),
+    assignees: (() => { const a = cleanAssignees(t.assignees); return a.length ? JSON.stringify(a) : null; })(),
     repeat: isRepeatValue(t.repeat) ? t.repeat : 'none',
     priority: [0, 1, 2, 3].includes(Number(t.priority)) ? Number(t.priority) : 0,
     place: cleanPlace(t.place),
@@ -323,6 +374,7 @@ function cleanEvent(e) {
   const remind = REMIND.has(e.remind) ? e.remind : 'none';
   return {
     id: e.id,
+    project_id: isId(e.project_id) ? e.project_id : null,
     title: str(e.title, 500),
     notes: str(e.notes, 20000),
     location: str(e.location, 300),
@@ -368,29 +420,75 @@ let lastRev = Math.max(
 const nextRev = () => (lastRev = Math.max(Date.now(), lastRev + 1));
 const currentRev = () => lastRev;
 
-const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'start_date', 'deadline', 'deps', 'repeat', 'priority', 'time_spent', 'place', 'col', 'remind',
+const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'start_date', 'deadline', 'deps', 'assignees', 'repeat', 'priority', 'time_spent', 'place', 'col', 'remind',
   'remind_offset', 'remind_at', 'reminded_at', 'completed_at', 'created_at', 'updated_at', 'deleted'];
 const PROJECT_COLS = ['name', 'color', 'position', 'board', 'updated_at', 'deleted'];
-const EVENT_COLS = ['title', 'notes', 'location', 'start_date', 'start_time', 'end_date', 'end_time', 'repeat', 'color', 'remind', 'remind_offset', 'skip', 'created_at', 'updated_at', 'deleted'];
+const EVENT_COLS = ['project_id', 'title', 'notes', 'location', 'start_date', 'start_time', 'end_date', 'end_time', 'repeat', 'color', 'remind', 'remind_offset', 'skip', 'created_at', 'updated_at', 'deleted'];
 const ALARM_COLS = ['label', 'time', 'days', 'date', 'skip', 'enabled', 'snooze', 'created_at', 'updated_at', 'deleted'];
-const PERSONAL = new Set(['events', 'alarms']);
 
 // Upsert "vince il più recente": una riga arrivata con updated_at più vecchio
 // di quella salvata viene ignorata (e il client riceve quella del server al
 // prossimo pull). Un id che appartiene a un altro utente non si tocca.
 // ── Condivisione ─────────────────────────────────────────────
 const MINE_OR_SHARED = `(SELECT id FROM projects WHERE user_id = @u AND deleted = 0
-  UNION SELECT project_id FROM project_members WHERE user_id = @u)`;
+  UNION SELECT project_id FROM project_members WHERE user_id = @u
+  UNION SELECT pt.project_id FROM project_teams pt JOIN team_members tm ON tm.team_id = pt.team_id WHERE tm.user_id = @u)`;
 const canAccessProject = (userId, pid) => !!pid && !!db.prepare(`SELECT 1 WHERE ? IN ${MINE_OR_SHARED}`).get(pid, { u: userId });
-// Chi vede i task di un progetto: il proprietario e i membri.
+// Permesso su un progetto: 0 nessuno, 1 lettura, 2 scrittura, 3 admin, 4 proprietario.
+const ROLES = ['read', 'write', 'admin'];
+const RANK = { read: 1, write: 2, admin: 3 };
+const roleName = (r) => ['', 'read', 'write', 'admin', 'owner'][r] || '';
+const cleanRole = (r, def = 'write') => (ROLES.includes(r) ? r : def);
+function projectRight(userId, pid) {
+  if (!pid) return 0;
+  const p = db.prepare('SELECT user_id FROM projects WHERE id = ? AND deleted = 0').get(pid);
+  if (!p) return 0;
+  if (p.user_id === userId) return 4;
+  let r = RANK[db.prepare('SELECT role FROM project_members WHERE project_id = ? AND user_id = ?').get(pid, userId)?.role] || 0;
+  for (const t of db.prepare(`SELECT pt.role FROM project_teams pt JOIN team_members tm ON tm.team_id = pt.team_id
+    WHERE pt.project_id = ? AND tm.user_id = ?`).all(pid, userId)) r = Math.max(r, RANK[t.role] || 0);
+  return r;
+}
+// Chi vede i task di un progetto: il proprietario, i membri e i membri dei team.
 function projectAudience(pid, withDeleted = false) {
   if (!pid) return [];
   const p = db.prepare(`SELECT user_id FROM projects WHERE id = ?${withDeleted ? '' : ' AND deleted = 0'}`).get(pid);
   if (!p) return [];
-  return [p.user_id, ...db.prepare('SELECT user_id FROM project_members WHERE project_id = ?').all(pid).map((r) => r.user_id)];
+  return [...new Set([p.user_id,
+    ...db.prepare('SELECT user_id FROM project_members WHERE project_id = ?').all(pid).map((r) => r.user_id),
+    ...db.prepare('SELECT tm.user_id FROM project_teams pt JOIN team_members tm ON tm.team_id = pt.team_id WHERE pt.project_id = ?').all(pid).map((r) => r.user_id)])];
 }
 const markGone = (userId, kind, id, rev) => db.prepare(`INSERT INTO gone (user_id, kind, id, rev) VALUES (?, ?, ?, ?)
   ON CONFLICT(user_id, kind, id) DO UPDATE SET rev = excluded.rev`).run(userId, kind, id, rev);
+// La riga torna al client con un rev nuovo: serve quando il server rifiuta
+// una modifica (sola lettura), così il dispositivo riprende quella giusta.
+const bump = (table, id) => db.prepare(`UPDATE ${table} SET rev = ? WHERE id = ?`).run(nextRev(), id);
+
+// Cambia chi vede uno o più progetti (condivisioni, team, utenti eliminati):
+// chi perde l'accesso riceve le righe come «non più visibili», chi lo
+// acquista le riceve tutte al prossimo sync, gli altri il nuovo permesso.
+function reshare(pids, fn) {
+  pids = [...new Set(pids.filter(Boolean))];
+  const before = new Map(pids.map((p) => [p, new Set(projectAudience(p, true))]));
+  const out = fn();
+  const r = nextRev();
+  for (const pid of pids) {
+    const after = new Set(projectAudience(pid, true));
+    for (const u of before.get(pid)) {
+      if (after.has(u) || !getUser(u)) continue;
+      markGone(u, 'projects', pid, r);
+      for (const t of db.prepare('SELECT id FROM tasks WHERE project_id = ? AND user_id != ?').all(pid, u)) markGone(u, 'tasks', t.id, r);
+      for (const e of db.prepare('SELECT id FROM events WHERE project_id = ? AND user_id != ?').all(pid, u)) markGone(u, 'events', e.id, r);
+    }
+    for (const u of after) {
+      if (before.get(pid).has(u)) continue;
+      db.prepare(`DELETE FROM gone WHERE user_id = ? AND (id = ? OR id IN (SELECT id FROM tasks WHERE project_id = ?)
+        OR id IN (SELECT id FROM events WHERE project_id = ?))`).run(u, pid, pid, pid);
+    }
+    for (const t of ['projects', 'tasks', 'events']) db.prepare(`UPDATE ${t} SET rev = ? WHERE ${t === 'projects' ? 'id' : 'project_id'} = ?`).run(r, pid);
+  }
+  return out;
+}
 
 // ── Conflitti ────────────────────────────────────────────────
 // Il client manda, con la riga, la versione da cui era partito (_base). Il
@@ -424,23 +522,37 @@ function merge3(table, cols, cur, row, base, out) {
   return merged;
 }
 
-function upsert(table, cols, userId, row, base = null, conflicts = []) {
+function upsert(table, cols, userId, row, base = null, conflicts = [], notices = null) {
   row.updated_at = Math.min(row.updated_at, Date.now() + MAX_SKEW);
   const cur = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(row.id);
-  // Task di un altro: si modifica solo se sta in un progetto condiviso con me,
-  // e non lo si può spostare in un progetto che il proprietario non vede.
-  if (cur && cur.user_id !== userId) {
-    if (PERSONAL.has(table)) return false;
-    if (table === 'projects') {
-      // Progetto condiviso: un membro cambia solo le colonne del Kanban.
-      if (!canAccessProject(userId, cur.id)) return false;
-      for (const c of cols) if (c !== 'board' && c !== 'updated_at') row[c] = cur[c];
-    } else {
-      if (!canAccessProject(userId, cur.project_id)) return false;
-      if (row.project_id !== cur.project_id && !projectAudience(row.project_id).includes(cur.user_id)) row.project_id = cur.project_id;
+  // Permessi (come Vikunja): sola lettura non cambia nulla, scrittura
+  // modifica i task e gli eventi del progetto, admin anche nome e colore.
+  // Eliminare un progetto resta del proprietario. Le sveglie sono personali.
+  const denied = () => { if (cur) bump(table, cur.id); return false; };
+  if (table === 'alarms') {
+    if (cur && cur.user_id !== userId) return false;
+  } else if (table === 'projects') {
+    if (cur && cur.user_id !== userId) {
+      const r = projectRight(userId, cur.id);
+      if (r < 2) return denied();
+      for (const c of cols) if (!(c === 'board' || c === 'updated_at' || (r >= 3 && (c === 'name' || c === 'color')))) row[c] = cur[c];
     }
+  } else if (cur) {
+    const mine = cur.user_id === userId;
+    const r = cur.project_id ? projectRight(userId, cur.project_id) : 0;
+    // Il mio task in un progetto che non vedo più resta mio; in sola lettura no.
+    if (!mine && !r) return false;
+    if (mine ? r === 1 : r < 2) return denied();
+    // Non lo si sposta in un progetto dove non si scrive, o che il proprietario non vede.
+    if (row.project_id !== cur.project_id && row.project_id
+      && (projectRight(userId, row.project_id) < 2 || (!mine && !projectAudience(row.project_id).includes(cur.user_id)))) row.project_id = cur.project_id;
+  } else if (row.project_id && projectRight(userId, row.project_id) < 2) row.project_id = null;
+  // Si assegna solo a chi vede il progetto.
+  if (table === 'tasks') {
+    const who = new Set(projectAudience(row.project_id));
+    const a = cleanAssignees(row.assignees).filter((u) => who.has(u));
+    row.assignees = a.length ? JSON.stringify(a) : null;
   }
-  if (!cur && table === 'tasks' && row.project_id && !canAccessProject(userId, row.project_id)) row.project_id = null;
   if (cur && base) {
     const found = [];
     const m = merge3(table, cols, cur, row, base, found);
@@ -462,77 +574,203 @@ function upsert(table, cols, userId, row, base = null, conflicts = []) {
     ON CONFLICT(id) DO UPDATE SET rev = excluded.rev, ${cols.map((c) => `${c} = excluded.${c}`).join(', ')}`)
     .run(row.id, userId, nextRev(), ...cols.map((c) => row[c]));
   // Spostato fuori da un progetto condiviso: chi non lo vede più lo deve sapere.
-  if (table === 'tasks' && cur && cur.project_id && cur.project_id !== row.project_id) {
+  if ((table === 'tasks' || table === 'events') && cur && cur.project_id && cur.project_id !== row.project_id) {
     const still = new Set([cur.user_id, ...projectAudience(row.project_id)]);
-    for (const u of projectAudience(cur.project_id, true)) if (!still.has(u)) markGone(u, 'tasks', row.id, nextRev());
+    for (const u of projectAudience(cur.project_id, true)) if (!still.has(u)) markGone(u, table, row.id, nextRev());
+  }
+  // Assegnato a qualcuno di nuovo: lo si avvisa (server.js manda la notifica).
+  if (table === 'tasks' && notices && !row.deleted) {
+    const had = new Set(cleanAssignees(cur?.assignees));
+    for (const u of cleanAssignees(row.assignees)) if (!had.has(u) && u !== userId) notices.push({ user: u, by: userId, task: row });
   }
   return true;
 }
 
 const baseOf = (x, clean) => (x && typeof x._base === 'object' && x._base ? clean({ ...x._base, id: x.id }) : null);
-const applyChanges = db.transaction((userId, { tasks = [], projects = [], events = [], alarms = [] }, conflicts = []) => {
+const applyChanges = db.transaction((userId, { tasks = [], projects = [], events = [], alarms = [] }, conflicts = [], notices = []) => {
   let applied = 0;
   for (const e of (Array.isArray(events) ? events : []).slice(0, 20000)) if (isId(e?.id) && upsert('events', EVENT_COLS, userId, cleanEvent(e), baseOf(e, cleanEvent), conflicts)) applied++;
   for (const a of (Array.isArray(alarms) ? alarms : []).slice(0, 500)) if (isId(a?.id) && upsert('alarms', ALARM_COLS, userId, cleanAlarm(a), baseOf(a, cleanAlarm), conflicts)) applied++;
   for (const p of projects.slice(0, 5000)) if (isId(p?.id) && upsert('projects', PROJECT_COLS, userId, cleanProject(p), baseOf(p, cleanProject), conflicts)) applied++;
-  for (const t of tasks.slice(0, 20000)) if (isId(t?.id) && upsert('tasks', TASK_COLS, userId, cleanTask(t), baseOf(t, cleanTask), conflicts)) applied++;
+  for (const t of tasks.slice(0, 20000)) if (isId(t?.id) && upsert('tasks', TASK_COLS, userId, cleanTask(t), baseOf(t, cleanTask), conflicts, notices)) applied++;
   return applied;
 });
 
+const personName = (id) => { const u = db.prepare('SELECT username, display_name FROM users WHERE id = ?').get(id); return u ? (u.display_name || u.username) : null; };
 function changesSince(userId, since = 0) {
   const q = { u: userId, s: since };
   const tasks = db.prepare(`SELECT * FROM tasks WHERE rev > @s AND (user_id = @u OR project_id IN ${MINE_OR_SHARED}) ORDER BY rev`).all(q).map(stripUser);
-  const projects = db.prepare(`SELECT p.*, u.display_name AS owner_name, u.username AS owner_user,
-      (SELECT COUNT(*) FROM project_members m WHERE m.project_id = p.id) AS members
+  const projects = db.prepare(`SELECT p.*, u.display_name AS owner_name, u.username AS owner_user
     FROM projects p JOIN users u ON u.id = p.user_id
-    WHERE p.rev > @s AND (p.user_id = @u OR p.id IN (SELECT project_id FROM project_members WHERE user_id = @u)) ORDER BY p.rev`).all(q)
+    WHERE p.rev > @s AND p.id IN ${MINE_OR_SHARED} ORDER BY p.rev`).all(q)
     .map((p) => {
-      const { owner_name, owner_user, members, ...rest } = p;
+      const { owner_name, owner_user, ...rest } = p;
       const r = stripUser(rest);
-      r.members = members;
+      const who = projectAudience(p.id, true);
+      r.members = who.length - 1;
+      r.role = roleName(projectRight(userId, p.id)) || 'read';
+      // Le persone del progetto: per assegnare i task e mostrare chi li ha.
+      if (who.length > 1) r.people = who.map((id) => ({ id, name: personName(id) })).filter((x) => x.name);
       if (p.user_id !== userId) r.owner = owner_name || owner_user;
       return r;
     });
   // Non più visibili: si mandano come cancellati (solo se davvero non li vede).
+  const events = db.prepare(`SELECT * FROM events WHERE rev > @s AND (user_id = @u OR project_id IN ${MINE_OR_SHARED}) ORDER BY rev`).all(q).map(stripUser);
   for (const g of db.prepare('SELECT * FROM gone WHERE user_id = @u AND rev > @s').all(q)) {
-    if (g.kind === 'tasks' && !db.prepare(`SELECT 1 FROM tasks WHERE id = @id AND (user_id = @u OR project_id IN ${MINE_OR_SHARED})`).get({ ...q, id: g.id })) {
-      tasks.push({ id: g.id, deleted: 1, updated_at: g.rev });
+    if ((g.kind === 'tasks' || g.kind === 'events') && !db.prepare(`SELECT 1 FROM ${g.kind} WHERE id = @id AND (user_id = @u OR project_id IN ${MINE_OR_SHARED})`).get({ ...q, id: g.id })) {
+      (g.kind === 'tasks' ? tasks : events).push({ id: g.id, deleted: 1, updated_at: g.rev });
     }
     if (g.kind === 'projects' && !canAccessProject(userId, g.id)) projects.push({ id: g.id, name: '', deleted: 1, updated_at: g.rev });
   }
-  const events = db.prepare('SELECT * FROM events WHERE user_id = @u AND rev > @s ORDER BY rev').all(q).map(stripUser);
   const alarms = db.prepare('SELECT * FROM alarms WHERE user_id = @u AND rev > @s ORDER BY rev').all(q).map(stripUser);
-  return { tasks, projects, events, alarms, rev: lastRev };
+  return { tasks, projects, events, alarms, rev: lastRev, me: userId };
 }
 
-// Condivide un progetto: il membro riceve progetto e task al prossimo sync.
-const shareProject = db.transaction((ownerId, pid, memberId) => {
-  const p = db.prepare('SELECT * FROM projects WHERE id = ? AND user_id = ? AND deleted = 0').get(pid, ownerId);
-  if (!p) throw new Error('Progetto non trovato sul server: sincronizza e riprova');
-  if (memberId === ownerId) throw new Error('Il progetto è già tuo');
-  db.prepare('INSERT OR IGNORE INTO project_members (project_id, user_id, added_at) VALUES (?, ?, ?)').run(pid, memberId, Date.now());
-  db.prepare("DELETE FROM gone WHERE user_id = ? AND (id = ? OR id IN (SELECT id FROM tasks WHERE project_id = ?))").run(memberId, pid, pid);
-  const r = nextRev();
-  db.prepare('UPDATE projects SET rev = ? WHERE id = ?').run(r, pid);
-  db.prepare('UPDATE tasks SET rev = ? WHERE project_id = ?').run(r, pid);
-});
-const unshareProject = db.transaction((pid, memberId) => {
-  if (!db.prepare('DELETE FROM project_members WHERE project_id = ? AND user_id = ?').run(pid, memberId).changes) return false;
-  const r = nextRev();
-  markGone(memberId, 'projects', pid, r);
-  for (const t of db.prepare('SELECT id FROM tasks WHERE project_id = ? AND user_id != ?').all(pid, memberId)) markGone(memberId, 'tasks', t.id, r);
-  // per gli altri il numero di membri è cambiato
-  db.prepare('UPDATE projects SET rev = ? WHERE id = ?').run(nextRev(), pid);
-  return true;
-});
+// Condivide un progetto con una persona: la riceve al prossimo sync.
+// Chi ha il permesso admin (o il proprietario) gestisce le condivisioni.
+const canManageProject = (userId, pid) => projectRight(userId, pid) >= 3;
+function shareProject(actorId, pid, memberId, role = 'write') {
+  if (!canManageProject(actorId, pid)) throw new Error('Progetto non trovato sul server: sincronizza e riprova');
+  if (memberId === projectOwner(pid)) throw new Error('È il proprietario del progetto');
+  return db.transaction(() => reshare([pid], () => {
+    db.prepare(`INSERT INTO project_members (project_id, user_id, added_at, role) VALUES (?, ?, ?, ?)
+      ON CONFLICT(project_id, user_id) DO UPDATE SET role = excluded.role`).run(pid, memberId, Date.now(), cleanRole(role));
+  }))();
+}
+const unshareProject = (pid, memberId) => db.transaction(() => reshare([pid],
+  () => db.prepare('DELETE FROM project_members WHERE project_id = ? AND user_id = ?').run(pid, memberId).changes > 0))();
+function shareProjectTeam(actorId, pid, teamId, role = 'write') {
+  if (!canManageProject(actorId, pid)) throw new Error('Progetto non trovato sul server: sincronizza e riprova');
+  if (!getTeam(teamId)) throw new Error('Team non trovato');
+  return db.transaction(() => reshare([pid], () => {
+    db.prepare(`INSERT INTO project_teams (project_id, team_id, added_at, role) VALUES (?, ?, ?, ?)
+      ON CONFLICT(project_id, team_id) DO UPDATE SET role = excluded.role`).run(pid, teamId, Date.now(), cleanRole(role));
+  }))();
+}
+const unshareProjectTeam = (pid, teamId) => db.transaction(() => reshare([pid],
+  () => db.prepare('DELETE FROM project_teams WHERE project_id = ? AND team_id = ?').run(pid, teamId).changes > 0))();
 const projectOwner = (pid) => db.prepare('SELECT user_id FROM projects WHERE id = ? AND deleted = 0').get(pid)?.user_id ?? null;
-const projectMembers = (pid) => db.prepare(`SELECT u.id, u.username, u.display_name FROM project_members m JOIN users u ON u.id = m.user_id
+const projectMembers = (pid) => db.prepare(`SELECT u.id, u.username, u.display_name, m.role FROM project_members m JOIN users u ON u.id = m.user_id
   WHERE m.project_id = ? ORDER BY u.username`).all(pid);
+const projectTeams = (pid) => db.prepare(`SELECT t.id, t.name, pt.role, (SELECT COUNT(*) FROM team_members tm WHERE tm.team_id = t.id) AS size
+  FROM project_teams pt JOIN teams t ON t.id = pt.team_id WHERE pt.project_id = ? ORDER BY t.name`).all(pid);
+
+// ── Team ─────────────────────────────────────────────────────
+// Come Vikunja: chiunque crea un team e ne diventa admin; gli admin del team
+// aggiungono e tolgono persone. I progetti condivisi col team seguono.
+const getTeam = (id) => db.prepare('SELECT * FROM teams WHERE id = ?').get(Number(id)) || null;
+const teamProjects = (teamId) => db.prepare('SELECT project_id FROM project_teams WHERE team_id = ?').all(teamId).map((r) => r.project_id);
+const isTeamAdmin = (userId, teamId) => !!db.prepare('SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ? AND is_admin = 1').get(teamId, userId);
+const isTeamMember = (userId, teamId) => !!db.prepare('SELECT 1 FROM team_members WHERE team_id = ? AND user_id = ?').get(teamId, userId);
+const cleanTeamName = (n) => { const v = str(n, 80).trim(); if (!v) throw new Error('Il team ha bisogno di un nome'); return v; };
+function createTeam(userId, { name, description = '' }) {
+  return db.transaction(() => {
+    const id = db.prepare('INSERT INTO teams (name, description, created_by, created_at) VALUES (?, ?, ?, ?)')
+      .run(cleanTeamName(name), str(description, 500), userId, Date.now()).lastInsertRowid;
+    db.prepare('INSERT INTO team_members (team_id, user_id, is_admin, added_at) VALUES (?, ?, 1, ?)').run(id, userId, Date.now());
+    return getTeam(id);
+  })();
+}
+const updateTeam = (id, { name, description = '' }) => db.prepare('UPDATE teams SET name = ?, description = ? WHERE id = ?').run(cleanTeamName(name), str(description, 500), id);
+const deleteTeam = (id) => db.transaction(() => reshare(teamProjects(id), () => db.prepare('DELETE FROM teams WHERE id = ?').run(id)))();
+// I team di un utente; l'amministratore del server li vede tutti.
+function listTeams(userId, all = false) {
+  return db.prepare(`SELECT t.*, (SELECT COUNT(*) FROM team_members m WHERE m.team_id = t.id) AS size,
+      COALESCE((SELECT is_admin FROM team_members m WHERE m.team_id = t.id AND m.user_id = @u), -1) AS me
+    FROM teams t ${all ? '' : 'WHERE t.id IN (SELECT team_id FROM team_members WHERE user_id = @u)'} ORDER BY t.name COLLATE NOCASE`).all({ u: userId })
+    .map(({ me, ...t }) => ({ ...t, member: me >= 0, admin: me === 1 }));
+}
+const teamMembers = (id) => db.prepare(`SELECT u.id, u.username, u.display_name, m.is_admin FROM team_members m JOIN users u ON u.id = m.user_id
+  WHERE m.team_id = ? ORDER BY u.username`).all(id);
+const addTeamMember = (teamId, userId, isAdmin = false) => db.transaction(() => reshare(teamProjects(teamId), () => {
+  db.prepare(`INSERT INTO team_members (team_id, user_id, is_admin, added_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(team_id, user_id) DO UPDATE SET is_admin = excluded.is_admin`).run(teamId, userId, isAdmin ? 1 : 0, Date.now());
+}))();
+function removeTeamMember(teamId, userId) {
+  const admins = db.prepare('SELECT user_id FROM team_members WHERE team_id = ? AND is_admin = 1').all(teamId).map((r) => r.user_id);
+  if (admins.length === 1 && admins[0] === userId) throw new Error("È l'unico admin del team: nomina prima un altro admin o elimina il team");
+  return db.transaction(() => reshare(teamProjects(teamId), () => db.prepare('DELETE FROM team_members WHERE team_id = ? AND user_id = ?').run(teamId, userId).changes > 0))();
+}
+function setTeamAdmin(teamId, userId, on) {
+  if (!on) {
+    const admins = db.prepare('SELECT user_id FROM team_members WHERE team_id = ? AND is_admin = 1').all(teamId).map((r) => r.user_id);
+    if (admins.length === 1 && admins[0] === userId) throw new Error("Serve almeno un admin nel team");
+  }
+  db.prepare('UPDATE team_members SET is_admin = ? WHERE team_id = ? AND user_id = ?').run(on ? 1 : 0, teamId, userId);
+}
+
+// ── Eliminare un utente ──────────────────────────────────────
+// I suoi dati personali spariscono. I progetti che condivideva passano a un
+// altro membro (prima chi è admin, poi chi scrive), così il lavoro comune
+// resta; i suoi task ed eventi nei progetti condivisi passano al proprietario.
+const deleteUser = db.transaction((id) => {
+  const owned = db.prepare('SELECT id FROM projects WHERE user_id = ? AND deleted = 0').all(id).map((r) => r.id);
+  const sharedIn = db.prepare(`SELECT DISTINCT project_id AS id FROM tasks WHERE user_id = ? AND project_id IS NOT NULL
+    UNION SELECT DISTINCT project_id FROM events WHERE user_id = ? AND project_id IS NOT NULL`).all(id, id).map((r) => r.id);
+  const pids = [...new Set([...owned, ...sharedIn])];
+  reshare(pids, () => {
+    for (const pid of owned) {
+      const heir = db.prepare(`SELECT user_id FROM project_members WHERE project_id = ? AND user_id != ?
+        ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'write' THEN 1 ELSE 2 END, added_at LIMIT 1`).get(pid, id)?.user_id
+        ?? db.prepare(`SELECT tm.user_id FROM project_teams pt JOIN team_members tm ON tm.team_id = pt.team_id
+          WHERE pt.project_id = ? AND tm.user_id != ? ORDER BY CASE pt.role WHEN 'admin' THEN 0 WHEN 'write' THEN 1 ELSE 2 END, tm.added_at LIMIT 1`).get(pid, id)?.user_id;
+      if (!heir) continue;
+      db.prepare('UPDATE projects SET user_id = ? WHERE id = ?').run(heir, pid);
+      db.prepare('DELETE FROM project_members WHERE project_id = ? AND user_id = ?').run(pid, heir);
+    }
+    for (const pid of pids) {
+      const owner = projectOwner(pid);
+      if (!owner || owner === id) continue;
+      for (const t of ['tasks', 'events']) db.prepare(`UPDATE ${t} SET user_id = ? WHERE project_id = ? AND user_id = ?`).run(owner, pid, id);
+      db.prepare('UPDATE attachments SET user_id = ? WHERE user_id = ? AND task_id IN (SELECT id FROM tasks WHERE project_id = ?)').run(owner, id, pid);
+    }
+    for (const t of db.prepare("SELECT id, assignees FROM tasks WHERE assignees IS NOT NULL").all()) {
+      const a = cleanAssignees(t.assignees);
+      if (a.includes(id)) { const n = a.filter((x) => x !== id); db.prepare('UPDATE tasks SET assignees = ? WHERE id = ?').run(n.length ? JSON.stringify(n) : null, t.id); }
+    }
+    db.prepare('DELETE FROM teams WHERE id IN (SELECT team_id FROM team_members WHERE user_id = ?) AND id NOT IN (SELECT team_id FROM team_members WHERE user_id != ?)').run(id, id);
+    // Team rimasto senza admin: diventa admin il membro più vecchio.
+    for (const tm of db.prepare('SELECT team_id FROM team_members WHERE user_id = ? AND is_admin = 1').all(id)) {
+      db.prepare('DELETE FROM team_members WHERE team_id = ? AND user_id = ?').run(tm.team_id, id);
+      if (!db.prepare('SELECT 1 FROM team_members WHERE team_id = ? AND is_admin = 1').get(tm.team_id)) {
+        db.prepare('UPDATE team_members SET is_admin = 1 WHERE team_id = ? AND user_id = (SELECT user_id FROM team_members WHERE team_id = ? ORDER BY added_at LIMIT 1)').run(tm.team_id, tm.team_id);
+      }
+    }
+    const files = db.prepare('SELECT id FROM attachments WHERE user_id = ?').all(id);
+    db.prepare('DELETE FROM users WHERE id = ?').run(id);
+    for (const f of files) fs.rmSync(attachPath(f.id), { force: true });
+  });
+});
+
+// ── Inviti ───────────────────────────────────────────────────
+// Un link valido 7 giorni con cui la persona sceglie nome utente e password.
+function createInvite(createdBy, { email = '', isAdmin = false } = {}) {
+  email = str(email, 200).trim().toLowerCase();
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Indirizzo email non valido');
+  const token = crypto.randomBytes(24).toString('base64url');
+  const now = Date.now();
+  db.prepare('INSERT INTO invites (token_hash, email, is_admin, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(sha256(token), email || null, isAdmin ? 1 : 0, createdBy, now, now + 7 * 86400000);
+  return token;
+}
+const inviteByToken = (token) => (token && token.length >= 16
+  ? db.prepare('SELECT * FROM invites WHERE token_hash = ? AND used_by IS NULL AND expires_at > ?').get(sha256(token), Date.now()) || null : null);
+const listInvites = () => db.prepare(`SELECT substr(token_hash, 1, 12) AS id, email, is_admin, created_at, expires_at FROM invites
+  WHERE used_by IS NULL AND expires_at > ? ORDER BY created_at DESC`).all(Date.now());
+const revokeInvite = (id) => db.prepare("DELETE FROM invites WHERE substr(token_hash, 1, 12) = ? AND used_by IS NULL").run(String(id)).changes > 0;
+const acceptInvite = db.transaction((token, { username, password, displayName }) => {
+  const inv = inviteByToken(token);
+  if (!inv) throw new Error('Invito scaduto o già usato');
+  const u = createUser({ username, password, displayName, isAdmin: inv.is_admin });
+  db.prepare('UPDATE invites SET used_by = ? WHERE token_hash = ?').run(u.id, inv.token_hash);
+  return u;
+});
 function stripUser(r) {
   const { user_id, rev, ...rest } = r;
   if (typeof rest.place === 'string') { try { rest.place = JSON.parse(rest.place); } catch { rest.place = null; } }
   if (typeof rest.board === 'string') rest.board = Board.clean(rest.board);
   if ('deps' in rest) rest.deps = Plan.clean(rest.deps, rest.id);
+  if ('assignees' in rest) rest.assignees = cleanAssignees(rest.assignees);
   return rest;
 }
 
@@ -541,6 +779,13 @@ const getTask = (userId, id) => {
   return t ? stripUser(t) : null;
 };
 // Chi può vedere un task (e i suoi allegati): chi lo possiede.
+// Chi può aggiungere o togliere allegati: chi scrive nel progetto del task.
+const canEditTask = (userId, id) => {
+  const t = db.prepare('SELECT user_id, project_id FROM tasks WHERE id = ? AND deleted = 0').get(String(id));
+  if (!t) return false;
+  const r = t.project_id ? projectRight(userId, t.project_id) : 0;
+  return t.user_id === userId ? r !== 1 : r >= 2;
+};
 const canAccessTask = (userId, id) => {
   const t = db.prepare('SELECT user_id, project_id FROM tasks WHERE id = ? AND deleted = 0').get(String(id));
   return !!t && (t.user_id === userId || canAccessProject(userId, t.project_id));
@@ -621,5 +866,8 @@ module.exports = {
   createCalendarToken, hasCalendarToken, deleteCalendarToken, userByCalendarToken, liveRows,
   cleanTask, cleanEvent, cleanAlarm, applyChanges, liveEventsWithReminders, userAlarms, changesSince, currentRev, getTask, childrenOf, patchTask, dueReminders, markReminded,
   savePushSub, pushSubsFor, deletePushSub,
-  canAccessTask, canAccessProject, projectAudience, shareProject, unshareProject, projectOwner, projectMembers, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, purgeTombstones, attachPath,
+  canAccessTask, canEditTask, canAccessProject, canManageProject, projectRight, projectAudience, shareProject, unshareProject, shareProjectTeam, unshareProjectTeam,
+  projectOwner, projectMembers, projectTeams, cleanRole,
+  getTeam, listTeams, teamMembers, createTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, setTeamAdmin, isTeamAdmin, isTeamMember,
+  deleteUser, createInvite, inviteByToken, listInvites, revokeInvite, acceptInvite, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, purgeTombstones, attachPath,
 };

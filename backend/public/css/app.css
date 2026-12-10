@@ -864,3 +864,17 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
   .railItem.alarm.off b, .railItem.alarm.off span{ color: var(--text-muted); text-decoration: line-through; }
 }
 #alSkip:not(:empty){ display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Più utenti: chi ha il task, permessi */
+.chips.wrap{ display: flex; flex-wrap: wrap; gap: 8px; }
+.av{ display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--text); color: var(--surface-raised); font-size: 10px; font-weight: 700; font-style: normal; letter-spacing: 0; flex: none; }
+.chip .av{ width: 22px; height: 22px; margin-left: -6px; }
+.chip[aria-pressed="true"] .av{ background: var(--surface-raised); color: var(--text); }
+.meta .who{ display: inline-flex; align-items: center; gap: 0; }
+.meta .who .av + .av{ margin-left: -5px; box-shadow: 0 0 0 2px var(--surface-raised); }
+.roNote{ margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--auror-r); }
+.inp.sm{ min-height: 36px; padding: 4px 8px; font-size: 14px; width: auto; }
+.shareRow{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.shareRow .txt{ flex: 1 1 140px; min-width: 0; }
+.sheet.ro :is(button, input, select, textarea):disabled{ opacity: .5; cursor: not-allowed; }
+.evForm :is(button, input, select, textarea):disabled{ opacity: .5; cursor: not-allowed; }

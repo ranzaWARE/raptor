@@ -24,6 +24,8 @@
       if (d && d.tasks && d.projects) {
         d.base = d.base || {}; d.dirty = d.dirty || {}; d.conflicts = d.conflicts || [];
         for (const k of KINDS) { d[k] = d[k] || {}; d.base[k] = d.base[k] || {}; d.dirty[k] = d.dirty[k] || {}; }
+        // Più utenti: una volta si riprende tutto per avere permessi e persone dei progetti.
+        if (!d.mu) { d.since = 0; d.mu = 1; }
         return d;
       }
     } catch {}
@@ -111,8 +113,16 @@
     changed();
     return row;
   }
+  // Progetti condivisi in sola lettura: niente modifiche (il server le
+  // rifiuterebbe comunque). L'app mostra un avviso.
+  let onDenied = null;
+  const canEdit = (pid) => { const p = pid && data.projects[pid]; return !p || p.deleted || p.role !== 'read'; };
+  const deny = (row) => { if (onDenied) onDenied(); return row; };
   function saveTask(fields) {
     const prev = fields.id ? data.tasks[fields.id] : null;
+    if (prev && !canEdit(prev.project_id)) return deny(prev);
+    // Nuovo in un progetto in sola lettura: lo si tiene, senza progetto.
+    if (!prev && fields.project_id && !canEdit(fields.project_id)) { deny(); fields = { ...fields, project_id: null }; }
     const t = {
       id: M.uuid(), title: '', notes: '', status: 'todo', project_id: null, parent_id: null, position: Date.now(),
       due_date: null, due_time: null, repeat: 'none', remind: 'none', remind_offset: 0, created_at: Date.now(), deleted: 0,
@@ -150,6 +160,7 @@
   function toggleDone(id) {
     const t = data.tasks[id];
     if (!t) return;
+    if (!canEdit(t.project_id)) return deny(t);
     if (t.status === 'done') return saveTask({ id, status: 'todo' });
     const kids = children(id);
     const saved = touch('tasks', { ...t, ...M.nextAfterDone(t) });
@@ -159,11 +170,13 @@
   // Posticipa solo il promemoria: la scadenza del task non cambia.
   function snooze(id, minutes) {
     const t = data.tasks[id];
+    if (t && !canEdit(t.project_id)) return deny(t);
     if (t) touch('tasks', { ...t, remind_at: Date.now() + minutes * 60000, reminded_at: null });
   }
   function deleteTask(id) {
     const t = data.tasks[id];
     if (!t) return;
+    if (!canEdit(t.project_id)) return deny(t);
     for (const c of children(id)) touch('tasks', { ...c, deleted: 1 });
     touch('tasks', { ...t, deleted: 1 });
     // Chi dipendeva da questo task non lo aspetta più.
@@ -189,6 +202,8 @@
   const alarm = (id) => data.alarms[id] || null;
   function saveEvent(fields) {
     const prev = fields.id ? data.events[fields.id] : null;
+    if (prev && !canEdit(prev.project_id)) return deny(prev);
+    if (fields.project_id && !canEdit(fields.project_id)) { deny(); fields = { ...fields, project_id: prev ? prev.project_id || null : null }; }
     const e = { id: M.uuid(), title: '', notes: '', location: '', start_date: M.today(), start_time: null, end_date: null, end_time: null,
       repeat: 'none', color: null, remind: 'none', remind_offset: 0, created_at: Date.now(), deleted: 0, ...(prev || {}), ...fields };
     if (e.end_date && e.end_date <= e.start_date) e.end_date = null;
@@ -196,7 +211,7 @@
     if (e.remind === 'none') e.remind_offset = 0;
     return touch('events', e);
   }
-  function deleteEvent(id) { const e = data.events[id]; if (e) touch('events', { ...e, deleted: 1 }); }
+  function deleteEvent(id) { const e = data.events[id]; if (e && !canEdit(e.project_id)) return deny(e); if (e) touch('events', { ...e, deleted: 1 }); }
   function saveAlarm(fields) {
     const prev = fields.id ? data.alarms[fields.id] : null;
     const a = { id: M.uuid(), label: '', time: '07:00', days: '', date: null, skip: null, enabled: 1, snooze: 10, created_at: Date.now(), deleted: 0, ...(prev || {}), ...fields };
@@ -263,6 +278,7 @@
         }
         data.conflicts = data.conflicts.slice(-100);
         data.since = res.rev || data.since;
+        if (res.me) data.me = res.me;
         data.lastSync = Date.now();
         dropOldTombstones();
         status = { ...status, lastSync: data.lastSync, error: null, online: true };
@@ -409,6 +425,7 @@
       persist(); emit();
     },
     events, event, saveEvent, deleteEvent, describeEvent, alarms, alarm, saveAlarm, deleteAlarm,
+    canEdit, onDenied: (fn) => { onDenied = fn; }, me: () => data.me || null,
     tasks, projects, task, project, parent, children, saveTask, toggleDone, onShift: (fn) => { onShift = fn; }, snooze, deleteTask, saveProject, deleteProject, describe,
     takeNativeActions, scheduleNative,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },

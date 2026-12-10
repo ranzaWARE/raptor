@@ -87,6 +87,7 @@
       <h2 id="taskSheetTitle">Nuovo task</h2>
       <button type="button" class="iconBtn" data-close aria-label="Chiudi"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
+    <p class="hint roNote" id="fReadOnly" hidden>Progetto condiviso in sola lettura: puoi guardare, non modificare.</p>
     <div class="seg kindSeg" id="fKind" role="group" aria-label="Cosa aggiungi">
       <button type="button" data-kind="task" aria-pressed="true">Task</button>
       <button type="button" data-kind="event">Evento</button>
@@ -147,6 +148,10 @@
     <div class="grid2 more-project more-repeat">
       <label class="field more-project"><span>Progetto</span><select class="inp" id="fProject"></select></label>
       <label class="field more-repeat"><span>Ripeti</span><select class="inp" id="fRepeat"></select></label>
+    </div>
+    <div class="field" id="fWhoBox" hidden>
+      <span class="lbl" id="lblWho">Assegnato a</span>
+      <div class="chips wrap" role="group" aria-labelledby="lblWho" id="fWho"></div>
     </div>
     <div class="field more-priority">
       <span class="lbl" id="lblPriority">Priorità</span>

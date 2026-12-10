@@ -84,9 +84,12 @@ async function tick() {
     for (const t of db.dueReminders(now)) {
       db.markReminded(t.id, now);
       if (now - t.remind_at > 24 * 60 * 60 * 1000) continue; // troppo vecchio
-      await sendToUser(t.user_id, {
-        title: t.title || 'Task', body: describe(t), tag: `task-${t.id}`, taskId: t.id, alarm: t.remind === 'alarm',
-      });
+      // Al creatore e a chi è assegnato, se vede ancora il progetto.
+      let to = [t.user_id];
+      try { to = [...new Set([t.user_id, ...JSON.parse(t.assignees || '[]')])].filter((u) => u === t.user_id || db.canAccessProject(u, t.project_id)); } catch {}
+      for (const u of to) {
+        await sendToUser(u, { title: t.title || 'Task', body: describe(t), tag: `task-${t.id}`, taskId: t.id, alarm: t.remind === 'alarm' });
+      }
     }
   } catch (e) {
     console.error('[push] scheduler:', e.message);

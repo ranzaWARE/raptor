@@ -166,6 +166,23 @@
     return { late, todayAll, next, rest, done, total: late.length + todayAll.length + done.length };
   }
 
+  // ── Più utenti ──────────────────────────────────────────────
+  // Persone di un progetto condiviso (per assegnare i task) e permesso.
+  const people = (pid) => S.project(pid)?.people || [];
+  const shared = () => S.projects().some((p) => p.people?.length > 1);
+  const readOnly = (pid) => S.project(pid)?.role === 'read';
+  const initials = (n) => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+  const ROLE_LABEL = { read: 'Sola lettura', write: 'Lettura e scrittura', admin: 'Admin', owner: 'Proprietario' };
+  const roleSelect = (cur, attrs) => `<select class="inp sm" ${attrs}>${['read', 'write', 'admin'].map((r) => `<option value="${r}" ${r === cur ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select>`;
+  function whoHtml(t) {
+    const ids = t.assignees || [];
+    if (!ids.length) return '';
+    const ps = people(t.project_id);
+    const names = ids.map((id) => ps.find((x) => x.id === id)?.name).filter(Boolean);
+    if (!names.length) return '';
+    return `<span class="who" title="Assegnato a ${esc(names.join(', '))}">${names.slice(0, 3).map((n) => `<i class="av">${esc(initials(n))}</i>`).join('')}${names.length > 3 ? '+' + (names.length - 3) : ''}<span class="sr">Assegnato a ${esc(names.join(', '))}</span></span>`;
+  }
+
   // ── Pezzi di markup ─────────────────────────────────────────
   function metaHtml(t, { date = true, project = true, time = true } = {}) {
     const late = isLate(t);
@@ -192,6 +209,8 @@
     if (t.status !== 'done' && t.remind === 'alarm') parts.push(`<span class="al">${ic('alarm')}<span class="sr">Sveglia</span></span>`);
     if (t.status !== 'done' && t.remind === 'notify') parts.push(`<span class="nt">${ic('bell')}<span class="sr">Notifica</span></span>`);
     if (t.notes) parts.push(`<span title="Ha delle note">${ic('notes')}<span class="sr">Note</span></span>`);
+    const who = whoHtml(t);
+    if (who) parts.push(who);
     return `<span class="meta">${parts.join('')}</span>`;
   }
   // Priorità: un bordo colorato a sinistra (rosso alta, ambra media, blu bassa).
@@ -519,6 +538,7 @@
   }
   // Sposta senza il messaggio automatico: chi chiama dice tutto in un messaggio.
   let shiftMute = false, lastShift = null;
+  S.onDenied(() => toast('Progetto condiviso in sola lettura: non puoi modificarlo'));
   S.onShift((moved, before, origin) => {
     lastShift = { moved, before, origin };
     if (shiftMute) return;
@@ -755,12 +775,14 @@
     let wantDone = null;
     for (const w of q.split(/\s+/).filter(Boolean)) {
       if (w.startsWith('#') && w.length > 1) { const k = w.slice(1); tests.push((t) => fold(S.project(t.project_id)?.name).replace(/\s+/g, '').startsWith(k)); continue; }
+      // @nome: assegnato a quella persona
+      if (w.startsWith('@') && w.length > 1) { const k = w.slice(1); tests.push((t) => (t.assignees || []).some((id) => fold(people(t.project_id).find((x) => x.id === id)?.name).replace(/\s+/g, '').startsWith(k))); continue; }
       const pm = /^(?:!|p)([123])$/.exec(w);
       if (pm) { tests.push((t) => t.priority === Number(pm[1])); continue; }
       const kw = {
         ritardo: (t) => isLate(t), oggi: (t) => t.due_date === t0, domani: (t) => t.due_date === M.addDays(t0, 1),
         settimana: (t) => !!t.due_date && t.due_date >= t0 && t.due_date <= M.addDays(t0, 7), senzadata: (t) => !t.due_date,
-        incorso: (t) => t.status === 'doing', ricorrenti: (t) => M.isRepeat(t.repeat), promemoria: (t) => t.remind !== 'none',
+        incorso: (t) => t.status === 'doing', miei: (t) => (t.assignees || []).includes(S.me()), assegnati: (t) => !!(t.assignees || []).length, ricorrenti: (t) => M.isRepeat(t.repeat), promemoria: (t) => t.remind !== 'none',
       }[w];
       if (kw) { tests.push(kw); continue; }
       if (w === 'fatti' || w === 'fatto') { wantDone = true; continue; }
@@ -786,7 +808,7 @@
     const saved = savedSearches();
     $('#filters').innerHTML =
       saved.map((x, i) => `<button class="chip saved" data-saved="${i}" aria-pressed="${fold(q) === fold(x)}">${esc(x)}<span class="x" data-unsave="${i}" role="button" aria-label="Togli ricerca salvata">×</span></button>`).join('') +
-      QUICK.map(([k, l]) => `<button class="chip" data-filter="${esc(k)}" aria-pressed="${has(k)}">${l}</button>`).join('') +
+      [...QUICK, ...(shared() ? [['miei', 'Assegnati a me']] : [])].map(([k, l]) => `<button class="chip" data-filter="${esc(k)}" aria-pressed="${has(k)}">${l}</button>`).join('') +
       S.projects().slice(0, 12).map((p) => { const k = '#' + p.name.replace(/\s+/g, ''); return `<button class="chip" data-filter="${esc(k)}" aria-pressed="${has(k)}"><i class="sw" style="background:${esc(p.color)}"></i>${esc(p.name)}</button>`; }).join('') +
       (q && !saved.some((x) => fold(x) === fold(q)) ? '<button class="chip saved" data-act-save="1">+ Salva ricerca</button>' : '');
   }
@@ -1545,8 +1567,16 @@
     $('#fDeadline').value = v.deadline || '';
     $('#fDepFind').value = '';
     $('#fDepRes').hidden = true;
-    $('#fProject').innerHTML = '<option value="">Nessun progetto</option>' + S.projects().map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+    $('#fProject').innerHTML = '<option value="">Nessun progetto</option>' + S.projects().filter((p) => !readOnly(p.id) || p.id === v.project_id)
+      .map((p) => `<option value="${esc(p.id)}">${esc(p.name)}${p.role === 'read' ? ' (sola lettura)' : ''}</option>`).join('');
     $('#fProject').value = v.project_id || '';
+    fWho = new Set(v.assignees || []);
+    paintWho();
+    // Progetto condiviso in sola lettura: si guarda soltanto.
+    const ro = !!t && readOnly(t.project_id);
+    $('#fReadOnly').hidden = !ro;
+    for (const el of form.elements) if (!el.closest('.sheetHead')) el.disabled = ro;
+    sheet.classList.toggle('ro', ro);
     fillRepeat(v.repeat || 'none');
     fStatus = v.status; setSeg($('#fStatus'), fStatus);
     fPriority = v.priority || 0; setSeg($('#fPriority'), String(fPriority));
@@ -1872,6 +1902,22 @@
     const used = S.projects().map((p) => p.color);
     return S.saveProject({ name, color: SWATCHES.find((c) => !used.includes(c)) || SWATCHES[0] }).id;
   }
+  // Assegnato a: le persone del progetto scelto (solo se condiviso).
+  let fWho = new Set();
+  function paintWho() {
+    const ps = people($('#fProject').value);
+    $('#fWhoBox').hidden = ps.length < 2;
+    const me = S.me();
+    $('#fWho').innerHTML = ps.map((x) => `<button type="button" class="chip" data-who="${x.id}" aria-pressed="${fWho.has(x.id)}"><i class="av">${esc(initials(x.name))}</i>${esc(x.id === me ? 'Io' : x.name)}</button>`).join('');
+  }
+  $('#fWho').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-who]');
+    if (!b) return;
+    const id = Number(b.dataset.who);
+    if (fWho.has(id)) fWho.delete(id); else fWho.add(id);
+    paintWho();
+  });
+  $('#fProject').addEventListener('change', paintWho);
   function formFields() {
     const typed = $('#fTitle').value.trim();
     if (!typed) return null;
@@ -1888,6 +1934,8 @@
       place: fPlace && Number.isFinite(fPlace.lat) ? fPlace : null,
       remind: fRemind, remind_offset: fRemind === 'none' ? 0 : fOffset,
     };
+    const ps = people(fields.project_id).map((x) => x.id);
+    fields.assignees = [...fWho].filter((id) => ps.includes(id));
     if (editing) fields.id = editing.id;
     else if (newCol) fields.col = newCol;
     return fields;
@@ -1917,7 +1965,7 @@
         <form class="projRow" id="newProj"><label class="sr" for="np">Nuovo progetto</label><input class="inp" id="np" placeholder="Nome del nuovo progetto" maxlength="120" required><button class="btn primary sm" type="submit">Aggiungi</button></form>
         ${S.projects().length ? '<p class="hint">I tuoi progetti: tocca un nome per rinominarlo.</p>' : ''}
         ${S.projects().map((p) => p.owner ? `<div class="projRow">
-          <i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt grow"><b>${esc(p.name)}</b><small>Condiviso da ${esc(p.owner)}</small></div>
+          <i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt grow"><b>${esc(p.name)}</b><small>Condiviso da ${esc(p.owner)} · ${esc(ROLE_LABEL[p.role] || 'Lettura e scrittura')}</small></div>
           <button class="btn sm" data-pshare="${p.id}">Persone</button>
         </div>` : `<div class="projRow">
           <label class="sr" for="pc-${p.id}">Colore di ${esc(p.name)}</label><input type="color" id="pc-${p.id}" value="${esc(p.color)}" data-pcolor="${p.id}">
@@ -1955,49 +2003,161 @@
     $('#np', body).focus();
   }
 
-  // Condividi un progetto con un collega (stesso server): vede e modifica i
-  // task del progetto. Chi l'ha ricevuto può solo lasciarlo.
+  // Condividi un progetto (come Vikunja): con persone o team dello stesso
+  // server, ognuno con sola lettura, lettura e scrittura o admin. Il
+  // proprietario e gli admin gestiscono; gli altri possono solo lasciarlo.
   async function openShare(pid) {
     const body = $('#sideBody');
     const p = S.project(pid);
     if (!p) return;
     body.onchange = null;
+    const enc = encodeURIComponent(pid);
     const draw = async () => {
-      let info, users = [];
+      let info, users = [], teams = [];
       try {
         await S.sync();
-        info = await S.api(`/api/projects/${encodeURIComponent(pid)}/members`);
-        if (info.mine) users = (await S.api('/api/users')).users;
+        info = await S.api(`/api/projects/${enc}/members`);
+        if (info.canManage) [users, teams] = await Promise.all([S.api('/api/users').then((r) => r.users), S.api('/api/teams').then((r) => r.teams)]);
       } catch (err) { body.innerHTML = head('Condividi') + `<p class="hint warn">${esc(err.message)}</p>`; return; }
-      const inside = new Set(info.members.map((m) => m.id));
+      const inside = new Set([info.owner.id, ...info.members.map((m) => m.id)]);
+      const tIn = new Set(info.teams.map((t) => t.id));
       const name = (u) => esc(u.display_name || u.username);
+      const me = S.me() || ui.user?.id;
       body.innerHTML = head(`Condividi «${esc(p.name)}»`) + `<div class="setList">
-        <p class="hint">Chi è nel progetto vede e modifica i suoi task, dal browser e dall'app collegata al server.</p>
+        <p class="hint">Sola lettura: vede task ed eventi. Lettura e scrittura: li aggiunge, modifica e assegna. Admin: in più gestisce chi è nel progetto e lo rinomina.</p>
         <div class="setRow"><div class="txt"><b>${name(info.owner)}</b><small>${esc(info.owner.username)} · proprietario</small></div></div>
-        ${info.members.map((m) => `<div class="setRow"><div class="txt"><b>${name(m)}</b><small>${esc(m.username)}</small></div>
-          ${info.mine ? `<button class="btn sm danger" data-unshare="${m.id}">Togli</button>` : m.id === ui.user?.id || !ui.user ? `<button class="btn sm danger" data-unshare="${m.id}">Lascia</button>` : ''}</div>`).join('')}
-        ${info.mine ? `<form class="projRow" id="shareForm"><label class="sr" for="shareUser">Utente</label>
-          <select class="inp" id="shareUser" required><option value="">Scegli un collega…</option>${users.filter((u) => !inside.has(u.id)).map((u) => `<option value="${esc(u.username)}">${name(u)} (${esc(u.username)})</option>`).join('')}</select>
+        ${info.members.map((m) => `<div class="setRow shareRow"><div class="txt"><b>${name(m)}</b><small>${esc(m.username)}${info.canManage ? '' : ' · ' + esc(ROLE_LABEL[m.role])}</small></div>
+          ${info.canManage ? roleSelect(m.role, `data-mrole="${m.id}" aria-label="Permesso di ${name(m)}"`) : ''}
+          ${info.canManage ? `<button class="btn sm danger" data-unshare="${m.id}">Togli</button>` : m.id === me ? `<button class="btn sm danger" data-unshare="${m.id}">Lascia</button>` : ''}</div>`).join('')}
+        ${info.teams.map((t) => `<div class="setRow shareRow"><div class="txt"><b>${ic('people')} ${esc(t.name)}</b><small>Team · ${t.size} ${t.size === 1 ? 'persona' : 'persone'}${info.canManage ? '' : ' · ' + esc(ROLE_LABEL[t.role])}</small></div>
+          ${info.canManage ? roleSelect(t.role, `data-trole="${t.id}" aria-label="Permesso del team ${esc(t.name)}"`) + `<button class="btn sm danger" data-unteam="${t.id}">Togli</button>` : ''}</div>`).join('')}
+        ${info.canManage ? `<form class="projRow shareRow" id="shareForm"><label class="sr" for="shareUser">Persona o team</label>
+          <select class="inp" id="shareUser" required><option value="">Aggiungi una persona o un team…</option>
+            ${users.filter((u) => !inside.has(u.id)).map((u) => `<option value="u:${esc(u.username)}">${name(u)} (${esc(u.username)})</option>`).join('')}
+            ${teams.filter((t) => !tIn.has(t.id)).map((t) => `<option value="t:${t.id}">Team ${esc(t.name)} (${t.size})</option>`).join('')}</select>
+          ${roleSelect('write', 'id="shareRole" aria-label="Permesso"')}
           <button class="btn primary sm" type="submit">Aggiungi</button></form>` : ''}
         <button class="btn" data-back="1">Indietro</button></div>`;
       $('#shareForm', body)?.addEventListener('submit', async (e) => {
         e.preventDefault();
-        try { await S.api(`/api/projects/${encodeURIComponent(pid)}/members`, { body: { username: $('#shareUser', body).value } }); toast('Progetto condiviso'); await draw(); } catch (err) { toast(err.message); }
+        const v = $('#shareUser', body).value, role = $('#shareRole', body).value;
+        if (!v) return;
+        try {
+          if (v.startsWith('t:')) await S.api(`/api/projects/${enc}/teams`, { body: { teamId: Number(v.slice(2)), role } });
+          else await S.api(`/api/projects/${enc}/members`, { body: { username: v.slice(2), role } });
+          toast('Progetto condiviso'); await draw();
+        } catch (err) { toast(err.message); }
       });
+    };
+    body.onchange = async (e) => {
+      const m = e.target.closest('[data-mrole]'), t = e.target.closest('[data-trole]');
+      try {
+        if (m) { await S.api(`/api/projects/${enc}/members/${m.dataset.mrole}`, { method: 'PATCH', body: { role: m.value } }); toast('Permesso cambiato'); }
+        if (t) { await S.api(`/api/projects/${enc}/teams`, { body: { teamId: Number(t.dataset.trole), role: t.value } }); toast('Permesso cambiato'); }
+      } catch (err) { toast(err.message); await draw(); }
     };
     body.onclick = async (e) => {
       if (e.target.closest('[data-back]')) return openProjects();
+      const tm = e.target.closest('[data-unteam]');
+      if (tm) { try { await S.api(`/api/projects/${enc}/teams/${tm.dataset.unteam}`, { method: 'DELETE' }); await draw(); } catch (err) { toast(err.message); } return; }
       const u = e.target.closest('[data-unshare]');
       if (!u) return;
-      const me = !S.project(pid)?.owner ? false : true;
-      if (me && !confirm(`Lasciare il progetto «${p.name}»? Non vedrai più i suoi task.`)) return;
+      const self = Number(u.dataset.unshare) === (S.me() || ui.user?.id);
+      if (self && !confirm(`Lasciare il progetto «${p.name}»? Non vedrai più i suoi task.`)) return;
       try {
-        await S.api(`/api/projects/${encodeURIComponent(pid)}/members/${u.dataset.unshare}`, { method: 'DELETE' });
-        if (me) { await S.sync(); toast('Hai lasciato il progetto'); return openProjects(); }
+        const r = await S.api(`/api/projects/${enc}/members/${u.dataset.unshare}`, { method: 'DELETE' });
+        if (self || r.left) { await S.sync(); toast('Hai lasciato il progetto'); return openProjects(); }
         await draw();
       } catch (err) { toast(err.message); }
     };
     body.innerHTML = head('Condividi') + '<p class="hint">Un attimo…</p>';
+    if (!side.open) side.showModal();
+    await draw();
+  }
+
+  // Team (come Vikunja): chiunque ne crea uno e ne è admin; gli admin del
+  // team aggiungono persone. Un progetto condiviso col team lo vedono tutti
+  // i membri, anche quelli che entrano dopo.
+  async function openTeams() {
+    const body = $('#sideBody');
+    body.onchange = null; body.oninput = null;
+    const draw = async () => {
+      let teams;
+      try { teams = (await S.api('/api/teams')).teams; } catch (err) { body.innerHTML = head('Team') + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      body.innerHTML = head('Team') + `<div class="setList">
+        <p class="hint">Un team raggruppa persone: condividi un progetto col team invece che con una persona alla volta.</p>
+        ${teams.map((t) => `<div class="setRow"><div class="txt"><b>${esc(t.name)}</b><small>${t.size} ${t.size === 1 ? 'persona' : 'persone'}${t.admin ? ' · sei admin' : t.member ? '' : ' · non ne fai parte'}${t.description ? ' · ' + esc(t.description) : ''}</small></div>
+          <button class="btn sm" data-team="${t.id}">Apri</button></div>`).join('') || '<p class="hint">Nessun team per ora.</p>'}
+        <form class="projRow" id="newTeam"><label class="sr" for="nt">Nuovo team</label><input class="inp" id="nt" placeholder="Nome del nuovo team" maxlength="80" required><button class="btn primary sm" type="submit">Crea</button></form>
+        <button class="btn" data-back="1">Indietro</button></div>`;
+      $('#newTeam', body).addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try { const r = await S.api('/api/teams', { body: { name: $('#nt', body).value } }); openTeam(r.team.id); } catch (err) { toast(err.message); }
+      });
+    };
+    body.onclick = (e) => {
+      if (e.target.closest('[data-back]')) return openSettings();
+      const t = e.target.closest('[data-team]');
+      if (t) openTeam(Number(t.dataset.team));
+    };
+    body.innerHTML = head('Team') + '<p class="hint">Un attimo…</p>';
+    if (!side.open) side.showModal();
+    await draw();
+  }
+  async function openTeam(id) {
+    const body = $('#sideBody');
+    body.onchange = null; body.oninput = null;
+    let info;
+    const draw = async () => {
+      let users = [];
+      try {
+        info = await S.api(`/api/teams/${id}`);
+        if (info.team.admin) users = (await S.api('/api/users')).users;
+      } catch (err) { body.innerHTML = head('Team') + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      const t = info.team, adm = t.admin;
+      const inside = new Set(info.members.map((m) => m.id));
+      const me = S.me() || ui.user?.id;
+      const name = (u) => esc(u.display_name || u.username);
+      body.innerHTML = head(esc(t.name)) + `<div class="setList">
+        ${adm ? `<form class="setList" id="teamEdit"><label class="field"><span>Nome</span><input class="inp" name="name" maxlength="80" required value="${esc(t.name)}"></label>
+          <label class="field"><span>Descrizione</span><input class="inp" name="description" maxlength="500" value="${esc(t.description || '')}"></label>
+          <button class="btn sm" type="submit">Salva</button></form>` : t.description ? `<p class="hint">${esc(t.description)}</p>` : ''}
+        <b>Persone · ${info.members.length}</b>
+        ${info.members.map((m) => `<div class="setRow shareRow"><div class="txt"><b>${name(m)}${m.id === me ? ' (tu)' : ''}</b><small>${esc(m.username)}${m.is_admin ? ' · admin del team' : ''}</small></div>
+          ${adm ? `<button class="btn sm" data-tadmin="${m.id}" data-on="${m.is_admin ? 0 : 1}">${m.is_admin ? 'Togli admin' : 'Rendi admin'}</button>` : ''}
+          ${adm || m.id === me ? `<button class="btn sm danger" data-tout="${m.id}">${m.id === me ? 'Esci' : 'Togli'}</button>` : ''}</div>`).join('')}
+        ${adm ? `<form class="projRow" id="teamAdd"><label class="sr" for="tu">Persona</label><select class="inp" id="tu" required><option value="">Aggiungi una persona…</option>
+          ${users.filter((u) => !inside.has(u.id)).map((u) => `<option value="${esc(u.username)}">${name(u)} (${esc(u.username)})</option>`).join('')}</select>
+          <button class="btn primary sm" type="submit">Aggiungi</button></form>` : ''}
+        <div class="btns"><button class="btn" data-back="1">Indietro</button>${adm ? '<button class="btn danger" data-tdel="1">Elimina team</button>' : ''}</div></div>`;
+      $('#teamAdd', body)?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try { await S.api(`/api/teams/${id}/members`, { body: { username: $('#tu', body).value } }); await draw(); } catch (err) { toast(err.message); }
+      });
+      $('#teamEdit', body)?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try { await S.api(`/api/teams/${id}`, { method: 'PUT', body: { name: e.target.name.value, description: e.target.description.value } }); toast('Team salvato'); await draw(); } catch (err) { toast(err.message); }
+      });
+    };
+    body.onclick = async (e) => {
+      if (e.target.closest('[data-back]')) return openTeams();
+      const ad = e.target.closest('[data-tadmin]'), out = e.target.closest('[data-tout]'), del = e.target.closest('[data-tdel]');
+      try {
+        if (ad) { await S.api(`/api/teams/${id}/members/${ad.dataset.tadmin}`, { method: 'PATCH', body: { admin: ad.dataset.on === '1' } }); await draw(); }
+        if (out) {
+          const self = Number(out.dataset.tout) === (S.me() || ui.user?.id);
+          if (self && !confirm(`Uscire dal team «${info.team.name}»? Perdi i progetti condivisi col team.`)) return;
+          const r = await S.api(`/api/teams/${id}/members/${out.dataset.tout}`, { method: 'DELETE' });
+          await S.sync();
+          if (r.left) return openTeams();
+          await draw();
+        }
+        if (del && confirm(`Eliminare il team «${info.team.name}»? Chi era nel team perde i progetti condivisi col team.`)) {
+          await S.api(`/api/teams/${id}`, { method: 'DELETE' }); await S.sync(); toast('Team eliminato'); openTeams();
+        }
+      } catch (err) { toast(err.message); }
+    };
+    body.innerHTML = head('Team') + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
   }
@@ -2140,6 +2300,7 @@
     html += `<div class="setRow"><div class="txt"><b>Gesti e scorciatoie</b><small>Swipe, pressione lunga, barra comandi.</small></div><button class="btn sm" data-s="tips">Rivedi</button></div>`;
     html += grp('Organizza');
     html += `<div class="setRow"><div class="txt"><b>Progetti</b><small>${S.projects().length} ${S.projects().length === 1 ? 'progetto' : 'progetti'}</small></div><button class="btn sm" data-s="projects">Gestisci</button></div>`;
+    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Team</b><small>Gruppi di persone con cui condividere i progetti.</small></div><button class="btn sm" data-s="teams">Gestisci</button></div>`;
     html += `<div class="setRow"><div class="txt"><b>La tua settimana</b><small>Task fatti, giorni di fila, pomodori.</small></div><button class="btn sm" data-s="stats">Apri</button></div>`;
     if (!S.isApp) html += `<div class="setRow"><div class="txt"><b>Scorciatoie da tastiera</b><small>N nuovo task, / cerca, 1 2 3 schede, ? aiuto.</small></div><button class="btn sm" data-s="keys">Mostra</button></div>`;
     html += grp('Integrazioni');
@@ -2153,7 +2314,7 @@
     }
 
     html += grp('Sistema');
-    if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Utenti</b><small>Amministrazione degli account locali.</small></div><button class="btn sm" data-s="users">Gestisci</button></div>`;
+    if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Utenti</b><small>Account, inviti, eliminazione.</small></div><button class="btn sm" data-s="users">Gestisci</button></div>`;
     if (S.isApp && S.native?.canUpdate?.()) html += `<div class="setRow"><div class="txt"><b>Raptor ${esc(S.native.appVersion())}</b><small>Si aggiorna da solo quando esce una versione nuova.</small></div><button class="btn sm" data-s="checkUpdate">Controlla</button></div>`;
     else html += `<div class="setRow"><div class="txt"><small>Raptor ${esc(S.native?.appVersion?.() || '')}</small></div></div>`;
     html += '</div>';
@@ -2216,6 +2377,7 @@
           if (act === 'off' && confirm('Scollegare questo calendario? I suoi eventi spariscono da Raptor; quelli creati in Raptor restano anche lì.')) { await S.api('/api/calendars/' + id, { method: 'DELETE' }); await S.sync(); loadCalendars(body); toast('Calendario scollegato'); }
         }
         if (s === 'users') openUsers();
+        if (s === 'teams') openTeams();
       } catch (err) { toast(err.message); }
     };
   }
@@ -2310,10 +2472,16 @@
   async function openUsers() {
     const body = $('#sideBody');
     const draw = async () => {
-      const { users } = await S.api('/api/admin/users');
+      const [{ users }, inv] = await Promise.all([S.api('/api/admin/users'), S.api('/api/admin/invites')]);
       body.innerHTML = head('Utenti') + `<div class="setList">
         ${users.map((u) => `<div class="setRow"><div class="txt"><b>${esc(u.display_name || u.username)}${u.is_admin ? ' · admin' : ''}</b><small>${esc(u.username)} · ${u.source === 'oidc' ? 'SSO' : 'locale'}${u.is_active ? '' : ' · disattivato'}</small></div>
-          <div class="btns">${u.source === 'local' ? `<button class="btn sm" data-pw="${u.id}">Password</button>` : ''}${u.id !== ui.user.id ? `<button class="btn sm" data-active="${u.id}" data-on="${u.is_active ? 0 : 1}">${u.is_active ? 'Disattiva' : 'Riattiva'}</button>` : ''}</div></div>`).join('')}
+          <div class="btns">${u.source === 'local' ? `<button class="btn sm" data-pw="${u.id}">Password</button>` : ''}${u.id !== ui.user.id ? `<button class="btn sm" data-active="${u.id}" data-on="${u.is_active ? 0 : 1}">${u.is_active ? 'Disattiva' : 'Riattiva'}</button><button class="btn sm danger" data-udel="${u.id}" data-name="${esc(u.display_name || u.username)}">Elimina</button>` : ''}</div></div>`).join('')}
+        <form class="setList" id="newInvite"><b>Invita</b>
+          <p class="hint">Un link valido 7 giorni: la persona sceglie nome utente e password. ${inv.smtp ? "Con l'indirizzo la mail parte da sola." : 'Copia il link e mandalo tu (per la mail automatica compila SMTP_HOST e SMTP_FROM nel file .env).'}</p>
+          <label class="field"><span>Email (facoltativa)</span><input class="inp" name="email" type="email" maxlength="200" autocomplete="off"></label>
+          <label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" name="isAdmin"> Amministratore</label>
+          <button class="btn primary" type="submit">Crea invito</button><div id="inviteOut"></div></form>
+        ${inv.invites.length ? `<b>Inviti in attesa</b>${inv.invites.map((i) => `<div class="setRow"><div class="txt"><b>${esc(i.email || 'Senza email')}${i.is_admin ? ' · admin' : ''}</b><small>Scade ${esc(relDate(M.ymd(new Date(i.expires_at))).toLowerCase())}</small></div><button class="btn sm danger" data-invdel="${esc(i.id)}">Revoca</button></div>`).join('')}` : ''}
         <form class="setList" id="newUser"><b>Nuovo utente</b>
           <div class="grid2"><label class="field"><span>Utente</span><input class="inp" name="username" required></label><label class="field"><span>Nome</span><input class="inp" name="displayName"></label></div>
           <label class="field"><span>Password (almeno 8 caratteri)</span><input class="inp" name="password" type="password" minlength="8" required autocomplete="new-password"></label>
@@ -2324,13 +2492,30 @@
         const f = e.target;
         try { await S.api('/api/admin/users', { body: { username: f.username.value, displayName: f.displayName.value, password: f.password.value, isAdmin: f.isAdmin.checked } }); toast('Utente creato'); draw(); } catch (err) { toast(err.message); }
       });
+      $('#newInvite', body).addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        try {
+          const r = await S.api('/api/admin/invites', { body: { email: f.email.value.trim(), isAdmin: f.isAdmin.checked } });
+          await draw();
+          $('#inviteOut', body).innerHTML = `<p class="hint">${r.sent ? 'Mail inviata. ' : r.error ? `Mail non partita (${esc(r.error)}). ` : ''}Link dell'invito:</p><input class="inp" readonly value="${esc(r.url)}" id="invUrl"><button type="button" class="btn sm" data-copyinv="1">Copia</button>`;
+          $('#invUrl', body).select();
+        } catch (err) { toast(err.message); }
+      });
     };
     body.onclick = async (e) => {
       const pw = e.target.closest('[data-pw]');
       const ac = e.target.closest('[data-active]');
+      const del = e.target.closest('[data-udel]');
+      const inv = e.target.closest('[data-invdel]');
       try {
+        if (e.target.closest('[data-copyinv]')) { await navigator.clipboard.writeText($('#invUrl', body).value); toast('Link copiato'); }
         if (pw) { const p = prompt('Nuova password (almeno 8 caratteri)'); if (p) { await S.api(`/api/admin/users/${pw.dataset.pw}/password`, { body: { password: p } }); toast('Password cambiata'); } }
         if (ac) { await S.api(`/api/admin/users/${ac.dataset.active}/active`, { body: { active: ac.dataset.on === '1' } }); draw(); }
+        if (inv) { await S.api(`/api/admin/invites/${inv.dataset.invdel}`, { method: 'DELETE' }); draw(); }
+        if (del && confirm(`Eliminare ${del.dataset.name}? I suoi task e progetti personali spariscono per sempre. I progetti che condivideva passano a un altro membro. Se vuoi solo bloccarlo, usa Disattiva.`)) {
+          await S.api(`/api/admin/users/${del.dataset.udel}`, { method: 'DELETE' }); toast('Utente eliminato'); draw();
+        }
       } catch (err) { toast(err.message); }
     };
     body.onchange = null;
@@ -3092,7 +3277,10 @@
     Object.assign(evForm, { remind: v.remind || 'none', offset: v.remind_offset || 0, color: v.color || null });
     const allDay = !v.start_time && !defaults.timed;
     const reps = REPEATS.includes(v.repeat) || !M.isRepeat(v.repeat) ? REPEATS : [...REPEATS, v.repeat];
-    body.innerHTML = head(ev ? 'Evento' : 'Nuovo evento') + `<form class="setList evForm ${allDay ? 'allDay' : ''}" id="evForm" novalidate>
+    // Un evento in un progetto condiviso lo vedono tutti quelli del progetto.
+    const evRo = !!ev && readOnly(ev.project_id);
+    const evProjects = S.projects().filter((p) => p.people?.length > 1 && (!readOnly(p.id) || p.id === v.project_id));
+    body.innerHTML = head(ev ? 'Evento' : 'Nuovo evento') + `${evRo ? '<p class="hint roNote">Progetto condiviso in sola lettura: puoi guardare, non modificare.</p>' : ''}<form class="setList evForm ${allDay ? 'allDay' : ''}" id="evForm" novalidate>
       <label class="sr" for="evTitle">Titolo</label>
       <input class="inp title" id="evTitle" name="title" placeholder="Es. Dentista, Riunione con Rossi" maxlength="500" autocomplete="off" value="${esc(v.title)}">
       <label class="chkRow"><input type="checkbox" name="allDay" ${allDay ? 'checked' : ''}> Tutto il giorno</label>
@@ -3102,6 +3290,7 @@
         <label class="field"><span>Fine</span><input class="inp" type="date" name="end_date" value="${esc(v.end_date || v.start_date || M.today())}"></label>
         <label class="field evT"><span>Ora</span><input class="inp" type="time" name="end_time" value="${esc(v.end_time || '')}"></label>
       </div>
+      ${evProjects.length ? `<label class="field"><span>Condividi con</span><select class="inp" name="project_id"><option value="">Solo io</option>${evProjects.map((p) => `<option value="${esc(p.id)}" ${p.id === v.project_id ? 'selected' : ''}>${esc(p.name)} · ${p.people.length} persone</option>`).join('')}</select></label>` : ''}
       <label class="field"><span>Luogo</span><input class="inp" name="location" maxlength="300" placeholder="Indirizzo, sala, link della call" value="${esc(v.location || '')}"></label>
       <label class="field"><span>Ripeti</span><select class="inp" name="repeat">${reps.map((r) => `<option value="${esc(r)}" ${r === (v.repeat || 'none') ? 'selected' : ''}>${esc(M.repeatLabel(r))}</option>`).join('')}</select></label>
       <div class="field"><span class="lbl" id="lblEvRemind">Promemoria</span>
@@ -3116,6 +3305,7 @@
       <div class="btns" id="evBtns">${ev ? '<button type="button" class="btn danger" data-ev-del>Elimina</button>' : ''}<button type="submit" class="btn primary grow">Salva</button></div>
     </form>`;
     const f = $('#evForm', body);
+    if (evRo) for (const el of f.elements) el.disabled = true;
     const paint = () => {
       setSeg($('#evRemind', body), evForm.remind);
       const offs = $('#evOffs', body);
@@ -3167,7 +3357,8 @@
       if (!all && f.start_time.value && f.end_time.value && !end && f.end_time.value < f.start_time.value) { err.hidden = false; err.textContent = 'La fine viene prima dell\'inizio.'; return; }
       const saved = S.saveEvent({ ...(ev ? { id: ev.id } : {}), title, start_date: f.start_date.value, end_date: end,
         start_time: all ? null : f.start_time.value || null, end_time: all ? null : f.end_time.value || null,
-        location: f.location.value.trim(), repeat: f.repeat.value, notes: f.notes.value, remind: evForm.remind, remind_offset: evForm.offset, color: evForm.color });
+        location: f.location.value.trim(), repeat: f.repeat.value, notes: f.notes.value, remind: evForm.remind, remind_offset: evForm.offset, color: evForm.color,
+        project_id: f.project_id ? f.project_id.value || null : v.project_id || null });
       side.close();
       if (saved.remind !== 'none' && S.isApp) ensureNativePermissions(saved.remind === 'alarm');
       toast(`${ev ? 'Evento salvato' : 'Evento aggiunto'}: ${relDate(saved.start_date).toLowerCase()}${saved.start_time ? ' ' + saved.start_time : ''}`);

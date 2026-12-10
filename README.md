@@ -31,7 +31,10 @@ Ogni task può avere un **promemoria**: una notifica sul telefono e nel browser,
   <tr><td>🚩 <b>Priorità</b></td><td><code>!1</code> <code>!2</code> <code>!3</code> (o <code>p1</code>, «urgente», «priorità bassa») nella frase: alta, media, bassa. A parità di ora i task più importanti stanno sopra.</td></tr>
   <tr><td>🔎 <b>Ricerca e filtri</b></td><td>Dalla lente: parole, <code>#progetto</code>, <code>!1</code>, «ritardo», «oggi», «settimana», «senza data», «in corso», «ricorrenti», «fatti», combinabili. Filtri rapidi con un tocco e ricerche salvate.</td></tr>
   <tr><td>📎 <b>Allegati</b></td><td>Foto e file sui task (fino a 25 MB, <code>MAX_ATTACHMENT_MB</code>), salvati sul server in <code>data/attachments</code>.</td></tr>
-  <tr><td>👥 <b>Progetti condivisi</b></td><td>Impostazioni › Progetti › icona persone: aggiungi un collega dello stesso server. Vede e modifica i task del progetto; tu puoi toglierlo, lui può lasciarlo.</td></tr>
+  <tr><td>👥 <b>Progetti condivisi</b></td><td>Come Vikunja. Impostazioni › Progetti › icona persone: aggiungi una persona o un team dello stesso server con <i>sola lettura</i>, <i>lettura e scrittura</i> o <i>admin</i> (gestisce anche chi è nel progetto e lo rinomina). Vale il permesso più alto. Chi è stato aggiunto può lasciare il progetto.</td></tr>
+  <tr><td>🧑‍🤝‍🧑 <b>Team</b></td><td>Impostazioni › Team: chiunque crea un team e ne è admin; gli admin aggiungono persone. Un progetto condiviso col team lo vedono anche quelli che entrano dopo; chi esce lo perde.</td></tr>
+  <tr><td>🙋 <b>Task assegnati</b></td><td>Nei progetti condivisi il task si assegna a una o più persone del progetto, che ricevono una notifica e i suoi promemoria. Nella ricerca: <code>miei</code> (assegnati a me), <code>@nome</code>, <code>assegnati</code>.</td></tr>
+  <tr><td>📅 <b>Eventi condivisi</b></td><td>Nell'evento, «Condividi con» un progetto condiviso: lo vedono tutti quelli del progetto. Le sveglie restano personali.</td></tr>
   <tr><td>✉️ <b>Task via email</b></td><td>Una casella dedicata letta via IMAP (<code>MAIL_IMAP_*</code> in <code>.env</code>). Dai tuoi indirizzi registrati scrivi o inoltra: l'oggetto diventa il task («domani alle 9 chiama Mario #lavoro !1»), il testo le note, gli allegati restano sul task.</td></tr>
   <tr><td>📥 <b>Import da Todoist</b></td><td>Impostazioni › Importa: file CSV esportati dai progetti oppure tutto l'account con il token API. Priorità, date, ricorrenze, sottotask e note compresi.</td></tr>
   <tr><td>📍 <b>Promemoria per luogo</b></td><td>«quando arrivo a casa compra latte», «chiama Mario quando esco dall'ufficio»: l'app Android avvisa entrando o uscendo dal luogo (posizione «sempre consentita»). I luoghi si salvano con + Qui.</td></tr>
@@ -58,7 +61,7 @@ cd raptor
 ```
 
 Lo script crea `.env` con un segreto casuale, chiede IP e nome del server, avvia il container e stampa l'indirizzo, ad esempio `https://192.168.1.20:8443`.
-Al primo accesso crei l'account amministratore; gli altri utenti si aggiungono da Impostazioni › Utenti oppure entrano con l'SSO.
+Al primo accesso crei l'account amministratore; gli altri utenti si aggiungono da Impostazioni › Utenti (account creato da te o invito con un link valido 7 giorni, spedito anche via mail se c'è `SMTP_*` in `.env`) oppure entrano con l'SSO. Un utente eliminato perde i dati personali; i progetti che condivideva passano a un altro membro.
 
 Si aggiorna da solo: ogni ora `aggiorna.sh` controlla le release e, se ne è uscita una nuova, la scarica e riavvia Raptor (timer systemd se installi da root, altrimenti cron). Per aggiornare a mano: `git pull && ./installa.sh`; per spegnere gli aggiornamenti automatici: `AGGIORNAMENTI_AUTOMATICI=false` in `.env` e di nuovo `./installa.sh`.
 
