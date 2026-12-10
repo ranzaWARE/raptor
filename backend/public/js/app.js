@@ -936,6 +936,16 @@
     if (ui.tab === 'prossimi') h += ui.cal === 'month' && !desk() ? monthHtml() : weekHtml();
     return h;
   }
+  // Sul PC largo persone e «Corsie» stanno in una barra in testa alla board
+  // (in alto a sinistra la vista, a destra chi c'è); sul telefono restano
+  // nell'intestazione.
+  function boardBarHtml() {
+    const p = currentProject();
+    if (!(p.people?.length > 1)) return '';
+    const n = p.people.length;
+    return `<div class="boardBar">${ui.projView === 'kanban' ? `<button class="barBtn" data-act="swim" aria-pressed="${!!ui.swim}" title="Una riga per persona">${ic('subs')}Corsie per persona</button>` : ''}
+      <button class="barBtn barPeople" data-act="workload" title="Carico di lavoro" aria-label="Carico di lavoro: ${n} persone"><span class="avs">${p.people.slice(0, 4).map((x) => `<span class="av">${esc(initials(x.name))}</span>`).join('')}${n > 4 ? `<span class="av more">+${n - 4}</span>` : ''}</span>${n} persone</button></div>`;
+  }
   const residentHtml = () => `<button class="resident ${ui.mood === 'roar' ? 'roar' : ''}" data-act="intro" aria-label="Raptor: rivedi l'ingresso"><span class="idle">${rap('aspetta')}</span><span class="loud">${rap('ruggisce')}</span></button>`;
   function progressHtml(d) {
     const pct = d.total ? Math.round(d.done.length / d.total * 100) : 0;
@@ -971,7 +981,7 @@
       : ui.tab === 'prossimi' ? renderProssimi()
       : ui.tab === 'sveglie' ? renderSveglie()
       : ui.tab === 'progetti' ? renderProgetti()
-      : ui.tab === 'progetto' ? renderProgetto()
+      : ui.tab === 'progetto' ? boardBarHtml() + renderProgetto()
       : renderOggi()) + syncHtml();
     main.scrollTop = scroll;
     const navTab = ui.tab === 'progetto' ? 'progetti' : ui.tab;
