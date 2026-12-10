@@ -290,7 +290,7 @@
     "Senza data il promemoria usa la data di oggi. Nel browser arriva come notifica insistente; la sveglia a schermo intero suona nell'app Android.": "Without a date the reminder uses today's date. In the browser it arrives as a persistent notification; the full-screen alarm rings in the Android app.",
     'Senza data il promemoria usa la data di oggi. Per riceverla anche a pagina chiusa attiva le notifiche nelle Impostazioni.': "Without a date the reminder uses today's date. To get it even with the page closed, turn on notifications in Settings.",
     'Task assegnati, commenti, promemoria per mail; task ed eventi degli altri nel calendario.': "Assigned tasks, comments, reminders by email; other people's tasks and events in the calendar.",
-    'Una riga per persona': 'One row per person', 'chiudi': 'close', 'Chiudi la guida': 'Close the guide',
+    'Una riga per persona': 'One row per person', 'Corsie per persona': 'Lanes per person', 'chiudi': 'close', 'Chiudi la guida': 'Close the guide',
     'Spostato': 'Moved', 'Spostati': 'Moved', 'Aggiunto': 'Added',
 
     // ── Modelli di progetto ──
