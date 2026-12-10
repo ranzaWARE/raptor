@@ -38,6 +38,16 @@ function client() {
     return { status: res.status, json };
   };
 }
+function linkClient(token, password) {
+  return async (p, { method, body } = {}) => {
+    const res = await fetch(base + p, { method: method || (body ? 'POST' : 'GET'),
+      headers: { 'X-Link': token, ...(password ? { 'X-Link-Password': password } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined });
+    let json = null;
+    try { json = await res.json(); } catch {}
+    return { status: res.status, json };
+  };
+}
 async function login(username) {
   const c = client();
   const r = await c('/api/login', { body: { username, password: 'password-lunga' } });
@@ -159,6 +169,126 @@ test('eliminare un utente: il progetto condiviso passa a un membro', async () =>
   assert.ok(s.tasks.some((t) => t.id === 'mu-task-5'));
   assert.equal(db.getUser(F.id), undefined);
   assert.equal(db.raw.prepare('SELECT COUNT(*) AS n FROM tasks WHERE id = ?').get('mu-task-6').n, 0);
+});
+
+test('commenti: chi scrive commenta, chi legge no; gli altri sono avvisati', async () => {
+  const sent = [];
+  const orig = push.sendToUser;
+  push.sendToUser = async (u, p) => { sent.push([u, p.title]); return 0; };
+  try {
+    let r = await B('/api/tasks/mu-task-1/comments', { body: { body: 'Pezzi ordinati' } });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.comments[0].author, 'bruno');
+    assert.ok(sent.some(([u]) => u === anna));
+    assert.ok(!sent.some(([u]) => u === bruno));
+    // Gina non vede il progetto
+    db.createUser({ username: 'gina', password: 'password-lunga' });
+    const G = await login('gina');
+    assert.deepEqual((await G('/api/tasks/mu-task-1/comments')).json.comments, []);
+    assert.equal((await G('/api/tasks/mu-task-1/comments', { body: { body: 'x' } })).status, 404);
+    // solo l'autore modifica; il proprietario del progetto può cancellare
+    const id = r.json.comment.id;
+    assert.equal((await A(`/api/comments/${id}`, { method: 'PATCH', body: { body: 'hack' } })).status, 404);
+    assert.equal((await B(`/api/comments/${id}`, { method: 'PATCH', body: { body: 'Pezzi ordinati ieri' } })).json.comments[0].body, 'Pezzi ordinati ieri');
+    assert.equal((await A(`/api/comments/${id}`, { method: 'DELETE' })).json.comments.length, 0);
+  } finally { push.sendToUser = orig; }
+});
+
+test('storico: chi ha fatto cosa nei progetti condivisi', async () => {
+  const r = await A('/api/tasks/mu-task-1/activity');
+  const acts = r.json.activity.map((a) => `${a.who}:${a.action}`);
+  // creato prima della condivisione: lo storico parte da quando il progetto è condiviso
+  assert.ok(acts.includes('bruno:edited'));
+  assert.ok(acts.includes('bruno:commented'));
+  const ed = r.json.activity.find((a) => a.action === 'edited' && a.detail.some((d) => d.f === 'assignees'));
+  assert.equal(ed.detail.find((d) => d.f === 'assignees').v, 'bruno');
+  assert.deepEqual((await (await login('gina'))('/api/tasks/mu-task-1/activity')).json.activity, []);
+});
+
+test('link di condivisione: sola lettura, scrittura, password, revoca', async () => {
+  assert.equal((await C('/api/projects/mu-proj-1/links', { body: { role: 'read' } })).status, 400);
+  let r = await A('/api/projects/mu-proj-1/links', { body: { role: 'read', name: 'Cliente' } });
+  const ro = r.json.url.split('#')[1];
+  const L = linkClient(ro);
+  r = await L('/api/link');
+  assert.equal(r.json.project.name, 'Cantiere Nord');
+  assert.ok(r.json.tasks.some((t) => t.id === 'mu-task-1'));
+  assert.ok(!('user_id' in r.json.tasks[0]));
+  assert.equal((await L('/api/link/tasks', { body: { title: 'hack' } })).status, 403);
+  assert.equal((await linkClient('x'.repeat(32))('/api/link')).status, 404);
+  // con password e scrittura
+  r = await A('/api/projects/mu-proj-1/links', { body: { role: 'write', name: 'Fornitore', password: 'segreta-lunga' } });
+  const rw = r.json.url.split('#')[1];
+  assert.equal((await linkClient(rw)('/api/link')).json.password, true);
+  assert.equal((await linkClient(rw, 'sbagliata')('/api/link')).status, 401);
+  const W = linkClient(rw, 'segreta-lunga');
+  r = await W('/api/link/tasks', { body: { title: 'Consegna materiale' } });
+  const nt = r.json.tasks.find((t) => t.title === 'Consegna materiale');
+  assert.ok(nt);
+  r = await W(`/api/link/tasks/${nt.id}`, { method: 'PATCH', body: { status: 'done' } });
+  assert.equal(r.json.tasks.find((t) => t.id === nt.id).status, 'done');
+  assert.equal((await W('/api/link/tasks/mu-task-6', { method: 'PATCH', body: { status: 'done' } })).status, 404); // fuori dal progetto
+  r = await W(`/api/link/tasks/${nt.id}/comments`, { body: { body: 'Consegnato' } });
+  assert.equal(r.json.comments[0].author, 'Fornitore (link)');
+  const act = (await A(`/api/tasks/${nt.id}/activity`)).json.activity.map((a) => a.who);
+  assert.ok(act.includes('Fornitore (link)'));
+  assert.ok((await pull(A)).tasks.some((t) => t.id === nt.id));
+  // revoca
+  const links = (await A('/api/projects/mu-proj-1/links')).json.links;
+  assert.equal(links.length, 2);
+  await A(`/api/projects/mu-proj-1/links/${links[1].id}`, { method: 'DELETE' });
+  assert.equal((await W('/api/link')).status, 404);
+  // Bruno (admin) crea un link; perde il permesso admin: il link smette di andare
+  r = await B('/api/projects/mu-proj-1/links', { body: {} });
+  const bl = linkClient(r.json.url.split('#')[1]);
+  assert.equal((await bl('/api/link')).status, 200);
+  await A(`/api/projects/mu-proj-1/members/${bruno}`, { method: 'PATCH', body: { role: 'write' } });
+  assert.equal((await bl('/api/link')).status, 404);
+  await A(`/api/projects/mu-proj-1/members/${bruno}`, { method: 'PATCH', body: { role: 'admin' } });
+});
+
+test('notifiche via mail: indirizzo solo dopo la conferma, preferenze', async () => {
+  let r = await B('/api/me/notify');
+  assert.equal(r.json.smtp, false);
+  assert.equal((await B('/api/me/email', { body: { email: 'bruno@example.com' } })).status, 400); // niente SMTP
+  const token = db.requestEmail(bruno, 'bruno@example.com');
+  assert.equal(db.mailFor(bruno, 'assign'), null);
+  r = await B('/api/me/notify', { method: 'PUT', body: { assign: true, comment: false } });
+  assert.equal(r.json.assign, true);
+  assert.equal(db.mailFor(bruno, 'assign'), null); // non ancora confermato
+  const res = await fetch(`${base}/email/conferma/${token}`, { redirect: 'manual' });
+  assert.equal(res.headers.get('location'), '/?email=ok');
+  assert.equal(db.mailFor(bruno, 'assign'), 'bruno@example.com');
+  assert.equal(db.mailFor(bruno, 'comment'), null);
+  assert.equal((await fetch(`${base}/email/conferma/${token}`, { redirect: 'manual' })).headers.get('location'), '/?email=scaduto');
+});
+
+test('calendario: con l\'interruttore anche assegnati ed eventi condivisi', async () => {
+  const rows = () => db.calendarRows(bruno);
+  assert.ok(!rows().tasks.some((t) => t.id === 'mu-task-1'));
+  assert.ok(!rows().events.some((e) => e.id === 'mu-event-1'));
+  await B('/api/me/notify', { method: 'PUT', body: { calShared: true } });
+  assert.ok(rows().tasks.some((t) => t.id === 'mu-task-1')); // assegnato a Bruno
+  assert.ok(rows().events.some((e) => e.id === 'mu-event-1'));
+  assert.ok(!rows().events.some((e) => e.id === 'mu-event-2')); // privato di Anna
+});
+
+test('Kanban: regola «assegna a» e @nome nella barra', () => {
+  const B2 = require('../public/js/board.js');
+  const c = B2.clean({ cols: [{ id: 'rev', name: 'Revisione', status: 'doing', rules: { assign: { to: [2, '3', -1], add: false } } }] }).cols[0];
+  assert.deepEqual(c.rules.assign, { to: [2, 3], add: false });
+  assert.deepEqual(B2.entryPatch({ assignees: [5] }, c, '2026-12-10').assignees, [2, 3]);
+  const add = { rules: { assign: { to: [2], add: true } } };
+  assert.deepEqual(B2.entryPatch({ assignees: [5] }, add, '2026-12-10').assignees, [5, 2]);
+  assert.equal(B2.entryPatch({ assignees: [2] }, add, '2026-12-10').assignees, undefined);
+  assert.deepEqual(B2.entryPatch({ assignees: [2] }, { rules: B2.clean({ cols: [{ rules: { assign: { to: [] } } }] }).cols[0].rules }, '2026-12-10').assignees, []);
+  assert.equal(B2.describe(c, { 2: 'Luca', 3: 'Sara' })[0], 'assegna a Luca, Sara');
+  const P = require('../public/js/parse.js');
+  const people = [{ id: 1, name: 'Marco Ranzato', username: 'marco' }, { id: 2, name: 'Luca Bianchi', username: 'luca' }];
+  const r = P.parse('domani chiama mario@ditta.it @luca @io', { people, me: 1, projects: [] });
+  assert.deepEqual(r.assignees, [2, 1]);
+  assert.equal(r.title, 'Chiama mario@ditta.it');
+  assert.deepEqual(P.parse('ciao @nessuno', { people }).assignees, []);
 });
 
 test('inviti: link valido una volta sola', async () => {

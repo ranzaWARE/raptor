@@ -5,7 +5,8 @@
 // Ogni progetto può avere board = { cols: [...] }. Ogni colonna:
 //   id, name, status (todo | doing | done: lo stato dei task che stanno lì),
 //   limit (0 nessuno), pull ('' | late | today: raccoglie da sola i task),
-//   rules (quando un task entra): due, priority, remind, subsDone, subs.
+//   rules (quando un task entra): due, priority, remind, subsDone, subs,
+//   assign { to: [id utenti], add } (assegna a, aggiungi, o togli tutti con to vuoto).
 // Il task ricorda la colonna in task.col; se il suo stato non è quello della
 // colonna (spuntato altrove, cambiato a mano), va nella prima colonna giusta.
 (function (root, factory) {
@@ -37,6 +38,11 @@
     if (r.subsDone === true) out.subsDone = true;
     const subs = (Array.isArray(r.subs) ? r.subs : []).map((s) => str(s, 200)).filter(Boolean).slice(0, 20);
     if (subs.length) out.subs = subs;
+    if (r.assign && typeof r.assign === 'object' && Array.isArray(r.assign.to)) {
+      const to = [...new Set(r.assign.to.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 20);
+      const add = r.assign.add === true;
+      if (to.length || !add) out.assign = { to, add };
+    }
     return out;
   }
 
@@ -96,6 +102,12 @@
       else if (!('due_date' in p ? p.due_date : t.due_date)) p.due_date = today;
     }
     for (const k of Object.keys(p)) if (p[k] === t[k] || (p[k] == null && t[k] == null)) delete p[k];
+    // Assegna a qualcuno (o a nessuno) chi entra nella colonna.
+    if (r.assign) {
+      const had = Array.isArray(t.assignees) ? t.assignees : [];
+      const next = r.assign.add ? [...new Set([...had, ...r.assign.to])] : [...r.assign.to];
+      if (JSON.stringify([...next].sort()) !== JSON.stringify([...had].sort())) p.assignees = next;
+    }
     return p;
   }
 
@@ -116,8 +128,14 @@
   const DUE_LABEL = { today: 'data oggi', tomorrow: 'data domani', '+3': 'data tra 3 giorni', '+7': 'data tra una settimana', none: 'senza data' };
   const PRIO_LABEL = { 0: 'senza priorità', 1: 'priorità alta', 2: 'priorità media', 3: 'priorità bassa' };
   const REMIND_LABEL = { none: 'senza avviso', notify: 'notifica', alarm: 'sveglia' };
-  function describe(col) {
+  // names: id utente → nome, per «assegna a Luca».
+  function describe(col, names = {}) {
     const r = col.rules || {}, out = [];
+    if (r.assign) {
+      const who = r.assign.to.map((id) => names[id]).filter(Boolean);
+      if (!r.assign.to.length) out.push('togli gli assegnati');
+      else out.push((r.assign.add ? 'aggiungi ' : 'assegna a ') + (who.length ? who.join(', ') : r.assign.to.length + (r.assign.to.length === 1 ? ' persona' : ' persone')));
+    }
     if (r.due) out.push(DUE_LABEL[r.due]);
     if (r.priority !== undefined) out.push(PRIO_LABEL[r.priority]);
     if (r.remind) out.push(REMIND_LABEL[r.remind]);

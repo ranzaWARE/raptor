@@ -11,6 +11,7 @@ const db = require('./db');
 const auth = require('./auth');
 const push = require('./push');
 const calendars = require('./calsync');
+const mailer = require('./mailer');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -88,6 +89,7 @@ app.use(session({
   cookie: { secure: 'auto', httpOnly: true, sameSite: 'lax', maxAge: 30 * 24 * 60 * 60 * 1000 },
 }));
 
+const loginLimiterRef = () => loginLimiter;
 const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, message: { error: 'Troppi tentativi, riprova tra 15 minuti' } });
 const apiLimiter = rateLimit({ windowMs: 60 * 1000, max: 600, keyGenerator: (req) => (req.session?.userId ? `u:${req.session.userId}` : req.ip) });
 app.use(['/api/login', '/api/setup', '/api/devices/login', '/api/invite'], loginLimiter);
@@ -121,6 +123,19 @@ function baseUrl(req) {
   if (PUBLIC_URL) return PUBLIC_URL;
   return `${req.protocol}://${req.headers.host}`;
 }
+
+// Notifica a un utente: push sempre, mail se l'ha attivata per quel tipo.
+function notify(userId, kind, payload, base = PUBLIC_URL) {
+  push.sendToUser(userId, payload).catch(() => {});
+  const to = mailer.enabled() && db.mailFor(userId, kind);
+  if (to) mailer.sendNotice(to, { subject: payload.title, text: payload.body, url: base ? base + '/' : '', org: process.env.ORG_NAME || '' })
+    .catch((e) => console.warn('[mail] notifica non inviata:', e.message));
+}
+push.setMailer?.((userId, payload) => {
+  const to = mailer.enabled() && db.mailFor(userId, 'reminder');
+  if (to) mailer.sendNotice(to, { subject: payload.title, text: `Promemoria: ${payload.body}`, url: PUBLIC_URL ? PUBLIC_URL + '/' : '', org: process.env.ORG_NAME || '' })
+    .catch((e) => console.warn('[mail] promemoria non inviato:', e.message));
+});
 
 // ── Accesso ──────────────────────────────────────────────────
 app.get('/api/auth/config', (req, res) => {
@@ -213,10 +228,10 @@ app.post('/api/sync', requireAuth, (req, res) => {
   const conflicts = [], notices = [];
   const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [] }, conflicts, notices);
   if (Array.isArray(req.body.events) && req.body.events.length) calendars.kick(req.user.id);
-  // Task assegnato a qualcuno: gli arriva una notifica.
+  // Task assegnato a qualcuno: gli arriva una notifica (e la mail, se l'ha chiesta).
   const by = req.user.display_name || req.user.username;
   for (const n of notices.slice(0, 50)) {
-    push.sendToUser(n.user, { title: `${by} ti ha assegnato un task`, body: n.task.title || 'Task', tag: `assign-${n.task.id}`, taskId: n.task.id }).catch(() => {});
+    notify(n.user, 'assign', { title: `${by} ti ha assegnato un task`, body: n.task.title || 'Task', tag: `assign-${n.task.id}`, taskId: n.task.id }, baseUrl(req));
   }
   res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since) });
 });
@@ -425,6 +440,120 @@ app.delete('/api/attachments/:id', requireAuth, (req, res) => {
   db.deleteAttachment(a.id);
   res.json({ ok: true });
 });
+// ── Commenti e storico dei task ──────────────────────────────
+app.get('/api/tasks/:id/comments', requireAuth, (req, res) => {
+  if (!canSeeTask(req.user, req.params.id)) return res.json({ comments: [] });
+  res.json({ comments: db.listComments(req.params.id) });
+});
+app.post('/api/tasks/:id/comments', requireAuth, (req, res) => {
+  if (!db.canEditTask(req.user.id, req.params.id)) return res.status(404).json({ error: 'Task non trovato sul server, o in sola lettura' });
+  let c;
+  try { c = db.addComment(req.user.id, req.params.id, req.body?.body); } catch (e) { return res.status(400).json({ error: e.message }); }
+  const t = db.raw.prepare('SELECT title FROM tasks WHERE id = ?').get(req.params.id);
+  for (const u of db.taskFollowers(req.params.id)) {
+    if (u !== req.user.id) notify(u, 'comment', { title: `${c.author} ha commentato «${t?.title || 'Task'}»`, body: c.body.slice(0, 300), tag: `comment-${req.params.id}`, taskId: req.params.id }, baseUrl(req));
+  }
+  res.json({ comment: c, comments: db.listComments(req.params.id) });
+});
+// Un commento lo modifica chi l'ha scritto; lo cancella anche chi gestisce il progetto.
+function commentRight(req) {
+  const c = db.getComment(req.params.id);
+  if (!c || !canSeeTask(req.user, c.task_id)) return { c: null };
+  const t = db.raw.prepare('SELECT project_id, user_id FROM tasks WHERE id = ?').get(c.task_id);
+  const mine = c.user_id === req.user.id && db.canEditTask(req.user.id, c.task_id);
+  return { c, mine, manage: mine || (t && (t.project_id ? db.canManageProject(req.user.id, t.project_id) : t.user_id === req.user.id)) };
+}
+app.patch('/api/comments/:id', requireAuth, (req, res) => {
+  const { c, mine } = commentRight(req);
+  if (!c || !mine) return res.status(404).json({ error: 'Commento non trovato' });
+  try { db.editComment(c.id, req.body?.body); res.json({ comments: db.listComments(c.task_id) }); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/comments/:id', requireAuth, (req, res) => {
+  const { c, manage } = commentRight(req);
+  if (!c || !manage) return res.status(404).json({ error: 'Commento non trovato' });
+  db.deleteComment(c.id);
+  res.json({ comments: db.listComments(c.task_id) });
+});
+app.get('/api/tasks/:id/activity', requireAuth, (req, res) => {
+  if (!canSeeTask(req.user, req.params.id)) return res.json({ activity: [] });
+  res.json({ activity: db.taskActivity(req.params.id) });
+});
+
+// ── Notifiche via mail e calendario: preferenze dell'utente ──
+app.get('/api/me/notify', requireAuth, (req, res) => res.json({ ...db.notifyPrefs(req.user.id), smtp: mailer.enabled() }));
+app.put('/api/me/notify', requireAuth, (req, res) => {
+  const before = db.calShared(req.user.id);
+  const p = db.setNotifyPrefs(req.user.id, req.body || {});
+  if (p.calShared !== before) calendars.resetUser?.(req.user.id);
+  res.json({ ...p, smtp: mailer.enabled() });
+});
+const emailLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, keyGenerator: (req) => `e:${req.session?.userId || req.ip}`, message: { error: 'Troppe richieste, riprova tra un\'ora' } });
+app.post('/api/me/email', requireAuth, emailLimiter, async (req, res) => {
+  if (!mailer.enabled()) return res.status(400).json({ error: 'Mail non configurata sul server (SMTP_HOST e SMTP_FROM nel file .env)' });
+  let token;
+  try { token = db.requestEmail(req.user.id, req.body?.email); } catch (e) { return res.status(400).json({ error: e.message }); }
+  try {
+    await mailer.sendVerify(db.notifyPrefs(req.user.id).pending, { url: `${baseUrl(req)}/email/conferma/${token}`, org: process.env.ORG_NAME || '' });
+  } catch (e) { return res.status(502).json({ error: 'Mail non partita: ' + e.message }); }
+  res.json({ ...db.notifyPrefs(req.user.id), smtp: true });
+});
+app.delete('/api/me/email', requireAuth, (req, res) => { db.clearEmail(req.user.id); res.json({ ...db.notifyPrefs(req.user.id), smtp: mailer.enabled() }); });
+app.get('/email/conferma/:token', loginLimiterRef(), (req, res) => res.redirect(db.confirmEmail(req.params.token) ? '/?email=ok' : '/?email=scaduto'));
+
+// ── Link di condivisione (senza account) ─────────────────────
+app.get('/api/projects/:id/links', requireAuth, (req, res) => {
+  if (!db.canManageProject(req.user.id, pid(req))) return notFound(res);
+  res.json({ links: db.listLinks(pid(req)) });
+});
+app.post('/api/projects/:id/links', requireAuth, (req, res) => {
+  try {
+    const token = db.createLink(req.user.id, pid(req), req.body || {});
+    res.json({ url: `${baseUrl(req)}/condiviso.html#${token}`, links: db.listLinks(pid(req)) });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/projects/:id/links/:lid', requireAuth, (req, res) => {
+  if (!db.canManageProject(req.user.id, pid(req))) return notFound(res);
+  db.deleteLink(pid(req), req.params.lid);
+  res.json({ links: db.listLinks(pid(req)) });
+});
+// Chi apre il link: il codice nell'indirizzo, la password (se c'è) nell'intestazione.
+const linkLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 300, keyGenerator: (req) => `l:${req.ip}` });
+const linkFailLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, skipSuccessfulRequests: true, keyGenerator: (req) => `lf:${req.ip}`,
+  message: { error: 'Troppi tentativi, riprova tra 15 minuti' } });
+function withLink(write) {
+  return (req, res, next) => {
+    const l = db.linkByToken(String(req.headers['x-link'] || ''));
+    if (!l) return res.status(404).json({ error: 'Link non valido o scaduto' });
+    if (!db.linkPasswordOk(l, req.headers['x-link-password'])) return res.status(401).json({ error: 'Password richiesta', password: true });
+    if (write && l.role !== 'write') return res.status(403).json({ error: 'Link in sola lettura' });
+    req.link = l;
+    next();
+  };
+}
+const linkTask = (req) => db.raw.prepare('SELECT id FROM tasks WHERE id = ? AND project_id = ? AND deleted = 0').get(String(req.params.tid), req.link.project_id);
+app.use('/api/link', linkLimiter, linkFailLimiter, (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+app.get('/api/link', withLink(false), (req, res) => res.json(db.linkView(req.link)));
+app.post('/api/link/tasks', withLink(true), (req, res) => {
+  try { db.linkWrite(req.link, { title: req.body?.title }); res.json(db.linkView(req.link)); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.patch('/api/link/tasks/:tid', withLink(true), (req, res) => {
+  if (!linkTask(req)) return res.status(404).json({ error: 'Task non trovato' });
+  try { db.linkWrite(req.link, { id: req.params.tid, status: req.body?.status, title: req.body?.title }); res.json(db.linkView(req.link)); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.get('/api/link/tasks/:tid/comments', withLink(false), (req, res) => {
+  if (!linkTask(req)) return res.status(404).json({ error: 'Task non trovato' });
+  res.json({ comments: db.listComments(req.params.tid).map(({ user_id, ...c }) => c) });
+});
+app.post('/api/link/tasks/:tid/comments', withLink(true), (req, res) => {
+  if (!linkTask(req)) return res.status(404).json({ error: 'Task non trovato' });
+  try {
+    const c = db.addComment(null, req.params.tid, req.body?.body, `${req.link.name} (link)`);
+    const t = db.raw.prepare('SELECT title FROM tasks WHERE id = ?').get(req.params.tid);
+    for (const u of db.taskFollowers(req.params.tid)) notify(u, 'comment', { title: `${c.author} ha commentato «${t?.title || 'Task'}»`, body: c.body.slice(0, 300), tag: `comment-${req.params.tid}`, taskId: req.params.tid }, baseUrl(req));
+    res.json({ comments: db.listComments(req.params.tid).map(({ user_id, ...x }) => x) });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
 
 // ── Import da Todoist (API) ──────────────────────────────────
 // Il server legge progetti e task con il token personale (Todoist ›
@@ -522,7 +651,6 @@ app.delete('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
   res.json({ ok: true });
 });
 // Inviti: un link valido 7 giorni. Con SMTP configurato parte anche la mail.
-const mailer = require('./mailer');
 const inviteUrl = (req, token) => `${baseUrl(req)}/login.html?invito=${token}`;
 app.get('/api/admin/invites', requireAuth, requireAdmin, (req, res) => res.json({ invites: db.listInvites(), smtp: mailer.enabled() }));
 app.post('/api/admin/invites', requireAuth, requireAdmin, async (req, res) => {
@@ -556,7 +684,7 @@ const calLimiter = rateLimit({ windowMs: 60 * 1000, max: 30 });
 app.get('/cal/:token.ics', calLimiter, (req, res) => {
   const u = db.userByCalendarToken(req.params.token);
   if (!u) return res.status(404).type('text/plain').send('Calendario non trovato');
-  const { tasks, projects, events } = db.liveRows(u.id);
+  const { tasks, projects, events } = db.calendarRows(u.id);
   res.set({ 'Content-Type': 'text/calendar; charset=utf-8', 'Cache-Control': 'no-cache' })
     .send(ics.build(tasks, projects, { name: 'Raptor · ' + (u.display_name || u.username), events }));
 });

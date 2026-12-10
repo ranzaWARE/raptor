@@ -119,6 +119,8 @@
         <input class="inp" id="fSubNew" placeholder="Aggiungi un sottotask" maxlength="500" autocomplete="off" enterkeyhint="send">
         <button type="button" class="iconBtn" id="fSubAdd" aria-label="Aggiungi sottotask"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
+      <button type="button" class="btn sm" id="fExplode" hidden>Rendi i sottotask task singoli</button>
+      <div id="fExplodeAsk" hidden></div>
     </div>
     <div class="field" id="fDepsBox" hidden>
       <span class="lbl" id="lblDeps">Dipende da</span>
@@ -198,6 +200,15 @@
       <span class="lbl" id="lblFiles">Allegati</span>
       <div class="files" id="fFiles"></div>
       <label class="btn sm fileBtn"><input type="file" id="fFileIn" multiple hidden>+ Aggiungi file o foto</label>
+    </div>
+    <div class="field" id="fTalkBox" hidden>
+      <div class="seg mini talkSeg" role="group" aria-label="Commenti e storico" id="fTalkSeg"><button type="button" data-talk="comments" aria-pressed="true">Commenti</button><button type="button" data-talk="activity" aria-pressed="false">Storico</button></div>
+      <div class="talk" id="fTalk" aria-live="polite"></div>
+      <div class="commentAdd" id="fCommentAdd">
+        <label class="sr" for="fComment">Nuovo commento</label>
+        <textarea class="inp" id="fComment" rows="2" maxlength="5000" placeholder="Scrivi un commento…"></textarea>
+        <button type="button" class="btn sm" id="fCommentSend">Invia</button>
+      </div>
     </div>
     <button type="button" class="btn primary" id="fDone" hidden>Segna come fatto</button>
     <div class="btns">

@@ -106,6 +106,9 @@
     { kind: 'priority', re: new RegExp('(?<![^\\s])(?:!([123])|[pP]([123]))(?![^\\s])', 'gu'), get: (m) => ({ priority: Number(m[1] || m[2]) }) },
     { kind: 'priority', re: rx('(?:con\\s+)?priorit[aà]\\s+(alta|media|bassa)|urgente'), get: (m) => ({ priority: m[1] ? { alta: 1, media: 2, bassa: 3 }[fold(m[1])] : 1 }) },
 
+    // ── Assegnato a: «@luca», «@io» (non le email: «mario@ditta.it» resta testo) ──
+    { kind: 'assign', re: /(?<![\p{L}\p{N}_.@-])@([\p{L}\p{N}_\-.]*[\p{L}\p{N}])/gu, get: (m) => ({ who: m[1] }) },
+
     // ── Progetto ──
     { kind: 'project', re: /(?<![\p{L}\p{N}])#([\p{L}\p{N}_\-.]*[\p{L}\p{N}])/gu, get: (m) => ({ project: m[1] }) },
 
@@ -177,6 +180,20 @@
     return out;
   }
 
+  // Persona da «@nome»: nome utente, nome completo senza spazi o solo il nome.
+  function findPerson(key, people, me) {
+    const k = fold(key).replace(/\s+/g, '');
+    if ((k === 'io' || k === 'me') && me) return people.find((p) => p.id === me) || null;
+    const full = (p) => fold(p.name).replace(/\s+/g, '');
+    const firstName = (p) => fold(p.name).split(/\s+/)[0];
+    const hits = (f) => people.filter((p) => f(p));
+    for (const f of [(p) => fold(p.username || '') === k, (p) => full(p) === k, (p) => firstName(p) === k, (p) => k.length >= 3 && full(p).startsWith(k)]) {
+      const h = hits(f);
+      if (h.length === 1) return h[0];
+      if (h.length > 1) return null; // ambiguo: resta nel titolo
+    }
+    return null;
+  }
   function findProject(name, projects) {
     const key = fold(name).replace(/[_\-.]+/g, ' ').trim();
     const norm = (p) => fold(p.name).trim();
@@ -198,6 +215,8 @@
   function parse(text, opts = {}) {
     const now = opts.now ? new Date(opts.now) : new Date();
     const projects = opts.projects || [];
+    const people = opts.people || [];
+    const assigned = [];
     const ignore = new Map();
     for (const s of opts.ignore || []) { const k = fold(s.trim()); ignore.set(k, (ignore.get(k) || 0) + 1); }
     const shield = quoted(text);
@@ -260,13 +279,20 @@
       if (ignore.get(key)) { ignore.set(key, ignore.get(key) - 1); skipped.add(span); continue; }
       // Un'«ogni lunedì» conta come ripetizione e data: niente seconda data.
       const k = f.kind;
+      if (k === 'assign') {
+        const who = findPerson(f.v.who, people, opts.me);
+        if (!who || assigned.some((a) => a.p.id === who.id)) continue;
+        assigned.push({ f, p: who });
+        taken.push(f);
+        continue;
+      }
       if (first[k]) continue;
       if (k === 'project' && !findProject(f.v.project, projects) && !opts.newProjects) continue;
       first[k] = f;
       taken.push(f);
     }
 
-    const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, repeat: 'none', priority: 0, place: null, remind: 'none', remind_offset: 0, tokens: [] };
+    const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, repeat: 'none', priority: 0, place: null, remind: 'none', remind_offset: 0, assignees: assigned.map((a) => a.p.id), tokens: [] };
     let date = null; let time = null; let part = null;
     const D = first.date?.v;
     if (D) {
@@ -371,6 +397,7 @@
       if (past && (k === 'date' || k === 'time' || k === 'part')) tok.past = true;
       out.tokens.push(tok);
     }
+    for (const a of assigned) out.tokens.push({ kind: 'assign', start: a.f.start, end: a.f.end, text: text.slice(a.f.start, a.f.end), label: 'Assegnato a ' + (a.p.id === opts.me ? 'me' : a.p.name), id: a.p.id });
     out.tokens.sort((a, b) => a.start - b.start);
 
     // Titolo: il testo senza i pezzi riconosciuti, ripulito.

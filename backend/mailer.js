@@ -35,4 +35,22 @@ async function sendInvite(to, { url, by, org }) {
   });
 }
 
-module.exports = { enabled, sendInvite };
+// Notifica (task assegnato, commento, promemoria): testo semplice e un link all'app.
+async function sendNotice(to, { subject, text, url, org }) {
+  const where = org ? `Raptor · ${org}` : 'Raptor';
+  await transporter().sendMail({
+    from: cfg().from, to, subject: `${subject} · ${where}`,
+    text: `${text}\n\n${url ? 'Apri Raptor: ' + url + '\n\n' : ''}Ricevi questa mail perché l'hai attivata in Raptor › Impostazioni › Notifiche via email.\n`,
+    html: `<p>${esc(text).replace(/\n/g, '<br>')}</p>${url ? `<p><a href="${esc(url)}">Apri Raptor</a></p>` : ''}<p style="color:#777;font-size:12px">Ricevi questa mail perché l'hai attivata in Raptor › Impostazioni › Notifiche via email.</p>`,
+  });
+}
+async function sendVerify(to, { url, org }) {
+  const where = org ? `Raptor di ${org}` : 'Raptor';
+  await transporter().sendMail({
+    from: cfg().from, to, subject: `Conferma l'indirizzo per ${where}`,
+    text: `Per ricevere le notifiche di ${where} a questo indirizzo apri il link (vale 24 ore):\n${url}\n\nSe non l'hai chiesto tu, ignora questa mail.`,
+    html: `<p>Per ricevere le notifiche di <b>${esc(where)}</b> a questo indirizzo <a href="${esc(url)}">conferma qui</a> (vale 24 ore).</p><p>Se non hai chiesto tu questa mail, ignorala.</p>`,
+  });
+}
+
+module.exports = { enabled, sendInvite, sendNotice, sendVerify };

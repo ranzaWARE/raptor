@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Progetto condiviso · Raptor</title>
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/app.css">
+<script>
+  document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+</script>
+<style>
+  .shWrap{ max-width: 760px; margin: 0 auto; padding: 20px 16px 60px; }
+  .shHead{ display: flex; align-items: center; gap: 10px; margin: 8px 0 4px; }
+  .shHead h1{ margin: 0; font-size: 26px; }
+  .shHead .sq{ width: 14px; height: 14px; border-radius: 4px; flex: none; }
+  .shSub{ color: var(--text-muted); margin: 0 0 18px; font-size: 14px; }
+  .shList{ display: flex; flex-direction: column; gap: 8px; }
+  .shTask{ border: 1px solid var(--border); border-radius: var(--auror-r); background: var(--surface-raised); }
+  .shRow{ display: flex; align-items: center; gap: 10px; padding: 10px 12px; }
+  .shRow .ck{ width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--border); background: none; flex: none; cursor: pointer; display: grid; place-items: center; color: var(--surface-raised); }
+  .shRow .ck[aria-pressed="true"]{ background: var(--text); border-color: var(--text); }
+  .shRow .ck:disabled{ cursor: default; }
+  .shRow .tt{ flex: 1; min-width: 0; background: none; border: 0; text-align: left; font: inherit; color: var(--text); cursor: pointer; padding: 4px 0; }
+  .shRow .tt small{ display: block; color: var(--text-muted); font-size: 13px; }
+  .done .tt b{ text-decoration: line-through; color: var(--text-muted); }
+  .shMore{ padding: 0 12px 12px 48px; display: flex; flex-direction: column; gap: 8px; }
+  .shMore .nt{ white-space: pre-wrap; overflow-wrap: anywhere; }
+  .shAdd{ display: flex; gap: 8px; margin: 0 0 16px; }
+  .shAdd input, .shAdd textarea{ flex: 1; }
+  h2.sec{ font-size: 15px; margin: 22px 0 8px; color: var(--text-muted); text-transform: uppercase; letter-spacing: .04em; }
+  .cmt{ border: 1px solid var(--border); border-radius: var(--auror-r); padding: 6px 10px; }
+  .cmt .hd{ font-size: 13px; color: var(--text-muted); }
+  .cmt .bd{ white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main class="shWrap" id="app"><p class="hint">Un attimo…</p></main>
+<script>
+(function () {
+  'use strict';
+  const app = document.getElementById('app');
+  // Il codice sta dopo il # : non arriva al server nei log né ad altri siti.
+  const token = decodeURIComponent(location.hash.slice(1));
+  const PW = 'raptor.link.' + token.slice(0, 8);
+  let pw = sessionStorage.getItem(PW) || '';
+  let view = null, open = null;
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const MESI = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
+  const day = (d) => { if (!d) return ''; const [y, m, g] = d.split('-').map(Number); return `${g} ${MESI[m - 1]}${y !== new Date().getFullYear() ? ' ' + y : ''}`; };
+  const when = (ms) => { const d = new Date(ms); return `${d.getDate()} ${MESI[d.getMonth()]} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  async function api(path, opts = {}) {
+    const r = await fetch('/api/link' + path, { method: opts.method || (opts.body ? 'POST' : 'GET'),
+      headers: { 'X-Link': token, ...(pw ? { 'X-Link-Password': pw } : {}), ...(opts.body ? { 'Content-Type': 'application/json' } : {}) },
+      body: opts.body ? JSON.stringify(opts.body) : undefined, credentials: 'omit', cache: 'no-store' });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(j.error || 'Errore'); e.status = r.status; e.password = j.password; throw e; }
+    return j;
+  }
+  function askPassword(wrong) {
+    app.innerHTML = `<form class="loginBox" id="pwf" style="margin:40px auto"><h1>Progetto condiviso</h1>
+      <p class="hint">Questo link è protetto da una password.</p>
+      <label class="field"><span>Password</span><input class="inp" type="password" name="pw" required autocomplete="current-password"></label>
+      ${wrong ? '<p class="err" role="alert">Password errata</p>' : ''}<button class="btn primary" type="submit">Apri</button></form>`;
+    const f = document.getElementById('pwf');
+    f.pw.focus();
+    f.addEventListener('submit', (e) => { e.preventDefault(); pw = f.pw.value; sessionStorage.setItem(PW, pw); load(); });
+  }
+  function fail(msg) { app.innerHTML = `<div class="loginBox" style="margin:40px auto"><h1>Raptor</h1><p>${esc(msg)}</p></div>`; }
+  async function load() {
+    if (!token) return fail('Link non valido.');
+    try { view = await api(''); draw(); } catch (e) {
+      if (e.status === 401) { const wrong = !!pw; pw = ''; sessionStorage.removeItem(PW); return askPassword(wrong); }
+      fail(e.status === 404 ? 'Link non valido, scaduto o revocato.' : e.message);
+    }
+  }
+  const W = () => view && view.role === 'write';
+  function taskHtml(t) {
+    const done = t.status === 'done';
+    const meta = [t.due_date ? day(t.due_date) + (t.due_time ? ' ' + t.due_time : '') : '', t.deadline ? 'entro ' + day(t.deadline) : '', t.assignees.length ? 'a ' + t.assignees.join(', ') : '', t.status === 'doing' ? 'in corso' : ''].filter(Boolean).join(' · ');
+    return `<div class="shTask ${done ? 'done' : ''}"><div class="shRow">
+      <button class="ck" data-ck="${esc(t.id)}" aria-pressed="${done}" aria-label="${done ? 'Segna da fare' : 'Segna come fatto'}: ${esc(t.title)}" ${W() ? '' : 'disabled'}>${done ? '✓' : ''}</button>
+      <button class="tt" data-open="${esc(t.id)}" aria-expanded="${open === t.id}"><b>${esc(t.title || 'Senza titolo')}</b>${meta ? `<small>${esc(meta)}</small>` : ''}</button></div>
+      ${open === t.id ? `<div class="shMore">${t.notes ? `<div class="nt">${esc(t.notes)}</div>` : ''}<div id="cm"><p class="hint">Commenti…</p></div>
+        ${W() ? `<form class="shAdd" id="cf"><label class="sr" for="cb">Commento</label><textarea class="inp" id="cb" rows="2" maxlength="5000" placeholder="Scrivi un commento…" required></textarea><button class="btn sm" type="submit">Invia</button></form>` : ''}</div>` : ''}</div>`;
+  }
+  function draw() {
+    const v = view;
+    const top = v.tasks.filter((t) => !t.parent_id);
+    const todo = top.filter((t) => t.status !== 'done'), done = top.filter((t) => t.status === 'done');
+    document.title = v.project.name + ' · Raptor';
+    app.innerHTML = `<div class="shHead"><i class="sq" style="background:${/^#[0-9a-f]{6}$/i.test(v.project.color) ? v.project.color : '#888'}"></i><h1>${esc(v.project.name)}</h1></div>
+      <p class="shSub">Condiviso con «${esc(v.name)}» · ${W() ? 'puoi aggiungere task, segnarli fatti e commentare' : 'sola lettura'}</p>
+      ${W() ? '<form class="shAdd" id="af"><label class="sr" for="at">Nuovo task</label><input class="inp" id="at" maxlength="500" placeholder="Nuovo task" required><button class="btn primary sm" type="submit">Aggiungi</button></form>' : ''}
+      <div class="shList">${todo.map(taskHtml).join('') || '<p class="hint">Nessun task da fare.</p>'}</div>
+      ${v.events.length ? `<h2 class="sec">Eventi</h2><div class="shList">${v.events.map((e) => `<div class="shTask"><div class="shRow"><span class="tt"><b>${esc(e.title || 'Evento')}</b><small>${esc([day(e.start_date) + (e.start_time ? ' ' + e.start_time : ''), e.location].filter(Boolean).join(' · '))}</small></span></div></div>`).join('')}</div>` : ''}
+      ${done.length ? `<h2 class="sec">Fatti · ${done.length}</h2><div class="shList">${done.slice(0, 50).map(taskHtml).join('')}</div>` : ''}
+      <p class="hint" style="margin-top:28px">Raptor · link di condivisione</p>`;
+    if (open) loadComments(open);
+  }
+  async function loadComments(id) {
+    try {
+      const { comments } = await api(`/tasks/${encodeURIComponent(id)}/comments`);
+      const box = document.getElementById('cm');
+      if (box && open === id) box.innerHTML = comments.map((c) => `<div class="cmt"><div class="hd"><b>${esc(c.author)}</b> · ${esc(when(c.created_at))}</div><div class="bd">${esc(c.body)}</div></div>`).join('') || '<p class="hint">Nessun commento.</p>';
+    } catch (e) { /* il task può essere sparito */ }
+  }
+  app.addEventListener('click', async (e) => {
+    const ck = e.target.closest('[data-ck]'), op = e.target.closest('[data-open]');
+    try {
+      if (ck && W()) { const t = view.tasks.find((x) => x.id === ck.dataset.ck); view = await api(`/tasks/${encodeURIComponent(t.id)}`, { method: 'PATCH', body: { status: t.status === 'done' ? 'todo' : 'done' } }); draw(); }
+      if (op) { open = open === op.dataset.open ? null : op.dataset.open; draw(); }
+    } catch (err) { alertBox(err.message); }
+  });
+  app.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      if (e.target.id === 'af') { view = await api('/tasks', { body: { title: document.getElementById('at').value } }); draw(); document.getElementById('at').focus(); }
+      if (e.target.id === 'cf') { await api(`/tasks/${encodeURIComponent(open)}/comments`, { body: { body: document.getElementById('cb').value } }); document.getElementById('cb').value = ''; loadComments(open); }
+    } catch (err) { alertBox(err.message); }
+  });
+  function alertBox(msg) { const p = document.createElement('p'); p.className = 'hint warn'; p.setAttribute('role', 'alert'); p.textContent = msg; app.prepend(p); setTimeout(() => p.remove(), 4000); }
+  window.addEventListener('hashchange', () => location.reload());
+  load();
+})();
+</script>
+</body>
+</html>

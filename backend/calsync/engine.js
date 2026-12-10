@@ -72,7 +72,6 @@ const q = {
   delMap: db.raw.prepare('DELETE FROM cal_map WHERE user_id = ? AND provider = ? AND event_id = ?'),
   delMaps: db.raw.prepare('DELETE FROM cal_map WHERE user_id = ? AND provider = ?'),
   event: db.raw.prepare('SELECT * FROM events WHERE id = ?'),
-  eventsAfter: db.raw.prepare('SELECT * FROM events WHERE user_id = ? AND rev > ? ORDER BY rev LIMIT 500'),
 };
 function setLink(userId, provider, fields) {
   const keys = Object.keys(fields);
@@ -311,7 +310,9 @@ async function reconcile(ctx, seen, start, end) {
 async function pushOne(ctx, e) {
   const { uid, p } = ctx;
   const m = ctx.mapByEvent(e.id);
-  if (m && m.raptor_updated === e.updated_at) return; // scritto da noi
+  // Evento di un progetto condiviso che non si vede più (o interruttore spento): via la copia.
+  if (e.user_id !== uid && !db.canSeeEvent(uid, e)) e = { ...e, deleted: 1 };
+  if (m && m.raptor_updated === e.updated_at && !e.deleted) return; // scritto da noi
   if (e.deleted) {
     if (m) { await p.remove(ctx, m); q.delMap.run(uid, p.id, e.id); }
     return;
@@ -347,9 +348,21 @@ async function pushOne(ctx, e) {
   q.saveMap.run({ ...m, remote_id: rid, etag, raptor_updated: e.updated_at, snapshot: JSON.stringify(snapshotOf(e, nowSeries)), series: nowSeries });
 }
 
+// Copie di eventi condivisi che l'utente non deve più vedere (interruttore
+// spento, progetto lasciato): si tolgono dal calendario esterno.
+async function dropUnseen(ctx) {
+  for (const m of ctx.mapsOf('raptor')) {
+    const e = q.event.get(m.event_id);
+    if (e && e.user_id !== ctx.uid && !db.canSeeEvent(ctx.uid, e)) {
+      try { await ctx.p.remove(ctx, m); } catch (err) { if (!(err.status === 404 || err.status === 410)) throw err; }
+      q.delMap.run(ctx.uid, ctx.p.id, m.event_id);
+    }
+  }
+}
 async function pushChanges(ctx) {
+  await dropUnseen(ctx);
   for (let round = 0; round < 50; round++) {
-    const rows = q.eventsAfter.all(ctx.uid, ctx.link.raptor_rev);
+    const rows = db.calEventsAfter(ctx.uid, ctx.link.raptor_rev);
     if (!rows.length) return;
     for (const e of rows) {
       try { await pushOne(ctx, e); } catch (err) {
@@ -435,4 +448,9 @@ function disconnect(userId, providerId) {
   tokens.delete(`${userId}:${providerId}`);
 }
 
-module.exports = { register, providers, enabledProviders, startOAuth, finishOAuth, connectWithPassword, syncUser, kick, start, status, disconnect, _setFetch, _internal: { seal, unseal, snapshotOf } };
+// Interruttore «anche condivisi» cambiato: si ripassano tutti gli eventi.
+function resetUser(userId) {
+  db.raw.prepare('UPDATE cal_links SET raptor_rev = 0 WHERE user_id = ?').run(userId);
+  kick(userId, 0);
+}
+module.exports = { resetUser, register, providers, enabledProviders, startOAuth, finishOAuth, connectWithPassword, syncUser, kick, start, status, disconnect, _setFetch, _internal: { seal, unseal, snapshotOf } };

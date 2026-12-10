@@ -878,3 +878,16 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .shareRow .txt{ flex: 1 1 140px; min-width: 0; }
 .sheet.ro :is(button, input, select, textarea):disabled{ opacity: .5; cursor: not-allowed; }
 .evForm :is(button, input, select, textarea):disabled{ opacity: .5; cursor: not-allowed; }
+/* Commenti e storico nel task */
+.talkSeg{ margin-bottom: 8px; }
+.talk{ display: flex; flex-direction: column; gap: 10px; }
+.cmt{ border: 1px solid var(--border); border-radius: var(--auror-r); padding: 8px 12px; }
+.cmt .hd{ display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-muted); flex-wrap: wrap; }
+.cmt .hd b{ color: var(--text); }
+.cmt .hd .sp{ flex: 1; }
+.cmt .bd{ white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
+.cmt .hd button{ background: none; border: 0; color: var(--text-muted); font: inherit; text-decoration: underline; cursor: pointer; padding: 4px; min-height: 32px; }
+.act{ font-size: 14px; display: flex; gap: 8px; align-items: baseline; }
+.act small{ color: var(--text-muted); flex: none; }
+.commentAdd{ display: flex; gap: 8px; align-items: flex-end; margin-top: 8px; }
+.commentAdd textarea{ flex: 1; min-height: 44px; }

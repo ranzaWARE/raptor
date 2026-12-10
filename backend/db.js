@@ -180,7 +180,13 @@ if (!db.prepare('PRAGMA table_info(events)').all().some((c) => c.name === 'skip'
 // di oggi e quelli che entreranno. Vale il permesso più alto.
 // tasks.assignees: id degli utenti a cui il task è assegnato (JSON).
 // events.project_id: un evento in un progetto condiviso lo vedono tutti.
-for (const [table, col, def] of [['project_members', 'role', "TEXT NOT NULL DEFAULT 'write'"], ['tasks', 'assignees', 'TEXT'], ['events', 'project_id', 'TEXT']]) {
+// users.email: indirizzo verificato per le notifiche via mail (email_pending
+// finché non si apre il link di conferma); notify: cosa mandare per mail;
+// cal_shared: il link .ics e i calendari esterni mostrano anche i task
+// assegnati a me e gli eventi dei progetti condivisi.
+for (const [table, col, def] of [['project_members', 'role', "TEXT NOT NULL DEFAULT 'write'"], ['tasks', 'assignees', 'TEXT'], ['events', 'project_id', 'TEXT'],
+  ['users', 'email', 'TEXT'], ['users', 'email_pending', 'TEXT'], ['users', 'email_token', 'TEXT'], ['users', 'email_token_exp', 'INTEGER'],
+  ['users', 'notify', 'TEXT'], ['users', 'cal_shared', 'INTEGER NOT NULL DEFAULT 0']]) {
   if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
 }
 db.exec(`CREATE TABLE IF NOT EXISTS teams (
@@ -207,6 +213,39 @@ CREATE TABLE IF NOT EXISTS project_teams (
 );
 CREATE INDEX IF NOT EXISTS project_teams_team ON project_teams(team_id);
 CREATE INDEX IF NOT EXISTS events_project ON events(project_id) WHERE project_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS comments (
+  id         TEXT PRIMARY KEY,
+  task_id    TEXT NOT NULL,
+  user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  author     TEXT NOT NULL,
+  body       TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS comments_task ON comments(task_id, created_at);
+CREATE TABLE IF NOT EXISTS activity (
+  id         INTEGER PRIMARY KEY,
+  task_id    TEXT NOT NULL,
+  project_id TEXT,
+  user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  who        TEXT NOT NULL,
+  action     TEXT NOT NULL,
+  detail     TEXT,
+  at         INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS activity_task ON activity(task_id, at);
+CREATE TABLE IF NOT EXISTS link_shares (
+  id            TEXT PRIMARY KEY,
+  token_hash    TEXT NOT NULL UNIQUE,
+  project_id    TEXT NOT NULL,
+  role          TEXT NOT NULL DEFAULT 'read',
+  name          TEXT NOT NULL DEFAULT '',
+  password_hash TEXT,
+  created_by    INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  created_at    INTEGER NOT NULL,
+  expires_at    INTEGER
+);
+CREATE INDEX IF NOT EXISTS link_shares_project ON link_shares(project_id);
 CREATE TABLE IF NOT EXISTS invites (
   token_hash TEXT PRIMARY KEY,
   email      TEXT,
@@ -578,6 +617,7 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     const still = new Set([cur.user_id, ...projectAudience(row.project_id)]);
     for (const u of projectAudience(cur.project_id, true)) if (!still.has(u)) markGone(u, table, row.id, nextRev());
   }
+  if (table === 'tasks') logActivity(userId, cur, row);
   // Assegnato a qualcuno di nuovo: lo si avvisa (server.js manda la notifica).
   if (table === 'tasks' && notices && !row.deleted) {
     const had = new Set(cleanAssignees(cur?.assignees));
@@ -596,7 +636,187 @@ const applyChanges = db.transaction((userId, { tasks = [], projects = [], events
   return applied;
 });
 
-const personName = (id) => { const u = db.prepare('SELECT username, display_name FROM users WHERE id = ?').get(id); return u ? (u.display_name || u.username) : null; };
+// ── Storico delle modifiche ──────────────────────────────────
+// Solo nei progetti condivisi: chi ha fatto cosa su un task. Chi scrive da un
+// link di condivisione compare col nome del link.
+let actor = null;
+const asActor = (label, fn) => { const prev = actor; actor = label; try { return fn(); } finally { actor = prev; } };
+const ACT_FIELDS = ['title', 'notes', 'status', 'due_date', 'due_time', 'start_date', 'deadline', 'priority', 'assignees', 'project_id', 'parent_id', 'repeat', 'remind', 'col', 'deps', 'place'];
+const ACT_VALUE = new Set(['title', 'status', 'due_date', 'due_time', 'deadline', 'priority', 'assignees', 'project_id']);
+function actValue(k, v) {
+  if (v == null || v === '') return null;
+  if (k === 'assignees') return cleanAssignees(v).map((id) => personOf(id)?.name).filter(Boolean).join(', ') || null;
+  if (k === 'project_id') return db.prepare('SELECT name FROM projects WHERE id = ?').get(v)?.name || null;
+  return String(v).slice(0, 200);
+}
+function logActivity(userId, cur, row) {
+  const pid = row.project_id || cur?.project_id;
+  if (!pid || projectAudience(pid).length < 2) return;
+  let action, detail = null;
+  if (!cur) action = 'created';
+  else if (row.deleted && !cur.deleted) action = 'deleted';
+  else if (!row.deleted && cur.deleted) action = 'restored';
+  else if (row.status === 'done' && cur.status !== 'done') action = 'completed';
+  else if (row.status !== 'done' && cur.status === 'done') action = 'reopened';
+  else {
+    const ch = ACT_FIELDS.filter((k) => !same(row[k], cur[k]));
+    if (!ch.length) return;
+    action = 'edited';
+    detail = JSON.stringify(ch.map((f) => (ACT_VALUE.has(f) ? { f, v: actValue(f, row[f]) } : { f })));
+  }
+  const who = actor || personOf(userId)?.name || '?';
+  db.prepare('INSERT INTO activity (task_id, project_id, user_id, who, action, detail, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(row.id, pid, actor ? null : userId, who, action, detail, Date.now());
+}
+const taskActivity = (taskId) => db.prepare('SELECT who, action, detail, at FROM activity WHERE task_id = ? ORDER BY at DESC, id DESC LIMIT 200').all(String(taskId))
+  .map((a) => ({ ...a, detail: a.detail ? JSON.parse(a.detail) : null }));
+
+// ── Commenti ─────────────────────────────────────────────────
+// Sul server, come gli allegati. Li scrive chi può modificare il task.
+const commentOut = (c) => ({ id: c.id, task_id: c.task_id, user_id: c.user_id, author: c.author, body: c.body, created_at: c.created_at, updated_at: c.updated_at });
+const listComments = (taskId) => db.prepare('SELECT * FROM comments WHERE task_id = ? ORDER BY created_at').all(String(taskId)).map(commentOut);
+const getComment = (id) => db.prepare('SELECT * FROM comments WHERE id = ?').get(String(id)) || null;
+const cleanBody = (b) => { const v = str(b, 5000).trim(); if (!v) throw new Error('Il commento è vuoto'); return v; };
+function addComment(userId, taskId, body, author = null) {
+  const c = { id: crypto.randomUUID(), task_id: String(taskId), user_id: userId, author: author || personOf(userId)?.name || '?', body: cleanBody(body), created_at: Date.now() };
+  c.updated_at = c.created_at;
+  db.prepare('INSERT INTO comments (id, task_id, user_id, author, body, created_at, updated_at) VALUES (@id, @task_id, @user_id, @author, @body, @created_at, @updated_at)').run(c);
+  const t = db.prepare('SELECT project_id FROM tasks WHERE id = ?').get(c.task_id);
+  if (t?.project_id && projectAudience(t.project_id).length > 1) {
+    db.prepare('INSERT INTO activity (task_id, project_id, user_id, who, action, detail, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(c.task_id, t.project_id, userId, c.author, 'commented', null, c.created_at);
+  }
+  return commentOut(c);
+}
+const editComment = (id, body) => db.prepare('UPDATE comments SET body = ?, updated_at = ? WHERE id = ?').run(cleanBody(body), Date.now(), String(id));
+const deleteComment = (id) => db.prepare('DELETE FROM comments WHERE id = ?').run(String(id));
+// Chi è avvisato di un commento: chi ha creato il task e chi ci è assegnato.
+function taskFollowers(taskId) {
+  const t = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted = 0').get(String(taskId));
+  if (!t) return [];
+  return [...new Set([t.user_id, ...cleanAssignees(t.assignees)])].filter((u) => u === t.user_id || canAccessProject(u, t.project_id));
+}
+
+// ── Notifiche via mail (preferenze dell'utente) ──────────────
+const NOTIFY_KEYS = ['assign', 'comment', 'reminder'];
+function notifyPrefs(userId) {
+  const u = getUser(userId);
+  let n = {};
+  try { n = JSON.parse(u?.notify || '{}') || {}; } catch {}
+  return { email: u?.email || null, pending: u?.email_pending || null, ...Object.fromEntries(NOTIFY_KEYS.map((k) => [k, n[k] === true])), calShared: !!u?.cal_shared };
+}
+function setNotifyPrefs(userId, p = {}) {
+  const cur = notifyPrefs(userId);
+  const n = Object.fromEntries(NOTIFY_KEYS.map((k) => [k, typeof p[k] === 'boolean' ? p[k] : cur[k]]));
+  db.prepare('UPDATE users SET notify = ? WHERE id = ?').run(JSON.stringify(n), userId);
+  if (typeof p.calShared === 'boolean') db.prepare('UPDATE users SET cal_shared = ? WHERE id = ?').run(p.calShared ? 1 : 0, userId);
+  return notifyPrefs(userId);
+}
+// L'indirizzo vale solo dopo la conferma dal link (24 ore).
+function requestEmail(userId, email) {
+  email = str(email, 200).trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Indirizzo email non valido');
+  const token = crypto.randomBytes(24).toString('base64url');
+  db.prepare('UPDATE users SET email_pending = ?, email_token = ?, email_token_exp = ? WHERE id = ?').run(email, sha256(token), Date.now() + 86400000, userId);
+  return token;
+}
+function confirmEmail(token) {
+  if (!token || token.length < 16) return null;
+  const u = db.prepare('SELECT * FROM users WHERE email_token = ? AND email_token_exp > ?').get(sha256(token), Date.now());
+  if (!u || !u.email_pending) return null;
+  db.prepare('UPDATE users SET email = email_pending, email_pending = NULL, email_token = NULL, email_token_exp = NULL WHERE id = ?').run(u.id);
+  return getUser(u.id);
+}
+const clearEmail = (userId) => db.prepare('UPDATE users SET email = NULL, email_pending = NULL, email_token = NULL, email_token_exp = NULL WHERE id = ?').run(userId);
+// Indirizzo a cui mandare una notifica di quel tipo, o null.
+function mailFor(userId, kind) {
+  const u = getUser(userId);
+  if (!u || !u.is_active || !u.email) return null;
+  const p = notifyPrefs(userId);
+  return p[kind] ? u.email : null;
+}
+
+// ── Calendario: anche assegnati e condivisi (se l'utente lo vuole) ─
+const calShared = (userId) => !!getUser(userId)?.cal_shared;
+function calendarRows(userId) {
+  const own = liveRows(userId);
+  if (!calShared(userId)) return own;
+  const q = { u: userId };
+  const seen = new Set(own.tasks.map((t) => t.id));
+  const assigned = db.prepare(`SELECT * FROM tasks WHERE deleted = 0 AND user_id != @u AND assignees IS NOT NULL AND project_id IN ${MINE_OR_SHARED}`).all(q)
+    .filter((t) => cleanAssignees(t.assignees).includes(userId) && !seen.has(t.id)).map(stripUser);
+  const events = db.prepare(`SELECT * FROM events WHERE deleted = 0 AND user_id != @u AND project_id IN ${MINE_OR_SHARED}`).all(q).map(stripUser);
+  const projects = db.prepare(`SELECT * FROM projects WHERE deleted = 0 AND user_id != @u AND id IN ${MINE_OR_SHARED}`).all(q).map(stripUser);
+  return { tasks: [...own.tasks, ...assigned], events: [...own.events, ...events], projects: [...own.projects, ...projects] };
+}
+// Per i calendari esterni: eventi da inviare (i propri, e con l'interruttore
+// quelli dei progetti condivisi, che dall'esterno restano in sola lettura).
+const calEventsAfter = (userId, rev) => (calShared(userId)
+  ? db.prepare(`SELECT * FROM events WHERE rev > @r AND (user_id = @u OR project_id IN ${MINE_OR_SHARED}) ORDER BY rev LIMIT 500`).all({ u: userId, r: rev })
+  : db.prepare('SELECT * FROM events WHERE user_id = ? AND rev > ? ORDER BY rev LIMIT 500').all(userId, rev));
+const canSeeEvent = (userId, e) => !!e && (e.user_id === userId || (calShared(userId) && canAccessProject(userId, e.project_id)));
+
+// ── Link di condivisione (senza account) ─────────────────────
+// Come Vikunja: un link per progetto, con permesso (sola lettura o lettura e
+// scrittura), un nome (compare nello storico e nei commenti), password e
+// scadenza facoltative. Si salva solo l'hash del codice e della password.
+const linkOut = (l) => ({ id: l.id, role: l.role, name: l.name, password: !!l.password_hash, created_at: l.created_at, expires_at: l.expires_at,
+  created_by: personOf(l.created_by)?.name || null });
+const listLinks = (pid) => db.prepare('SELECT * FROM link_shares WHERE project_id = ? ORDER BY created_at').all(pid).map(linkOut);
+function createLink(userId, pid, { role = 'read', name = '', password = '', days = 0 } = {}) {
+  if (!canManageProject(userId, pid)) throw new Error('Progetto non trovato sul server: sincronizza e riprova');
+  role = role === 'write' ? 'write' : 'read';
+  if (password && String(password).length < 8) throw new Error('La password deve avere almeno 8 caratteri');
+  const token = crypto.randomBytes(24).toString('base64url');
+  const id = crypto.randomBytes(8).toString('hex');
+  const d = Math.max(0, Math.min(365, Math.round(Number(days)) || 0));
+  db.prepare('INSERT INTO link_shares (id, token_hash, project_id, role, name, password_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, sha256(token), pid, role, str(name, 60).trim() || 'Link', password ? hashPassword(password) : null, userId, Date.now(), d ? Date.now() + d * 86400000 : null);
+  return token;
+}
+const deleteLink = (pid, id) => db.prepare('DELETE FROM link_shares WHERE project_id = ? AND id = ?').run(pid, String(id)).changes > 0;
+// Il link vale finché il progetto esiste, non è scaduto e chi l'ha creato
+// può ancora gestirlo (se perde il permesso admin, il link smette di andare).
+function linkByToken(token) {
+  if (!token || typeof token !== 'string' || token.length < 16 || token.length > 100) return null;
+  const l = db.prepare('SELECT * FROM link_shares WHERE token_hash = ?').get(sha256(token));
+  if (!l || (l.expires_at && l.expires_at < Date.now())) return null;
+  if (!projectOwner(l.project_id) || !canManageProject(l.created_by, l.project_id)) return null;
+  const u = getUser(l.created_by);
+  return u && u.is_active ? l : null;
+}
+const linkPasswordOk = (l, pw) => !l.password_hash || checkPassword(String(pw || ''), l.password_hash);
+// Cosa vede chi apre il link: il progetto, i suoi task ed eventi.
+function linkView(l) {
+  const p = db.prepare('SELECT id, name, color, board FROM projects WHERE id = ? AND deleted = 0').get(l.project_id);
+  const tasks = db.prepare('SELECT * FROM tasks WHERE project_id = ? AND deleted = 0 ORDER BY status = \'done\', due_date IS NULL, due_date, position').all(l.project_id)
+    .map(stripUser).map((t) => ({ id: t.id, parent_id: t.parent_id, title: t.title, notes: t.notes, status: t.status, due_date: t.due_date, due_time: t.due_time,
+      deadline: t.deadline, priority: t.priority, assignees: (t.assignees || []).map((id) => personOf(id)?.name).filter(Boolean), updated_at: t.updated_at, completed_at: t.completed_at }));
+  const events = db.prepare('SELECT * FROM events WHERE project_id = ? AND deleted = 0 ORDER BY start_date').all(l.project_id)
+    .map((e) => ({ id: e.id, title: e.title, start_date: e.start_date, start_time: e.start_time, end_date: e.end_date, end_time: e.end_time, location: e.location, repeat: e.repeat }));
+  return { project: { name: p.name, color: p.color }, role: l.role, name: l.name, tasks, events };
+}
+// Scritture dal link: come il proprietario del progetto, col nome del link nello storico.
+function linkWrite(l, { id, title, status }) {
+  const owner = projectOwner(l.project_id);
+  return asActor(`${l.name} (link)`, () => {
+    if (id) {
+      const t = db.prepare('SELECT * FROM tasks WHERE id = ? AND project_id = ? AND deleted = 0').get(String(id), l.project_id);
+      if (!t) throw new Error('Task non trovato');
+      const row = cleanTask({ ...stripUser(t), ...(status && STATUS.has(status) ? { status, completed_at: status === 'done' ? Date.now() : null } : {}),
+        ...(title !== undefined ? { title: str(title, 500).trim() || t.title } : {}), updated_at: Math.max(Date.now(), t.updated_at + 1) });
+      upsert('tasks', TASK_COLS, owner, row);
+      return row.id;
+    }
+    const tt = str(title, 500).trim();
+    if (!tt) throw new Error('Manca il titolo');
+    const row = cleanTask({ id: crypto.randomUUID(), title: tt, project_id: l.project_id, position: Date.now() });
+    upsert('tasks', TASK_COLS, owner, row);
+    return row.id;
+  });
+}
+
+const personOf = (id) => { const u = db.prepare('SELECT username, display_name FROM users WHERE id = ?').get(id); return u ? { id, name: u.display_name || u.username, username: u.username } : null; };
 function changesSince(userId, since = 0) {
   const q = { u: userId, s: since };
   const tasks = db.prepare(`SELECT * FROM tasks WHERE rev > @s AND (user_id = @u OR project_id IN ${MINE_OR_SHARED}) ORDER BY rev`).all(q).map(stripUser);
@@ -610,7 +830,7 @@ function changesSince(userId, since = 0) {
       r.members = who.length - 1;
       r.role = roleName(projectRight(userId, p.id)) || 'read';
       // Le persone del progetto: per assegnare i task e mostrare chi li ha.
-      if (who.length > 1) r.people = who.map((id) => ({ id, name: personName(id) })).filter((x) => x.name);
+      if (who.length > 1) r.people = who.map(personOf).filter(Boolean);
       if (p.user_id !== userId) r.owner = owner_name || owner_user;
       return r;
     });
@@ -845,6 +1065,9 @@ function purgeTombstones(now = Date.now()) {
   let n = 0;
   for (const t of ['tasks', 'projects', 'events', 'alarms']) n += db.prepare(`DELETE FROM ${t} WHERE deleted = 1 AND updated_at < ?`).run(old).changes;
   n += db.prepare('DELETE FROM gone WHERE rev < ?').run(old).changes;
+  // Storico e commenti dei task cancellati da tempo, e storico più vecchio di 2 anni.
+  n += db.prepare('DELETE FROM activity WHERE at < ? OR task_id NOT IN (SELECT id FROM tasks)').run(now - 730 * 86400000).changes;
+  n += db.prepare('DELETE FROM comments WHERE task_id NOT IN (SELECT id FROM tasks)').run().changes;
   return n;
 }
 
@@ -869,5 +1092,8 @@ module.exports = {
   canAccessTask, canEditTask, canAccessProject, canManageProject, projectRight, projectAudience, shareProject, unshareProject, shareProjectTeam, unshareProjectTeam,
   projectOwner, projectMembers, projectTeams, cleanRole,
   getTeam, listTeams, teamMembers, createTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, setTeamAdmin, isTeamAdmin, isTeamMember,
+  taskActivity, listComments, getComment, addComment, editComment, deleteComment, taskFollowers,
+  notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, calendarRows, calEventsAfter, canSeeEvent, calShared,
+  listLinks, createLink, deleteLink, linkByToken, linkPasswordOk, linkView, linkWrite,
   deleteUser, createInvite, inviteByToken, listInvites, revokeInvite, acceptInvite, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, purgeTombstones, attachPath,
 };

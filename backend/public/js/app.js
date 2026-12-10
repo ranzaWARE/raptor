@@ -29,6 +29,7 @@
     close: '<path d="M6 6l12 12M18 6 6 18"/>', notes: '<path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6"/>',
     sub: '<path d="M6 4v7a4 4 0 0 0 4 4h9"/><path d="m15 11 4 4-4 4"/>',
     people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/>',
+    link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
     pin: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
     timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2.5h5"/>',
     chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
@@ -170,6 +171,9 @@
   // Persone di un progetto condiviso (per assegnare i task) e permesso.
   const people = (pid) => S.project(pid)?.people || [];
   const shared = () => S.projects().some((p) => p.people?.length > 1);
+  const peopleNames = (pid) => Object.fromEntries(people(pid).map((x) => [x.id, x.name.split(/\s+/)[0]]));
+  // Tutte le persone dei progetti condivisi, per «@nome» nella barra.
+  const allPeople = () => { const m = new Map(); for (const p of S.projects()) for (const x of p.people || []) m.set(x.id, x); return [...m.values()]; };
   const readOnly = (pid) => S.project(pid)?.role === 'read';
   const initials = (n) => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
   const ROLE_LABEL = { read: 'Sola lettura', write: 'Lettura e scrittura', admin: 'Admin', owner: 'Proprietario' };
@@ -384,7 +388,7 @@
       return `<div class="board">${list.map((c) => {
         const all = by.get(c.id);
         const items = c.status === 'done' ? all.sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0)).slice(0, 30) : all.sort(byDue);
-        const auto = B.describe(c);
+        const auto = B.describe(c, peopleNames(p.id));
         const full = c.limit && all.length > c.limit;
         return `<section class="col" data-drop="col:${esc(c.id)}" aria-label="${esc(c.name)}">
           <div class="colHead"><h2><i class="st-${c.status}"></i><span class="cn">${esc(c.name)}</span></h2>
@@ -1027,7 +1031,7 @@
   // Si scrive lì: sopra compaiono i pezzi capiti (tocca per lasciarli nel
   // titolo), Invio aggiunge. Il pulsante dei dettagli apre il pannello.
   let qKeep = [];
-  const qParse = () => P.parse($('#quick').value, { projects: S.projects(), ignore: qKeep, newProjects: true, places: savedPlaces() });
+  const qParse = () => P.parse($('#quick').value, { projects: S.projects(), ignore: qKeep, newProjects: true, places: savedPlaces(), people: allPeople(), me: S.me() });
   function paintQuick() {
     const text = $('#quick').value;
     const box = $('#qParsed');
@@ -1053,8 +1057,12 @@
     }
     let due = r.due_date || d.due_date || null;
     if (r.remind !== 'none' && !due) due = M.today();
+    // @nome vale solo per le persone del progetto del task.
+    const ps = people(project_id).map((x) => x.id);
+    const assignees = (r.assignees || []).filter((id) => ps.includes(id));
+    if (r.assignees?.length > assignees.length) setTimeout(() => toast(project_id ? 'Si assegna solo a chi è nel progetto' : 'Per assegnare scegli un progetto condiviso (#progetto)'), 2600);
     const saved = S.saveTask({ title: r.title, due_date: due, due_time: due ? r.due_time : null, project_id, status: d.status || 'todo',
-      repeat: r.repeat, priority: r.priority || 0, remind: r.remind, remind_offset: r.remind_offset, place: r.place && Number.isFinite(r.place.lat) ? r.place : null });
+      repeat: r.repeat, priority: r.priority || 0, remind: r.remind, remind_offset: r.remind_offset, place: r.place && Number.isFinite(r.place.lat) ? r.place : null, assignees });
     $('#quick').value = ''; qKeep = []; paintQuick();
     toast(`Aggiunto${saved.due_date ? ' a ' + relDate(saved.due_date).toLowerCase() + (saved.due_time ? ' ' + saved.due_time : '') : ''}: ${saved.title}`, 'Apri', () => openTask(S.task(saved.id)));
     if (r.place && !Number.isFinite(r.place.lat)) setTimeout(() => toast(`Luogo «${r.place.name}» da impostare: apri il task`, 'Apri', () => openTask(S.task(saved.id))), 2600);
@@ -1230,7 +1238,7 @@
   // ── Kanban: spostare tra colonne, regole automatiche ───────
   // Entrando in una colonna il task prende lo stato della colonna e le sue
   // regole (scadenza, priorità, avviso, sottotask). Annulla rimette tutto.
-  const SNAP = ['status', 'col', 'due_date', 'due_time', 'priority', 'remind', 'remind_offset'];
+  const SNAP = ['status', 'col', 'due_date', 'due_time', 'priority', 'remind', 'remind_offset', 'assignees'];
   const sameProject = (a, b) => (a.project_id || null) === (b.project_id || null);
   function moveToCol(id, colId, opts = {}) {
     const t = S.task(id);
@@ -1272,7 +1280,7 @@
     const ruled = Object.keys(patch).length || r.subsDone || added.length;
     if (saved.status === 'done') toast(`Fatto: ${t.title}${over}`, 'Annulla', undo);
     else if (c.status === 'done') toast(`Prossima volta: ${relDate(saved.due_date)}`, 'Annulla', undo);
-    else if (ruled || over) toast(`In «${c.name}»${ruled ? ': ' + B.describe({ rules: c.rules }).join(', ') : ''}${over}`, 'Annulla', undo);
+    else if (ruled || over) toast(`In «${c.name}»${ruled ? ': ' + B.describe({ rules: c.rules }, peopleNames(t.project_id)).join(', ') : ''}${over}`, 'Annulla', undo);
     return saved;
   }
 
@@ -1313,6 +1321,9 @@
   }
   function openColEdit(pid, cid, fresh = false) {
     const body = $('#sideBody');
+    // «Assegna a» scelto ma nessuna persona ancora: la regola non c'è, la scelta resta qui.
+    let colMode = null;
+    const assignMode = (r) => colMode ?? (!r.assign ? '' : !r.assign.to.length ? 'none' : r.assign.add ? 'add' : 'set');
     const opt = (list, cur) => list.map(([v, l]) => `<option value="${v}" ${String(cur ?? '') === v ? 'selected' : ''}>${l}</option>`).join('');
     const draw = () => {
       const b = boardOf(pid);
@@ -1329,6 +1340,8 @@
           <label class="field"><span>Priorità</span><select class="inp" name="priority">${opt([['', 'Non cambiare'], ['1', 'Alta'], ['2', 'Media'], ['3', 'Bassa'], ['0', 'Nessuna']], r.priority)}</select></label>
         </div>
         <label class="field"><span>Avviso</span><select class="inp" name="remind">${opt([['', 'Non cambiare'], ['notify', 'Notifica'], ['alarm', 'Sveglia'], ['none', 'Nessuno']], r.remind)}</select></label>
+        ${people(pid).length > 1 ? `<label class="field"><span>Assegna</span><select class="inp" name="assignMode">${opt([['', 'Non cambiare'], ['set', 'Assegna solo a…'], ['add', 'Aggiungi agli assegnati…'], ['none', 'Togli tutti gli assegnati']], assignMode(r))}</select></label>
+        <div class="chips wrap" id="colWho" ${['set', 'add'].includes(assignMode(r)) ? '' : 'hidden'}>${people(pid).map((x) => `<button type="button" class="chip" data-cwho="${x.id}" aria-pressed="${!!r.assign?.to.includes(x.id)}"><i class="av">${esc(initials(x.name))}</i>${esc(x.name)}</button>`).join('')}</div>` : ''}
         <label class="field"><span>Aggiungi sottotask (uno per riga)</span><textarea class="inp" name="subs" rows="3" placeholder="Es. Controllare il preventivo">${esc((r.subs || []).join('\n'))}</textarea></label>
         <label class="chkRow"><input type="checkbox" name="subsDone" ${r.subsDone ? 'checked' : ''}> Segna come fatti i sottotask</label>
         <h3 class="setGroup">Raccogli qui da sola</h3>
@@ -1353,6 +1366,14 @@
       if (n === 'priority') setRule(c, n, el.value === '' ? '' : Number(el.value));
       if (n === 'subs') { const l = el.value.split('\n').map((x) => x.trim()).filter(Boolean); setRule(c, n, l.length ? l : ''); }
       if (n === 'subsDone') setRule(c, n, el.checked);
+      if (n === 'assignMode') {
+        colMode = el.value;
+        const to = c.rules.assign?.to || [];
+        if (el.value === '') delete c.rules.assign;
+        else if (el.value === 'none') c.rules.assign = { to: [], add: false };
+        else if (to.length) c.rules.assign = { to, add: el.value === 'add' };
+        else delete c.rules.assign;
+      }
     });
     let typing = null;
     body.oninput = (e) => {
@@ -1360,8 +1381,20 @@
       clearTimeout(typing);
       typing = setTimeout(() => apply(e.target), 400);
     };
-    body.onchange = (e) => { if (e.target.name) { clearTimeout(typing); apply(e.target); } };
+    body.onchange = (e) => { if (e.target.name) { clearTimeout(typing); apply(e.target); if (e.target.name === 'assignMode') draw(); } };
     body.onclick = (e) => {
+      const who = e.target.closest('[data-cwho]');
+      if (who) {
+        const id = Number(who.dataset.cwho);
+        update((c) => {
+          const mode = assignMode(c.rules);
+          const to = new Set(c.rules.assign?.to || []);
+          if (to.has(id)) to.delete(id); else to.add(id);
+          colMode = mode;
+          if (to.size) c.rules.assign = { to: [...to], add: mode === 'add' }; else delete c.rules.assign;
+        });
+        return draw();
+      }
       const st = e.target.closest('[data-cst]');
       if (st) {
         // Cambia lo stato della colonna: i task che ci sono la seguono.
@@ -1575,7 +1608,11 @@
     // Progetto condiviso in sola lettura: si guarda soltanto.
     const ro = !!t && readOnly(t.project_id);
     $('#fReadOnly').hidden = !ro;
-    for (const el of form.elements) if (!el.closest('.sheetHead')) el.disabled = ro;
+    for (const el of form.elements) if (!el.closest('.sheetHead') && !el.closest('#fTalkSeg')) el.disabled = ro;
+    $('#fTalkBox').hidden = !t || !S.hasServer();
+    $('#fComment').value = '';
+    talkTab = 'comments';
+    paintTalk();
     sheet.classList.toggle('ro', ro);
     fillRepeat(v.repeat || 'none');
     fStatus = v.status; setSeg($('#fStatus'), fStatus);
@@ -1623,6 +1660,8 @@
     const kids = S.children(editing.id);
     const d = kids.filter((k) => k.status === 'done').length;
     $('#lblSubs').textContent = kids.length ? `Sottotask · ${d}/${kids.length}` : 'Sottotask';
+    $('#fExplode').hidden = kids.length < 1 || readOnly(editing.project_id);
+    $('#fExplodeAsk').hidden = true;
     $('#fSubs').innerHTML = kids.map((k) => {
       const done = k.status === 'done';
       return `<div class="row ${done ? 'done' : ''}" style="--c:${esc(color(k))}">
@@ -1661,6 +1700,38 @@
     paintSubs();
     inp.focus();
   }
+  // Esplodi: i sottotask diventano task singoli nello stesso progetto. Quello
+  // che a loro manca (data, priorità, assegnati, colonna) lo prendono dal padre.
+  $('#fExplode').addEventListener('click', () => {
+    const n = S.children(editing.id).length;
+    $('#fExplodeAsk').hidden = false;
+    $('#fExplodeAsk').innerHTML = `<p class="hint">${n === 1 ? 'Il sottotask diventa un task singolo' : `I ${n} sottotask diventano task singoli`}. E «${esc(editing.title || 'Senza titolo')}»?</p>
+      <div class="btns"><button type="button" class="btn sm" data-explode="keep">Tienilo</button><button type="button" class="btn sm danger" data-explode="drop">Eliminalo</button><button type="button" class="btn sm" data-explode="no">Annulla</button></div>`;
+  });
+  $('#fExplodeAsk').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-explode]');
+    if (!b) return;
+    if (b.dataset.explode === 'no') { $('#fExplodeAsk').hidden = true; return; }
+    keepForm();
+    const par = S.task(editing.id);
+    const kids = S.children(par.id);
+    const before = kids.map((k) => ({ ...k }));
+    for (const k of kids) {
+      const f = { id: k.id, parent_id: null, position: par.position + (k.position - (kids[0]?.position || 0)) / 1e6 };
+      if (!k.due_date && par.due_date) { f.due_date = par.due_date; f.due_time = par.due_time || null; }
+      if (!k.priority && par.priority) f.priority = par.priority;
+      if (!(k.assignees || []).length && (par.assignees || []).length) f.assignees = par.assignees;
+      if (!k.col && par.col && k.status === par.status) f.col = par.col;
+      S.saveTask(f);
+    }
+    const drop = b.dataset.explode === 'drop';
+    if (drop) S.deleteTask(par.id);
+    sheet.close();
+    toast(`${kids.length} ${kids.length === 1 ? 'task singolo' : 'task singoli'}${drop ? ', padre eliminato' : ''}`, 'Annulla', () => {
+      if (drop) S.saveTask({ id: par.id, deleted: 0 });
+      for (const k of before) S.saveTask({ id: k.id, parent_id: k.parent_id, position: k.position, due_date: k.due_date, due_time: k.due_time, priority: k.priority, assignees: k.assignees || [], col: k.col || null });
+    });
+  });
   $('#fSubNew').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addSub(); } });
   $('#fSubAdd').addEventListener('click', addSub);
   $('#fSubNew').addEventListener('input', paintSubAdd);
@@ -1761,7 +1832,7 @@
   // promemoria escono dal titolo e riempiono i campi (non quelli cambiati a mano).
   function liveParse() {
     if (editing || !P) return;
-    const r = P.parse($('#fTitle').value, { projects: S.projects(), ignore: keepText, newProjects: true, places: savedPlaces() });
+    const r = P.parse($('#fTitle').value, { projects: S.projects(), ignore: keepText, newProjects: true, places: savedPlaces(), people: allPeople(), me: S.me() });
     parsed = r.tokens.length ? r : null;
     const box = $('#fParsed');
     box.hidden = !parsed;
@@ -1773,6 +1844,8 @@
     set('date', $('#fDate'), r.due_date || base.date);
     set('time', $('#fTime'), r.due_time || base.time);
     set('project', $('#fProject'), r.project_id || base.project);
+    if (!byHand.has('who')) fWho = new Set(r.assignees || []);
+    paintWho();
     if (!byHand.has('repeat')) fillRepeat(r.repeat !== 'none' ? r.repeat : base.repeat);
     if (!byHand.has('priority')) { fPriority = r.priority || base.priority; setSeg($('#fPriority'), String(fPriority)); }
     if (!byHand.has('place')) { fPlace = r.place || base.place; if (r.place) sheet.classList.add('show-place'); paintPlace(); }
@@ -1915,6 +1988,7 @@
     if (!b) return;
     const id = Number(b.dataset.who);
     if (fWho.has(id)) fWho.delete(id); else fWho.add(id);
+    byHand.add('who');
     paintWho();
   });
   $('#fProject').addEventListener('change', paintWho);
@@ -2013,11 +2087,11 @@
     body.onchange = null;
     const enc = encodeURIComponent(pid);
     const draw = async () => {
-      let info, users = [], teams = [];
+      let info, users = [], teams = [], links = [];
       try {
         await S.sync();
         info = await S.api(`/api/projects/${enc}/members`);
-        if (info.canManage) [users, teams] = await Promise.all([S.api('/api/users').then((r) => r.users), S.api('/api/teams').then((r) => r.teams)]);
+        if (info.canManage) [users, teams, links] = await Promise.all([S.api('/api/users').then((r) => r.users), S.api('/api/teams').then((r) => r.teams), S.api(`/api/projects/${enc}/links`).then((r) => r.links)]);
       } catch (err) { body.innerHTML = head('Condividi') + `<p class="hint warn">${esc(err.message)}</p>`; return; }
       const inside = new Set([info.owner.id, ...info.members.map((m) => m.id)]);
       const tIn = new Set(info.teams.map((t) => t.id));
@@ -2037,7 +2111,27 @@
             ${teams.filter((t) => !tIn.has(t.id)).map((t) => `<option value="t:${t.id}">Team ${esc(t.name)} (${t.size})</option>`).join('')}</select>
           ${roleSelect('write', 'id="shareRole" aria-label="Permesso"')}
           <button class="btn primary sm" type="submit">Aggiungi</button></form>` : ''}
+        ${info.canManage ? `<h3 class="setGroup">${ic('link')}Link senza account</h3>
+          <p class="hint">Per chi non ha un utente (cliente, fornitore): vede i task e gli eventi del progetto; con «lettura e scrittura» aggiunge task, li segna fatti e commenta. Chi apre il link compare col suo nome nello storico.</p>
+          ${links.map((l) => `<div class="setRow shareRow"><div class="txt"><b>${esc(l.name)}</b><small>${l.role === 'write' ? 'Lettura e scrittura' : 'Sola lettura'}${l.password ? ' · con password' : ''}${l.expires_at ? ' · scade ' + esc(relDate(M.ymd(new Date(l.expires_at))).toLowerCase()) : ''}${l.created_by ? ' · di ' + esc(l.created_by) : ''}</small></div>
+            <button class="btn sm danger" data-unlink="${esc(l.id)}">Revoca</button></div>`).join('')}
+          <form class="setList" id="linkForm">
+            <div class="grid2"><label class="field"><span>Nome (es. Cliente Rossi)</span><input class="inp" name="name" maxlength="60" required></label>
+            <label class="field"><span>Permesso</span><select class="inp" name="role"><option value="read">Sola lettura</option><option value="write">Lettura e scrittura</option></select></label></div>
+            <div class="grid2"><label class="field"><span>Password (facoltativa, min 8)</span><input class="inp" name="password" type="password" minlength="8" autocomplete="new-password"></label>
+            <label class="field"><span>Scade dopo</span><select class="inp" name="days"><option value="0">Mai</option><option value="7">7 giorni</option><option value="30" selected>30 giorni</option><option value="90">90 giorni</option></select></label></div>
+            <button class="btn sm" type="submit">Crea link</button><div id="linkOut"></div></form>` : ''}
         <button class="btn" data-back="1">Indietro</button></div>`;
+      $('#linkForm', body)?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        try {
+          const r = await S.api(`/api/projects/${enc}/links`, { body: { name: f.name.value.trim(), role: f.role.value, password: f.password.value, days: Number(f.days.value) } });
+          await draw();
+          $('#linkOut', body).innerHTML = `<p class="hint">Link creato. Copialo ora: per sicurezza non si potrà rivedere.</p><input class="inp" readonly id="linkUrl" value="${esc(r.url)}"><button type="button" class="btn sm" data-copylink="1">Copia</button>`;
+          $('#linkUrl', body).select();
+        } catch (err) { toast(err.message); }
+      });
       $('#shareForm', body)?.addEventListener('submit', async (e) => {
         e.preventDefault();
         const v = $('#shareUser', body).value, role = $('#shareRole', body).value;
@@ -2058,6 +2152,9 @@
     };
     body.onclick = async (e) => {
       if (e.target.closest('[data-back]')) return openProjects();
+      if (e.target.closest('[data-copylink]')) { try { await navigator.clipboard.writeText($('#linkUrl', body).value); toast('Link copiato'); } catch { $('#linkUrl', body).select(); } return; }
+      const ul = e.target.closest('[data-unlink]');
+      if (ul) { if (confirm('Revocare il link? Chi lo usa non vedrà più il progetto.')) { try { await S.api(`/api/projects/${enc}/links/${ul.dataset.unlink}`, { method: 'DELETE' }); await draw(); } catch (err) { toast(err.message); } } return; }
       const tm = e.target.closest('[data-unteam]');
       if (tm) { try { await S.api(`/api/projects/${enc}/teams/${tm.dataset.unteam}`, { method: 'DELETE' }); await draw(); } catch (err) { toast(err.message); } return; }
       const u = e.target.closest('[data-unshare]');
@@ -2071,6 +2168,46 @@
       } catch (err) { toast(err.message); }
     };
     body.innerHTML = head('Condividi') + '<p class="hint">Un attimo…</p>';
+    if (!side.open) side.showModal();
+    await draw();
+  }
+
+  // Notifiche via email (indirizzo confermato con un link) e calendari:
+  // cosa mandare per mail, e se il link .ics e i calendari esterni mostrano
+  // anche i task assegnati a te e gli eventi dei progetti condivisi.
+  async function openNotifyMail() {
+    const body = $('#sideBody');
+    body.onchange = null; body.oninput = null;
+    const draw = async (p) => {
+      if (!p) { try { p = await S.api('/api/me/notify'); } catch (err) { body.innerHTML = head('Notifiche via email') + `<p class="hint warn">${esc(err.message)}</p>`; return; } }
+      const chk = (k, l, d) => `<label class="chkRow"><input type="checkbox" data-pref="${k}" ${p[k] ? 'checked' : ''} ${p.email ? '' : 'disabled'}> <span><b>${l}</b><br><small>${d}</small></span></label>`;
+      body.innerHTML = head('Notifiche via email') + `<div class="setList">
+        ${!p.smtp ? `<p class="hint warn">La mail non è configurata sul server. ${ui.user?.isAdmin ? 'Compila SMTP_HOST e SMTP_FROM nel file .env e riavvia.' : "Chiedi all'amministratore."}</p>` : ''}
+        ${p.email ? `<div class="setRow"><div class="txt"><b>${esc(p.email)}</b><small>Indirizzo confermato</small></div><button class="btn sm" data-mailoff="1">Togli</button></div>` : ''}
+        ${p.pending ? `<p class="hint">Ti ho mandato un link di conferma a <b>${esc(p.pending)}</b> (vale 24 ore).</p>` : ''}
+        ${p.smtp ? `<form class="projRow" id="mailForm"><label class="sr" for="mailAddr">Indirizzo</label><input class="inp" id="mailAddr" type="email" maxlength="200" placeholder="${p.email ? 'Cambia indirizzo' : 'Il tuo indirizzo email'}" required autocomplete="email"><button class="btn primary sm" type="submit">Conferma</button></form>` : ''}
+        <b>Mandami una mail quando</b>
+        ${chk('assign', 'Mi assegnano un task', 'Chi e quale task.')}
+        ${chk('comment', 'Commentano un mio task', 'I task che ho creato o che mi sono assegnati.')}
+        ${chk('reminder', 'Scatta un promemoria', 'Oltre alla notifica sul telefono o nel browser.')}
+        <h3 class="setGroup">Calendari</h3>
+        <label class="chkRow"><input type="checkbox" data-pref="calShared" ${p.calShared ? 'checked' : ''}> <span><b>Mostra anche quelli degli altri</b><br><small>Nel link .ics e nei calendari collegati (Outlook, Google, CalDAV): i task assegnati a te e gli eventi dei progetti condivisi. Lì restano in sola lettura: si modificano in Raptor.</small></span></label>
+        <button class="btn" data-back="1">Indietro</button></div>`;
+      $('#mailForm', body)?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try { draw(await S.api('/api/me/email', { body: { email: $('#mailAddr', body).value.trim() } })); toast('Link di conferma inviato'); } catch (err) { toast(err.message); }
+      });
+    };
+    body.onchange = async (e) => {
+      const k = e.target.dataset?.pref;
+      if (!k) return;
+      try { await draw(await S.api('/api/me/notify', { method: 'PUT', body: { [k]: e.target.checked } })); } catch (err) { toast(err.message); }
+    };
+    body.onclick = async (e) => {
+      if (e.target.closest('[data-back]')) return openSettings();
+      if (e.target.closest('[data-mailoff]')) { try { await draw(await S.api('/api/me/email', { method: 'DELETE' })); } catch (err) { toast(err.message); } }
+    };
+    body.innerHTML = head('Notifiche via email') + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
   }
@@ -2286,6 +2423,7 @@
       html += `<div class="setRow"><div class="txt"><b>Notifiche</b><small>Questo browser non supporta le notifiche push, oppure la pagina non è in HTTPS con un certificato valido.</small></div></div>`;
     }
 
+    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Notifiche via email e calendari</b><small>Task assegnati, commenti, promemoria per mail; task ed eventi degli altri nel calendario.</small></div><button class="btn sm" data-s="notifyMail">Imposta</button></div>`;
     html += grp('Aspetto');
     // Aspetto
     html += `<div class="setRow"><div class="txt"><b>Tema</b><small>Automatico segue il tema scuro del ${S.isApp ? 'telefono' : 'sistema'}.</small></div><div class="seg" role="group" aria-label="Tema" id="themeSeg">
@@ -2378,6 +2516,7 @@
         }
         if (s === 'users') openUsers();
         if (s === 'teams') openTeams();
+        if (s === 'notifyMail') openNotifyMail();
       } catch (err) { toast(err.message); }
     };
   }
@@ -2721,6 +2860,70 @@
   // ── Allegati (solo con il server) ───────────────────────────
   const blobUrls = [];
   const kb = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+  // ── Commenti e storico (sul server, come gli allegati) ──────
+  let talkTab = 'comments';
+  const when = (ms) => { const d = new Date(ms); return `${relDate(M.ymd(d))} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const ACT_FIELD = { title: 'titolo', notes: 'note', status: 'stato', due_date: 'data', due_time: 'ora', start_date: 'inizio', deadline: 'scadenza', priority: 'priorità',
+    assignees: 'assegnati', project_id: 'progetto', parent_id: 'task padre', repeat: 'ripetizione', remind: 'avviso', col: 'colonna', deps: 'dipendenze', place: 'luogo' };
+  const ACT_DO = { created: 'ha creato il task', completed: 'l\'ha segnato fatto', reopened: 'l\'ha riaperto', deleted: 'l\'ha eliminato', restored: 'l\'ha ripristinato', commented: 'ha commentato' };
+  function actValue(f, v) {
+    if (v == null) return 'nessuno';
+    if (f === 'status') return STATUS[v] || v;
+    if (f === 'priority') return M.PRIORITY_LABEL[v] || 'nessuna';
+    if (f === 'due_date' || f === 'deadline') return relDate(v).toLowerCase();
+    return v;
+  }
+  async function paintTalk() {
+    const box = $('#fTalk');
+    if (!editing || $('#fTalkBox').hidden) { box.innerHTML = ''; return; }
+    for (const b of $$('[data-talk]', $('#fTalkSeg'))) b.setAttribute('aria-pressed', String(b.dataset.talk === talkTab));
+    $('#fCommentAdd').hidden = talkTab !== 'comments' || readOnly(editing.project_id);
+    const id = editing.id;
+    try {
+      if (talkTab === 'comments') {
+        const { comments } = await S.api(`/api/tasks/${encodeURIComponent(id)}/comments`);
+        if (!editing || editing.id !== id) return;
+        const me = S.me() || ui.user?.id;
+        const role = S.project(editing.project_id)?.role;
+        const manage = !editing.project_id || role === 'owner' || role === 'admin';
+        box.innerHTML = comments.map((c) => `<div class="cmt"><div class="hd"><b>${esc(c.author)}</b><span>${esc(when(c.created_at))}${c.updated_at > c.created_at + 1000 ? ' · modificato' : ''}</span><span class="sp"></span>
+          ${c.user_id === me && !readOnly(editing.project_id) ? `<button type="button" data-cedit="${esc(c.id)}">Modifica</button>` : ''}${c.user_id === me || manage ? `<button type="button" data-cdrop="${esc(c.id)}">Elimina</button>` : ''}</div>
+          <div class="bd">${esc(c.body)}</div></div>`).join('') || '<p class="hint">Nessun commento.</p>';
+        box._comments = comments;
+      } else {
+        const { activity } = await S.api(`/api/tasks/${encodeURIComponent(id)}/activity`);
+        if (!editing || editing.id !== id) return;
+        box.innerHTML = activity.map((a) => `<div class="act"><small>${esc(when(a.at))}</small><span><b>${esc(a.who)}</b> ${a.action === 'edited'
+          ? 'ha cambiato ' + (a.detail || []).map((d) => esc(ACT_FIELD[d.f] || d.f) + ('v' in d ? ` (${esc(actValue(d.f, d.v))})` : '')).join(', ')
+          : esc(ACT_DO[a.action] || a.action)}</span></div>`).join('') || '<p class="hint">Lo storico parte quando il progetto è condiviso.</p>';
+      }
+    } catch (err) { box.innerHTML = `<p class="hint warn">${esc(err.message)}</p>`; }
+  }
+  $('#fTalkSeg').addEventListener('click', (e) => { const b = e.target.closest('[data-talk]'); if (b) { talkTab = b.dataset.talk; paintTalk(); } });
+  async function sendComment() {
+    const body = $('#fComment').value.trim();
+    if (!body || !editing) return;
+    try {
+      await S.sync();
+      await S.api(`/api/tasks/${encodeURIComponent(editing.id)}/comments`, { body: { body } });
+      $('#fComment').value = '';
+      paintTalk();
+    } catch (err) { toast(err.message); }
+  }
+  $('#fCommentSend').addEventListener('click', sendComment);
+  $('#fComment').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendComment(); } });
+  $('#fTalk').addEventListener('click', async (e) => {
+    const ed = e.target.closest('[data-cedit]'), dr = e.target.closest('[data-cdrop]');
+    try {
+      if (ed) {
+        const c = ($('#fTalk')._comments || []).find((x) => x.id === ed.dataset.cedit);
+        const v = c && prompt('Modifica il commento', c.body);
+        if (v && v.trim() && v !== c.body) { await S.api(`/api/comments/${encodeURIComponent(c.id)}`, { method: 'PATCH', body: { body: v } }); paintTalk(); }
+      }
+      if (dr && confirm('Eliminare il commento?')) { await S.api(`/api/comments/${encodeURIComponent(dr.dataset.cdrop)}`, { method: 'DELETE' }); paintTalk(); }
+    } catch (err) { toast(err.message); }
+  });
+
   async function paintFiles() {
     const box = $('#fFiles');
     while (blobUrls.length) URL.revokeObjectURL(blobUrls.pop());
@@ -3661,6 +3864,11 @@
         if (localStorage.getItem('raptor.owner') !== String(user.id)) { S.resetLocal(); localStorage.setItem('raptor.owner', String(user.id)); }
       } catch { return; }
       if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(refreshPush).then(render).catch(() => {});
+    }
+    const em = new URLSearchParams(location.search).get('email');
+    if (em) {
+      history.replaceState(null, '', location.pathname);
+      setTimeout(() => toast(em === 'ok' ? 'Indirizzo email confermato' : 'Link di conferma scaduto o già usato'), 800);
     }
     const cal = new URLSearchParams(location.search).get('calendar');
     if (cal) {
