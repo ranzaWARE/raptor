@@ -151,6 +151,11 @@
       <label class="field more-project"><span>Progetto</span><select class="inp" id="fProject"></select></label>
       <label class="field more-repeat"><span>Ripeti</span><select class="inp" id="fRepeat"></select></label>
     </div>
+    <div class="field" id="fLabelBox">
+      <label class="lbl" for="fLabelIn">Etichette</label>
+      <div class="chips wrap lblRow"><span id="fLabels" class="chips wrap"></span><input class="inp sm" id="fLabelIn" list="labelList" maxlength="40" placeholder="+ etichetta" autocomplete="off" enterkeyhint="done"></div>
+      <datalist id="labelList"></datalist>
+    </div>
     <div class="field" id="fWhoBox" hidden>
       <span class="lbl" id="lblWho">Assegnato a</span>
       <div class="chips wrap" role="group" aria-labelledby="lblWho" id="fWho"></div>
@@ -221,7 +226,7 @@
       <button type="button" class="btn danger" data-del="all">Tutta la serie</button>
       <button type="button" class="btn" data-del="no">Annulla</button>
     </div>
-    <p class="help" id="fHelp">Scrivi come parli: domani, venerdì alle 9, tra 2 ore, ogni lunedì, #progetto, avvisami. I pulsanti servono solo per cambiare quello che ho capito.</p>
+    <p class="help" id="fHelp">Scrivi come parli: domani, venerdì alle 9, tra 2 ore, ogni lunedì, #progetto, @persona, *etichetta, avvisami. I pulsanti servono solo per cambiare quello che ho capito.</p>
   </form>
 </dialog>
 

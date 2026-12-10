@@ -205,6 +205,16 @@
   // Tutte le persone dei progetti condivisi, per «@nome» nella barra.
   const allPeople = () => { const m = new Map(); for (const p of S.projects()) for (const x of p.people || []) m.set(x.id, x); return [...m.values()]; };
   const readOnly = (pid) => S.project(pid)?.role === 'read';
+  // Etichette: quelle dei task che vedo (anche degli altri, nei progetti
+  // condivisi), le più usate prima. Il colore viene dal nome.
+  function allLabels() {
+    const n = new Map();
+    for (const t of S.tasks()) for (const l of t.labels || []) { const k = l.toLowerCase(); const c = n.get(k) || { l, n: 0 }; c.n++; n.set(k, c); }
+    return [...n.values()].sort((a, b) => b.n - a.n || a.l.localeCompare(b.l)).map((x) => x.l);
+  }
+  const LABEL_HUES = [12, 32, 48, 95, 150, 175, 200, 225, 260, 290, 320, 345];
+  const labelColor = (l) => { let h = 0; for (const ch of l.toLowerCase()) h = (h * 31 + ch.codePointAt(0)) >>> 0; return `hsl(${LABEL_HUES[h % LABEL_HUES.length]} 60% 45%)`; };
+  const hasLabel = (t, l) => (t.labels || []).some((x) => x.toLowerCase() === l.toLowerCase());
   const initials = (n) => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
   const ROLE_LABEL = { read: 'Sola lettura', write: 'Lettura e scrittura', admin: 'Admin', owner: 'Proprietario' };
   const roleSelect = (cur, attrs) => `<select class="inp sm" ${attrs}>${['read', 'write', 'admin'].map((r) => `<option value="${r}" ${r === cur ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select>`;
@@ -243,6 +253,7 @@
     if (t.status !== 'done' && t.remind === 'alarm') parts.push(`<span class="al">${ic('alarm')}<span class="sr">Sveglia</span></span>`);
     if (t.status !== 'done' && t.remind === 'notify') parts.push(`<span class="nt">${ic('bell')}<span class="sr">Notifica</span></span>`);
     if (t.notes) parts.push(`<span title="Ha delle note">${ic('notes')}<span class="sr">Note</span></span>`);
+    for (const l of (t.labels || []).slice(0, 4)) parts.push(`<span class="tlab" style="--lc:${esc(labelColor(l))}">${esc(l)}</span>`);
     const who = whoHtml(t);
     if (who) parts.push(who);
     return `<span class="meta">${parts.join('')}</span>`;
@@ -817,7 +828,7 @@
   // ── Ricerca ─────────────────────────────────────────────────
   // Parole chiave della ricerca: si combinano tra loro e con il testo.
   //   #progetto  !1 !2 !3  ritardo  oggi  domani  settimana  «senza data»
-  //   aperti  «in corso»  fatti  ricorrenti  promemoria
+  //   aperti  «in corso»  fatti  ricorrenti  promemoria  *etichetta  -*etichetta
   const fold = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   function searchFilter(raw) {
     const t0 = M.today();
@@ -837,6 +848,9 @@
       }
       // @nome: assegnato a quella persona
       if (w.startsWith('@') && w.length > 1) { const k = w.slice(1); tests.push((t) => (t.assignees || []).some((id) => fold(people(t.project_id).find((x) => x.id === id)?.name).replace(/\s+/g, '').startsWith(k))); continue; }
+      // *etichetta (anche «-*etichetta» per escluderla)
+      const lm = /^(-?)\*(.+)$/.exec(w);
+      if (lm) { const k = lm[2], no = !!lm[1]; tests.push((t) => no !== (t.labels || []).some((l) => fold(l) === k)); continue; }
       const pm = /^(?:!|p)([123])$/.exec(w);
       if (pm) { tests.push((t) => t.priority === Number(pm[1])); continue; }
       const kw = {
@@ -869,6 +883,7 @@
     $('#filters').innerHTML =
       saved.map((x, i) => `<button class="chip saved" data-saved="${i}" aria-pressed="${fold(q) === fold(x)}">${esc(x)}<span class="x" data-unsave="${i}" role="button" aria-label="Togli ricerca salvata">×</span></button>`).join('') +
       [...QUICK, ...(shared() ? [['miei', 'Assegnati a me']] : [])].map(([k, l]) => `<button class="chip" data-filter="${esc(k)}" aria-pressed="${has(k)}">${l}</button>`).join('') +
+      allLabels().slice(0, 8).map((l) => { const k = '*' + l; return `<button class="chip" data-filter="${esc(k)}" aria-pressed="${has(k)}"><i class="sw" style="background:${esc(labelColor(l))};border-radius:50%"></i>${esc(l)}</button>`; }).join('') +
       S.projects().slice(0, 12).map((p) => { const k = '#' + p.name.replace(/\s+/g, ''); return `<button class="chip" data-filter="${esc(k)}" aria-pressed="${has(k)}"><i class="sw" style="background:${esc(p.color)}"></i>${esc(p.name)}</button>`; }).join('') +
       (q && !saved.some((x) => fold(x) === fold(q)) ? '<button class="chip saved" data-act-save="1">+ Salva ricerca</button>' : '');
   }
@@ -1094,7 +1109,7 @@
   // Si scrive lì: sopra compaiono i pezzi capiti (tocca per lasciarli nel
   // titolo), Invio aggiunge. Il pulsante dei dettagli apre il pannello.
   let qKeep = [];
-  const qParse = () => P.parse($('#quick').value, { projects: S.projects(), ignore: qKeep, newProjects: true, places: savedPlaces(), people: allPeople(), me: S.me() });
+  const qParse = () => P.parse($('#quick').value, { projects: S.projects(), ignore: qKeep, newProjects: true, places: savedPlaces(), people: allPeople(), me: S.me(), labels: allLabels() });
   function paintQuick() {
     const text = $('#quick').value;
     const box = $('#qParsed');
@@ -1311,7 +1326,7 @@
   // ── Kanban: spostare tra colonne, regole automatiche ───────
   // Entrando in una colonna il task prende lo stato della colonna e le sue
   // regole (scadenza, priorità, avviso, sottotask). Annulla rimette tutto.
-  const SNAP = ['status', 'col', 'due_date', 'due_time', 'priority', 'remind', 'remind_offset', 'assignees'];
+  const SNAP = ['status', 'col', 'due_date', 'due_time', 'priority', 'remind', 'remind_offset', 'assignees', 'labels'];
   const sameProject = (a, b) => (a.project_id || null) === (b.project_id || null);
   function moveToCol(id, colId, opts = {}) {
     const t = S.task(id);
@@ -1415,6 +1430,10 @@
         <label class="field"><span>Avviso</span><select class="inp" name="remind">${opt([['', 'Non cambiare'], ['notify', 'Notifica'], ['alarm', 'Sveglia'], ['none', 'Nessuno']], r.remind)}</select></label>
         ${people(pid).length > 1 ? `<label class="field"><span>Assegna</span><select class="inp" name="assignMode">${opt([['', 'Non cambiare'], ['set', 'Assegna solo a…'], ['add', 'Aggiungi agli assegnati…'], ['none', 'Togli tutti gli assegnati']], assignMode(r))}</select></label>
         <div class="chips wrap" id="colWho" ${['set', 'add'].includes(assignMode(r)) ? '' : 'hidden'}>${people(pid).map((x) => `<button type="button" class="chip" data-cwho="${x.id}" aria-pressed="${!!r.assign?.to.includes(x.id)}"><i class="av">${esc(initials(x.name))}</i>${esc(x.name)}</button>`).join('')}</div>` : ''}
+        <div class="grid2">
+          <label class="field"><span>Metti le etichette</span><input class="inp" name="labelsAdd" maxlength="300" list="labelList" placeholder="urgente, cliente" value="${esc((r.labels?.add || []).join(', '))}" autocomplete="off"></label>
+          <label class="field"><span>Togli le etichette</span><input class="inp" name="labelsRemove" maxlength="300" placeholder="da rivedere" value="${esc((r.labels?.remove || []).join(', '))}" autocomplete="off"></label>
+        </div>
         <label class="field"><span>Aggiungi sottotask (uno per riga)</span><textarea class="inp" name="subs" rows="3" placeholder="Es. Controllare il preventivo">${esc((r.subs || []).join('\n'))}</textarea></label>
         <label class="chkRow"><input type="checkbox" name="subsDone" ${r.subsDone ? 'checked' : ''}> Segna come fatti i sottotask</label>
         <h3 class="setGroup">Raccogli qui da sola</h3>
@@ -1439,6 +1458,12 @@
       if (n === 'priority') setRule(c, n, el.value === '' ? '' : Number(el.value));
       if (n === 'subs') { const l = el.value.split('\n').map((x) => x.trim()).filter(Boolean); setRule(c, n, l.length ? l : ''); }
       if (n === 'subsDone') setRule(c, n, el.checked);
+      if (n === 'labelsAdd' || n === 'labelsRemove') {
+        const list = (v) => String(v || '').split(/[,\n]/).map((x) => x.replace(/^\s*\*+/, '').trim()).filter(Boolean);
+        const cur = c.rules.labels || { add: [], remove: [] };
+        const next = { ...cur, [n === 'labelsAdd' ? 'add' : 'remove']: list(el.value) };
+        setRule(c, 'labels', next.add.length || next.remove.length ? next : '');
+      }
       if (n === 'assignMode') {
         colMode = el.value;
         const to = c.rules.assign?.to || [];
@@ -1450,7 +1475,7 @@
     });
     let typing = null;
     body.oninput = (e) => {
-      if (!['name', 'limit', 'subs'].includes(e.target.name)) return;
+      if (!['name', 'limit', 'subs', 'labelsAdd', 'labelsRemove'].includes(e.target.name)) return;
       clearTimeout(typing);
       typing = setTimeout(() => apply(e.target), 400);
     };
@@ -1678,6 +1703,8 @@
     $('#fProject').value = v.project_id || '';
     fWho = new Set(v.assignees || []);
     paintWho();
+    fLabels = [...(v.labels || [])];
+    paintLabels();
     // Progetto condiviso in sola lettura: si guarda soltanto.
     const ro = !!t && readOnly(t.project_id);
     $('#fReadOnly').hidden = !ro;
@@ -1905,7 +1932,7 @@
   // promemoria escono dal titolo e riempiono i campi (non quelli cambiati a mano).
   function liveParse() {
     if (editing || !P) return;
-    const r = P.parse($('#fTitle').value, { projects: S.projects(), ignore: keepText, newProjects: true, places: savedPlaces(), people: allPeople(), me: S.me() });
+    const r = P.parse($('#fTitle').value, { projects: S.projects(), ignore: keepText, newProjects: true, places: savedPlaces(), people: allPeople(), me: S.me(), labels: allLabels() });
     parsed = r.tokens.length ? r : null;
     const box = $('#fParsed');
     box.hidden = !parsed;
@@ -1919,6 +1946,7 @@
     set('project', $('#fProject'), r.project_id || base.project);
     if (!byHand.has('who')) fWho = new Set(r.assignees || []);
     paintWho();
+    if (!byHand.has('labels')) { fLabels = [...(r.labels || [])]; paintLabels(); }
     if (!byHand.has('repeat')) fillRepeat(r.repeat !== 'none' ? r.repeat : base.repeat);
     if (!byHand.has('priority')) { fPriority = r.priority || base.priority; setSeg($('#fPriority'), String(fPriority)); }
     if (!byHand.has('place')) { fPlace = r.place || base.place; if (r.place) sheet.classList.add('show-place'); paintPlace(); }
@@ -2063,6 +2091,34 @@
     paintWho();
   });
   $('#fProject').addEventListener('change', paintWho);
+  // Etichette: chip da togliere, un campo per aggiungerne (con quelle già usate).
+  let fLabels = [];
+  function paintLabels() {
+    sheet.classList.toggle('has-labels', fLabels.length > 0);
+    $('#fLabels').innerHTML = fLabels.map((l) => `<button type="button" class="chip lblChip" data-ldrop="${esc(l)}" style="--lc:${esc(labelColor(l))}" aria-label="Togli l'etichetta ${esc(l)}"><i class="lc"></i>${esc(l)}${ic('close')}</button>`).join('');
+    $('#labelList').innerHTML = allLabels().filter((l) => !fLabels.some((x) => x.toLowerCase() === l.toLowerCase())).slice(0, 50).map((l) => `<option value="${esc(l)}">`).join('');
+  }
+  function addLabel(v) {
+    const l = String(v || '').replace(/^\*+/, '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40);
+    if (!l || fLabels.length >= 20) return;
+    const known = allLabels().find((x) => x.toLowerCase() === l.toLowerCase());
+    if (!fLabels.some((x) => x.toLowerCase() === l.toLowerCase())) fLabels.push(known || l);
+    byHand.add('labels');
+    paintLabels();
+  }
+  $('#fLabels').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ldrop]');
+    if (!b) return;
+    fLabels = fLabels.filter((x) => x !== b.dataset.ldrop);
+    byHand.add('labels');
+    paintLabels();
+  });
+  $('#fLabelIn').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ',') return;
+    e.preventDefault();
+    addLabel(e.target.value); e.target.value = '';
+  });
+  $('#fLabelIn').addEventListener('change', (e) => { if (allLabels().includes(e.target.value)) { addLabel(e.target.value); e.target.value = ''; } });
   function formFields() {
     const typed = $('#fTitle').value.trim();
     if (!typed) return null;
@@ -2081,6 +2137,8 @@
     };
     const ps = people(fields.project_id).map((x) => x.id);
     fields.assignees = [...fWho].filter((id) => ps.includes(id));
+    if ($('#fLabelIn').value.trim()) { addLabel($('#fLabelIn').value); $('#fLabelIn').value = ''; }
+    fields.labels = [...fLabels];
     if (editing) fields.id = editing.id;
     else if (newCol) fields.col = newCol;
     return fields;

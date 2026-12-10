@@ -180,6 +180,7 @@ if (!db.prepare('PRAGMA table_info(events)').all().some((c) => c.name === 'skip'
 // Un progetto si condivide con una persona o con un team: valgono i membri
 // di oggi e quelli che entreranno. Vale il permesso più alto.
 // tasks.assignees: id degli utenti a cui il task è assegnato (JSON).
+// tasks.labels: etichette (JSON, nomi): chi vede il task le vede e le usa.
 // events.project_id: un evento in un progetto condiviso lo vedono tutti.
 // users.email: indirizzo verificato per le notifiche via mail (email_pending
 // finché non si apre il link di conferma); notify: cosa mandare per mail;
@@ -188,7 +189,7 @@ if (!db.prepare('PRAGMA table_info(events)').all().some((c) => c.name === 'skip'
 // projects.parent_id: sottoprogetto (come Vikunja eredita chi vede la madre).
 for (const [table, col, def] of [['project_members', 'role', "TEXT NOT NULL DEFAULT 'write'"], ['tasks', 'assignees', 'TEXT'], ['events', 'project_id', 'TEXT'], ['projects', 'parent_id', 'TEXT'],
   ['users', 'email', 'TEXT'], ['users', 'email_pending', 'TEXT'], ['users', 'email_token', 'TEXT'], ['users', 'email_token_exp', 'INTEGER'], ['users', 'digest_day', 'TEXT'],
-  ['users', 'notify', 'TEXT'], ['users', 'cal_shared', 'INTEGER NOT NULL DEFAULT 0']]) {
+  ['users', 'notify', 'TEXT'], ['users', 'cal_shared', 'INTEGER NOT NULL DEFAULT 0'], ['tasks', 'labels', 'TEXT']]) {
   if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
 }
 db.exec(`CREATE TABLE IF NOT EXISTS teams (
@@ -360,6 +361,18 @@ function cleanAssignees(v) {
   if (!Array.isArray(a)) return [];
   return [...new Set(a.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 20);
 }
+// Etichette: testo breve, senza doppioni (maiuscole o no), al massimo 20.
+function cleanLabels(v) {
+  let a = v;
+  if (typeof a === 'string') { try { a = JSON.parse(a); } catch { return []; } }
+  if (!Array.isArray(a)) return [];
+  const out = [];
+  for (const x of a) {
+    const l = typeof x === 'string' ? x.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 40) : '';
+    if (l && !out.some((y) => y.toLowerCase() === l.toLowerCase())) out.push(l);
+  }
+  return out.slice(0, 20);
+}
 function cleanTask(t) {
   const remind = REMIND.has(t.remind) ? t.remind : 'none';
   return {
@@ -376,6 +389,7 @@ function cleanTask(t) {
     deadline: date(t.deadline),
     deps: (() => { const d = Plan.clean(t.deps, t.id); return d.length ? JSON.stringify(d) : null; })(),
     assignees: (() => { const a = cleanAssignees(t.assignees); return a.length ? JSON.stringify(a) : null; })(),
+    labels: (() => { const a = cleanLabels(t.labels); return a.length ? JSON.stringify(a) : null; })(),
     repeat: isRepeatValue(t.repeat) ? t.repeat : 'none',
     priority: [0, 1, 2, 3].includes(Number(t.priority)) ? Number(t.priority) : 0,
     place: cleanPlace(t.place),
@@ -462,7 +476,7 @@ let lastRev = Math.max(
 const nextRev = () => (lastRev = Math.max(Date.now(), lastRev + 1));
 const currentRev = () => lastRev;
 
-const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'start_date', 'deadline', 'deps', 'assignees', 'repeat', 'priority', 'time_spent', 'place', 'col', 'remind',
+const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'start_date', 'deadline', 'deps', 'assignees', 'labels', 'repeat', 'priority', 'time_spent', 'place', 'col', 'remind',
   'remind_offset', 'remind_at', 'reminded_at', 'completed_at', 'created_at', 'updated_at', 'deleted'];
 const PROJECT_COLS = ['parent_id', 'name', 'color', 'position', 'board', 'updated_at', 'deleted'];
 const EVENT_COLS = ['project_id', 'title', 'notes', 'location', 'start_date', 'start_time', 'end_date', 'end_time', 'repeat', 'color', 'remind', 'remind_offset', 'skip', 'created_at', 'updated_at', 'deleted'];
@@ -691,11 +705,12 @@ const applyChanges = db.transaction((userId, { tasks = [], projects = [], events
 // link di condivisione compare col nome del link.
 let actor = null;
 const asActor = (label, fn) => { const prev = actor; actor = label; try { return fn(); } finally { actor = prev; } };
-const ACT_FIELDS = ['title', 'notes', 'status', 'due_date', 'due_time', 'start_date', 'deadline', 'priority', 'assignees', 'project_id', 'parent_id', 'repeat', 'remind', 'col', 'deps', 'place'];
-const ACT_VALUE = new Set(['title', 'status', 'due_date', 'due_time', 'deadline', 'priority', 'assignees', 'project_id']);
+const ACT_FIELDS = ['title', 'notes', 'status', 'due_date', 'due_time', 'start_date', 'deadline', 'priority', 'assignees', 'labels', 'project_id', 'parent_id', 'repeat', 'remind', 'col', 'deps', 'place'];
+const ACT_VALUE = new Set(['title', 'status', 'due_date', 'due_time', 'deadline', 'priority', 'assignees', 'labels', 'project_id']);
 function actValue(k, v) {
   if (v == null || v === '') return null;
   if (k === 'assignees') return cleanAssignees(v).map((id) => personOf(id)?.name).filter(Boolean).join(', ') || null;
+  if (k === 'labels') return cleanLabels(v).join(', ') || null;
   if (k === 'project_id') return db.prepare('SELECT name FROM projects WHERE id = ?').get(v)?.name || null;
   return String(v).slice(0, 200);
 }
@@ -1061,6 +1076,7 @@ function stripUser(r) {
   if (typeof rest.board === 'string') rest.board = Board.clean(rest.board);
   if ('deps' in rest) rest.deps = Plan.clean(rest.deps, rest.id);
   if ('assignees' in rest) rest.assignees = cleanAssignees(rest.assignees);
+  if ('labels' in rest) rest.labels = cleanLabels(rest.labels);
   return rest;
 }
 

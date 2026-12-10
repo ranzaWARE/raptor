@@ -109,6 +109,9 @@
     // ── Assegnato a: «@luca», «@io» (non le email: «mario@ditta.it» resta testo) ──
     { kind: 'assign', re: /(?<![\p{L}\p{N}_.@-])@([\p{L}\p{N}_\-.]*[\p{L}\p{N}])/gu, get: (m) => ({ who: m[1] }) },
 
+    // ── Etichette: «*urgente» (come Vikunja), più d'una ──
+    { kind: 'label', re: /(?<![\p{L}\p{N}_*])\*([\p{L}\p{N}][\p{L}\p{N}_\-]{0,39})(?![\p{L}\p{N}_\-*])/gu, get: (m) => ({ label: m[1] }) },
+
     // ── Progetto ──
     // «#madre#figlio»: sottoprogetto (anche più livelli).
     { kind: 'project', re: /(?<![\p{L}\p{N}])#([\p{L}\p{N}_\-.]*[\p{L}\p{N}](?:#[\p{L}\p{N}_\-.]*[\p{L}\p{N}])*)/gu, get: (m) => ({ project: m[1] }) },
@@ -286,6 +289,7 @@
     found.sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start) || a.order - b.order);
     const skipped = new Set();
     const taken = [];
+    const labels = [];
     const first = {};
     for (const f of found) {
       if (taken.some((t) => f.start < t.end && f.end > t.start)) continue;
@@ -302,13 +306,20 @@
         taken.push(f);
         continue;
       }
+      if (k === 'label') {
+        const key = fold(f.v.label);
+        if (labels.some((l) => fold(l.name) === key)) continue;
+        labels.push({ f, name: (opts.labels || []).find((x) => fold(x) === key) || f.v.label });
+        taken.push(f);
+        continue;
+      }
       if (first[k]) continue;
       if (k === 'project' && !resolvePath(f.v.project, projects).found && !opts.newProjects) continue;
       first[k] = f;
       taken.push(f);
     }
 
-    const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, project_parent_id: null, project_missing: [], repeat: 'none', priority: 0, place: null, remind: 'none', remind_offset: 0, assignees: assigned.map((a) => a.p.id), tokens: [] };
+    const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, project_parent_id: null, project_missing: [], repeat: 'none', priority: 0, place: null, remind: 'none', remind_offset: 0, assignees: assigned.map((a) => a.p.id), labels: labels.map((l) => l.name), tokens: [] };
     let date = null; let time = null; let part = null;
     const D = first.date?.v;
     if (D) {
@@ -424,6 +435,7 @@
       out.tokens.push(tok);
     }
     for (const a of assigned) out.tokens.push({ kind: 'assign', start: a.f.start, end: a.f.end, text: text.slice(a.f.start, a.f.end), label: 'Assegnato a ' + (a.p.id === opts.me ? 'me' : a.p.name), id: a.p.id });
+    for (const l of labels) out.tokens.push({ kind: 'label', start: l.f.start, end: l.f.end, text: text.slice(l.f.start, l.f.end), label: 'Etichetta ' + l.name });
     out.tokens.sort((a, b) => a.start - b.start);
 
     // Titolo: il testo senza i pezzi riconosciuti, ripulito.

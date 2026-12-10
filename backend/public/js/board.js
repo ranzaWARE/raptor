@@ -7,6 +7,7 @@
 //   limit (0 nessuno), pull ('' | late | today: raccoglie da sola i task),
 //   rules (quando un task entra): due, priority, remind, subsDone, subs,
 //   assign { to: [id utenti], add } (assegna a, aggiungi, o togli tutti con to vuoto).
+//   labels { add: [nomi], remove: [nomi] } (etichette da mettere e da togliere).
 // Il task ricorda la colonna in task.col; se il suo stato non è quello della
 // colonna (spuntato altrove, cambiato a mano), va nella prima colonna giusta.
 (function (root, factory) {
@@ -42,6 +43,12 @@
       const to = [...new Set(r.assign.to.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 20);
       const add = r.assign.add === true;
       if (to.length || !add) out.assign = { to, add };
+    }
+    if (r.labels && typeof r.labels === 'object') {
+      const list = (v) => (Array.isArray(v) ? v : []).map((x) => (typeof x === 'string' ? x.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40) : '')).filter(Boolean)
+        .filter((x, k, a) => a.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === k).slice(0, 10);
+      const add = list(r.labels.add), remove = list(r.labels.remove).filter((x) => !add.some((y) => y.toLowerCase() === x.toLowerCase()));
+      if (add.length || remove.length) out.labels = { add, remove };
     }
     return out;
   }
@@ -108,6 +115,14 @@
       const next = r.assign.add ? [...new Set([...had, ...r.assign.to])] : [...r.assign.to];
       if (JSON.stringify([...next].sort()) !== JSON.stringify([...had].sort())) p.assignees = next;
     }
+    if (r.labels) {
+      const had = Array.isArray(t.labels) ? t.labels : [];
+      const low = (a) => a.map((x) => x.toLowerCase());
+      const gone = low(r.labels.remove);
+      const next = had.filter((x) => !gone.includes(x.toLowerCase()));
+      for (const l of r.labels.add) if (!low(next).includes(l.toLowerCase())) next.push(l);
+      if (JSON.stringify(next) !== JSON.stringify(had)) p.labels = next;
+    }
     return p;
   }
 
@@ -135,6 +150,10 @@
       const who = r.assign.to.map((id) => names[id]).filter(Boolean);
       if (!r.assign.to.length) out.push('togli gli assegnati');
       else out.push((r.assign.add ? 'aggiungi ' : 'assegna a ') + (who.length ? who.join(', ') : r.assign.to.length + (r.assign.to.length === 1 ? ' persona' : ' persone')));
+    }
+    if (r.labels) {
+      if (r.labels.add.length) out.push('etichetta ' + r.labels.add.map((x) => '*' + x).join(' '));
+      if (r.labels.remove.length) out.push('togli ' + r.labels.remove.map((x) => '*' + x).join(' '));
     }
     if (r.due) out.push(DUE_LABEL[r.due]);
     if (r.priority !== undefined) out.push(PRIO_LABEL[r.priority]);

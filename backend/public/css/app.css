@@ -940,3 +940,13 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .colHead h3 i.st-doing{ background: var(--accent); }
 .colHead h3 i.st-done{ background: var(--auror-fern); }
 .lane .addCol{ min-height: 30px; }
+/* Etichette */
+.sheet.isNew:not(.has-labels) #fLabelBox{ display: none; }
+.lblRow{ align-items: center; gap: 6px; }
+.lblRow .inp{ width: 140px; flex: none; min-height: 34px; }
+.lblChip{ display: inline-flex; align-items: center; gap: 6px; }
+.lblChip .lc, .meta .tlab::before{ content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--lc); display: inline-block; flex: none; }
+.lblChip svg.i{ width: 14px; height: 14px; }
+.meta .tlab{ display: inline-flex; align-items: center; gap: 4px; }
+.pchip.k-label{ background: rgba(150,110,200,.16); color: #6b4fa0; }
+[data-theme="dark"] .pchip.k-label{ background: rgba(170,140,220,.22); color: #cdb8f0; }

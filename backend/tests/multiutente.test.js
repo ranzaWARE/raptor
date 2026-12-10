@@ -385,3 +385,18 @@ test('riepilogo del mattino: una volta al giorno, solo a chi lo vuole e se c\'è
   assert.equal(mailer.sent[0][0], 'dario@example.com');
   assert.match(mailer.sent[0][1], /1 per oggi/);
 });
+
+test('etichette: si salvano pulite, le vede chi vede il task, regole delle colonne', async () => {
+  const r = await A('/api/sync', { body: { since: 0, tasks: [{ id: 'label-task-1', title: 'Fattura', project_id: 'sp-madre',
+    labels: ['Urgente', 'urgente', ' cliente ', 'x'.repeat(60), 3, ''], updated_at: Date.now() }] } });
+  assert.deepEqual(r.json.tasks.find((t) => t.id === 'label-task-1').labels, ['Urgente', 'cliente', 'x'.repeat(40)]);
+  assert.deepEqual((await pull(D)).tasks.find((t) => t.id === 'label-task-1').labels, ['Urgente', 'cliente', 'x'.repeat(40)]);
+  const P = require('../public/js/parse.js');
+  const p = P.parse('manda preventivo *Cliente *nuova domani', { labels: ['cliente'] });
+  assert.deepEqual(p.labels, ['cliente', 'nuova']);
+  assert.equal(p.title, 'Manda preventivo');
+  assert.deepEqual(P.parse('conto 2*3', {}).labels, []);
+  const B2 = require('../public/js/board.js');
+  const c = B2.clean({ cols: [{ id: 'ok', name: 'Fatto', status: 'done', rules: { labels: { add: ['chiuso'], remove: ['Urgente'] } } }] }).cols[0];
+  assert.deepEqual(B2.entryPatch({ labels: ['urgente', 'cliente'] }, c, '2026-12-10').labels, ['cliente', 'chiuso']);
+});
