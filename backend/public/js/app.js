@@ -4413,12 +4413,21 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   const eventAlarm = (e, start) => ({ kind: 'event', id: e.id, title: e.title || 'Evento', body: S.describeEvent(e, start), snooze: 10 });
   // Schermata della sveglia nel browser. Task: fatto, posticipa, spegni.
   // Evento (kind 'event'): niente «fatto», posticipa qui nella pagina o Ok.
+  // Un'altra sveglia mentre la prima è a schermo: aspetta il suo turno.
+  const alarmQueue = [];
+  const alarmKey = (t) => `${t.kind || 'task'}:${t.id}`;
   function showAlarm(t) {
-    if (!t || document.querySelector('.alarmOverlay')) return;
+    if (!t) return;
+    const shown = document.querySelector('.alarmOverlay');
+    if (shown) {
+      if (shown.dataset.key !== alarmKey(t) && !alarmQueue.some((x) => alarmKey(x) === alarmKey(t))) alarmQueue.push(t);
+      return;
+    }
     const ev = t.kind === 'event';
     const snooze = t.snooze || 10;
     const el = document.createElement('div');
     el.className = 'alarmOverlay';
+    el.dataset.key = alarmKey(t);
     el.setAttribute('role', 'alertdialog');
     el.setAttribute('aria-label', ev ? 'Evento' : 'Sveglia');
     el.innerHTML = `${ev ? '<div class="k">Evento</div>' : ''}<div class="t">${new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</div><h2>${esc(t.title)}</h2><p>${esc(ev ? t.body || '' : S.describe(t))}</p>
@@ -4427,7 +4436,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     beep();
     const iv = setInterval(beep, 1500);
     const stop = setTimeout(() => close(), 5 * 60 * 1000);
-    function close() { clearInterval(iv); clearTimeout(stop); el.remove(); }
+    function close() { clearInterval(iv); clearTimeout(stop); el.remove(); showAlarm(alarmQueue.shift()); }
     el.addEventListener('click', (e) => {
       const a = e.target.closest('[data-a]')?.dataset.a;
       if (!a) return;
