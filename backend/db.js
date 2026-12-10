@@ -397,7 +397,8 @@ function createDevice(userId, name) {
 function deviceByToken(token) {
   if (!token) return null;
   const d = db.prepare('SELECT * FROM devices WHERE token_hash = ?').get(sha256(token));
-  if (d) db.prepare('UPDATE devices SET last_seen = ? WHERE id = ?').run(Date.now(), d.id);
+  // last_seen al minuto, come per le chiavi API: niente scrittura a ogni richiesta.
+  if (d && (!d.last_seen || Date.now() - d.last_seen > 60000)) db.prepare('UPDATE devices SET last_seen = ? WHERE id = ?').run(Date.now(), d.id);
   return d || null;
 }
 // ── Chiavi API personali ─────────────────────────────────────

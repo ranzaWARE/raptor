@@ -642,7 +642,7 @@ async function todoistAll(token, what) {
     const u = new URL(`https://api.todoist.com/api/v1/${what}`);
     u.searchParams.set('limit', '200');
     if (cursor) u.searchParams.set('cursor', cursor);
-    const r = await fetch(u, { headers: { Authorization: 'Bearer ' + token } });
+    const r = await fetch(u, { headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(15000) });
     if (r.status === 401 || r.status === 403) throw Object.assign(new Error('Token Todoist non valido'), { status: 400 });
     if (!r.ok) throw new Error(`Todoist ha risposto ${r.status}`);
     const j = await r.json();
@@ -658,7 +658,7 @@ app.post('/api/import/todoist', requireAuth, async (req, res) => {
   try {
     const [projects, tasks] = await Promise.all([todoistAll(token, 'projects'), todoistAll(token, 'tasks')]);
     res.json({ projects, tasks });
-  } catch (e) { res.status(e.status || 502).json({ error: e.message === 'fetch failed' ? 'Todoist non raggiungibile dal server' : e.message }); }
+  } catch (e) { res.status(e.status || 502).json({ error: e.message === 'fetch failed' || e.name === 'TimeoutError' ? 'Todoist non raggiungibile dal server' : e.message }); }
 });
 
 // Azioni dalle notifiche (service worker): fatto e posticipa.
@@ -791,7 +791,19 @@ function start() {
   webhooks.start(db, PUBLIC_URL);
   mail.start();
   calendars.start();
-  setInterval(() => { db.purgeAttachments(); db.purgeTombstones(); }, 6 * 3600000).unref();
+  setInterval(() => {
+    try { db.purgeAttachments(); db.purgeTombstones(); } catch (e) { console.error('[raptor] pulizia periodica fallita:', e.message); }
+  }, 6 * 3600000).unref();
+  // Arresto del container: Node come processo 1 ignora SIGTERM se nessuno lo
+  // ascolta, e Docker aspetta 10 s prima di ucciderlo. Si chiude il database
+  // (i gestori girano tra una richiesta e l'altra, mai a metà di una scrittura).
+  for (const sig of ['SIGTERM', 'SIGINT']) {
+    process.on(sig, () => {
+      console.log(`[raptor] ${sig}: chiusura`);
+      try { db.raw.close(); } catch { /* già chiuso */ }
+      process.exit(0);
+    });
+  }
   http.createServer(app).listen(PORT, () => console.log(`[raptor] HTTP su :${PORT}`));
   if (HAS_CERTS) {
     https.createServer({ cert: fs.readFileSync(CERT_PATH), key: fs.readFileSync(KEY_PATH) }, app)

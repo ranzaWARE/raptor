@@ -24,7 +24,9 @@ function oidcConfig() {
   };
 }
 
-const fetchOpts = (cfg) => (cfg.tlsReject ? {} : { dispatcher: new Agent({ connect: { rejectUnauthorized: false } }) });
+// Un solo Agent per tutta la vita del server, non uno nuovo a ogni richiesta.
+let insecureAgent = null;
+const fetchOpts = (cfg) => (cfg.tlsReject ? {} : { dispatcher: insecureAgent || (insecureAgent = new Agent({ connect: { rejectUnauthorized: false } })) });
 
 function rebase(url, from, to) {
   if (!url || !from || !to || from === to) return url;
