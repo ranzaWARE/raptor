@@ -196,7 +196,7 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
     <img class="only-dark" src="{RAP_D}" alt="">
     <div>
       <h1>Raptor</h1>
-      <p class="lead">I tuoi task sul tuo server: oggi, prossimi e progetti, da soli o in squadra. Guida per la versione {E(VERSION)}.</p>
+      <p class="lead">I tuoi task sul tuo server: oggi, prossimi e progetti, da soli o in squadra.</p>
     </div>
   </div>
   <nav>
@@ -537,7 +537,7 @@ git pull
 </section>
 
 </main>
-<footer>Raptor {E(VERSION)} · licenza MIT · questa guida si genera con <code>docs/make-guide.py</code></footer>
+<footer>Raptor · licenza MIT · questa guida si genera con <code>docs/make-guide.py</code></footer>
 </body>
 </html>
 """
