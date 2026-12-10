@@ -257,7 +257,9 @@ app.post('/api/sync', requireAuth, (req, res) => {
   for (const n of notices.slice(0, 50)) {
     notify(n.user, 'assign', { title: `${by} ti ha assegnato un task`, body: n.task.title || 'Task', tag: `assign-${n.task.id}`, taskId: n.task.id }, baseUrl(req));
   }
-  res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since) });
+  // Preferenze dei progetti (preferiti, viste, sottoprogetti): arrivano solo se cambiate.
+  const prefs = req.body.prefs && typeof req.body.prefs === 'object' ? db.setProjectPrefs(req.user.id, req.body.prefs) : db.projectPrefs(req.user.id);
+  res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since), prefs });
 });
 
 // Registro delle attività: le voci più recenti prima (before per le precedenti).
@@ -806,6 +808,7 @@ app.use((err, req, res, next) => {
 
 // ── Avvio ────────────────────────────────────────────────────
 function start() {
+  try { db.purgeTrash(); } catch (e) { console.error('[raptor] cestino:', e.message); }
   push.init();
   push.startScheduler();
   require('./digest').start(db, mailer, PUBLIC_URL);
@@ -813,7 +816,7 @@ function start() {
   mail.start();
   calendars.start();
   setInterval(() => {
-    try { db.purgeAttachments(); db.purgeTombstones(); } catch (e) { console.error('[raptor] pulizia periodica fallita:', e.message); }
+    try { db.purgeTrash(); db.purgeAttachments(); db.purgeTombstones(); } catch (e) { console.error('[raptor] pulizia periodica fallita:', e.message); }
   }, 6 * 3600000).unref();
   // Arresto del container: Node come processo 1 ignora SIGTERM se nessuno lo
   // ascolta, e Docker aspetta 10 s prima di ucciderlo. Si chiude il database
