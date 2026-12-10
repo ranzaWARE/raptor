@@ -381,4 +381,13 @@ class Bridge(activity: MainActivity) {
 
     @JavascriptInterface
     fun locate() = ui { it.locate() }
+
+    /** Condividi un testo (registro delle attività): mail, Drive, note… */
+    @JavascriptInterface
+    fun shareText(subject: String, text: String) = ui {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, subject)
+            .putExtra(Intent.EXTRA_TEXT, text)
+        try { it.startActivity(Intent.createChooser(send, subject)) } catch (_: ActivityNotFoundException) {}
+    }
 }

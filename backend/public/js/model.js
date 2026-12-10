@@ -65,12 +65,12 @@
   // Cosa cambia quando si segna fatto: un task ricorrente passa alla
   // prossima scadenza (non prima di oggi) e resta da fare.
   function nextAfterDone(t, now = Date.now()) {
-    if (!isRepeat(t.repeat)) return { status: 'done', completed_at: now };
+    if (!isRepeat(t.repeat)) return { status: 'done', completed_at: now, last_done_at: now };
     let due = t.due_date || today();
     const min = today();
     do { due = nextDue(due, t.repeat); } while (due && due < min);
     const next = { ...t, due_date: due };
-    return { due_date: due, status: 'todo', completed_at: null, remind_at: computeRemindAt(next), reminded_at: null };
+    return { due_date: due, status: 'todo', completed_at: null, last_done_at: now, remind_at: computeRemindAt(next), reminded_at: null };
   }
 
   // Sottotask quando si segna fatto il task padre: se si chiude, si chiudono
