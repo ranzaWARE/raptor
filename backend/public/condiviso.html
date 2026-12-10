@@ -115,12 +115,16 @@
       if (op) { open = open === op.dataset.open ? null : op.dataset.open; draw(); }
     } catch (err) { alertBox(err.message); }
   });
+  let sending = false; // un secondo invio aspetta la risposta del primo
   app.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (sending) return;
+    sending = true;
     try {
       if (e.target.id === 'af') { view = await api('/tasks', { body: { title: document.getElementById('at').value } }); draw(); document.getElementById('at').focus(); }
       if (e.target.id === 'cf') { await api(`/tasks/${encodeURIComponent(open)}/comments`, { body: { body: document.getElementById('cb').value } }); document.getElementById('cb').value = ''; loadComments(open); }
     } catch (err) { alertBox(err.message); }
+    sending = false;
   });
   function alertBox(msg) { const p = document.createElement('p'); p.className = 'hint warn'; p.setAttribute('role', 'alert'); p.textContent = msg; app.prepend(p); setTimeout(() => p.remove(), 4000); }
   window.addEventListener('hashchange', () => location.reload());

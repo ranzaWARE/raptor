@@ -11,6 +11,15 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // Form che chiamano il server: un secondo invio (doppio clic, Invio ripetuto)
+  // viene ignorato finché il primo non è tornato.
+  const once = (fn) => async (e) => {
+    e.preventDefault();
+    const f = e.currentTarget;
+    if (f.dataset.busy) return;
+    f.dataset.busy = '1';
+    try { await fn(e); } finally { delete f.dataset.busy; }
+  };
 
   const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
   const MESI_B = MESI.map((m) => m.slice(0, 3));
@@ -2252,11 +2261,11 @@ POST   /tasks/:id/done
 DELETE /tasks/:id
 GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         <button class="btn" data-back="1">Indietro</button></div>`;
-      $('#keyForm', body).addEventListener('submit', async (e) => {
+      $('#keyForm', body).addEventListener('submit', once(async (e) => {
         e.preventDefault();
         const f = e.target;
         try { const r = await S.api('/api/keys', { body: { name: f.name.value.trim(), scope: f.scope.value, days: Number(f.days.value) } }); await draw(r.keys, r.token); $('#keyTok', body)?.select(); } catch (err) { toast(err.message); }
-      });
+      }));
     };
     body.onclick = async (e) => {
       if (e.target.closest('[data-back]')) return openSettings();
@@ -2386,7 +2395,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
             <div class="chips wrap">${Object.entries(HOOK_EV).map(([k, l]) => `<label class="chkRow inline"><input type="checkbox" name="ev" value="${k}" ${k === 'task.created' || k === 'task.done' ? 'checked' : ''}> ${l}</label>`).join('')}</div>
             <button class="btn sm" type="submit">Aggiungi webhook</button><div id="hookOut"></div></form>` : ''}
         <button class="btn" data-back="1">Indietro</button></div>`;
-      $('#hookForm', body)?.addEventListener('submit', async (e) => {
+      $('#hookForm', body)?.addEventListener('submit', once(async (e) => {
         e.preventDefault();
         const f = e.target;
         try {
@@ -2395,8 +2404,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           $('#hookOut', body).innerHTML = `<p class="hint">Segreto per verificare la firma. Copialo ora: non si potrà rivedere.</p><input class="inp" readonly id="hookSecret" value="${esc(r.secret)}">`;
           $('#hookSecret', body).select();
         } catch (err) { toast(err.message); }
-      });
-      $('#linkForm', body)?.addEventListener('submit', async (e) => {
+      }));
+      $('#linkForm', body)?.addEventListener('submit', once(async (e) => {
         e.preventDefault();
         const f = e.target;
         try {
@@ -2405,8 +2414,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           $('#linkOut', body).innerHTML = `<p class="hint">Link creato. Copialo ora: per sicurezza non si potrà rivedere.</p><input class="inp" readonly id="linkUrl" value="${esc(r.url)}"><button type="button" class="btn sm" data-copylink="1">Copia</button>`;
           $('#linkUrl', body).select();
         } catch (err) { toast(err.message); }
-      });
-      $('#shareForm', body)?.addEventListener('submit', async (e) => {
+      }));
+      $('#shareForm', body)?.addEventListener('submit', once(async (e) => {
         e.preventDefault();
         const v = $('#shareUser', body).value, role = $('#shareRole', body).value;
         if (!v) return;
@@ -2415,7 +2424,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           else await S.api(`/api/projects/${enc}/members`, { body: { username: v.slice(2), role } });
           toast('Progetto condiviso'); await draw();
         } catch (err) { toast(err.message); }
-      });
+      }));
     };
     body.onchange = async (e) => {
       const m = e.target.closest('[data-mrole]'), t = e.target.closest('[data-trole]');
@@ -2476,10 +2485,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         <h3 class="setGroup">Calendari</h3>
         <label class="chkRow"><input type="checkbox" data-pref="calShared" ${p.calShared ? 'checked' : ''}> <span><b>Mostra anche quelli degli altri</b><br><small>Nel link .ics e nei calendari collegati (Outlook, Google, CalDAV): i task assegnati a te e gli eventi dei progetti condivisi. Lì restano in sola lettura: si modificano in Raptor.</small></span></label>
         <button class="btn" data-back="1">Indietro</button></div>`;
-      $('#mailForm', body)?.addEventListener('submit', async (e) => {
+      $('#mailForm', body)?.addEventListener('submit', once(async (e) => {
         e.preventDefault();
         try { draw(await S.api('/api/me/email', { body: { email: $('#mailAddr', body).value.trim() } })); toast('Link di conferma inviato'); } catch (err) { toast(err.message); }
-      });
+      }));
     };
     body.onchange = async (e) => {
       const k = e.target.dataset?.pref;
@@ -2510,10 +2519,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           <button class="btn sm" data-team="${t.id}">Apri</button></div>`).join('') || '<p class="hint">Nessun team per ora.</p>'}
         <form class="projRow" id="newTeam"><label class="sr" for="nt">Nuovo team</label><input class="inp" id="nt" placeholder="Nome del nuovo team" maxlength="80" required><button class="btn primary sm" type="submit">Crea</button></form>
         <button class="btn" data-back="1">Indietro</button></div>`;
-      $('#newTeam', body).addEventListener('submit', async (e) => {
+      $('#newTeam', body).addEventListener('submit', once(async (e) => {
         e.preventDefault();
         try { const r = await S.api('/api/teams', { body: { name: $('#nt', body).value } }); openTeam(r.team.id); } catch (err) { toast(err.message); }
-      });
+      }));
     };
     body.onclick = (e) => {
       if (e.target.closest('[data-back]')) return openSettings();
@@ -2550,10 +2559,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           ${users.filter((u) => !inside.has(u.id)).map((u) => `<option value="${esc(u.username)}">${name(u)} (${esc(u.username)})</option>`).join('')}</select>
           <button class="btn primary sm" type="submit">Aggiungi</button></form>` : ''}
         <div class="btns"><button class="btn" data-back="1">Indietro</button>${adm ? '<button class="btn danger" data-tdel="1">Elimina team</button>' : ''}</div></div>`;
-      $('#teamAdd', body)?.addEventListener('submit', async (e) => {
+      $('#teamAdd', body)?.addEventListener('submit', once(async (e) => {
         e.preventDefault();
         try { await S.api(`/api/teams/${id}/members`, { body: { username: $('#tu', body).value } }); await draw(); } catch (err) { toast(err.message); }
-      });
+      }));
       $('#teamEdit', body)?.addEventListener('submit', async (e) => {
         e.preventDefault();
         try { await S.api(`/api/teams/${id}`, { method: 'PUT', body: { name: e.target.name.value, description: e.target.description.value } }); toast('Team salvato'); await draw(); } catch (err) { toast(err.message); }
@@ -2597,10 +2606,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         ${st.senders.map((a) => `<div class="setRow"><div class="txt"><b>${esc(a)}</b></div><button class="btn sm danger" data-unsend="${esc(a)}">Togli</button></div>`).join('') || '<p class="hint">Nessun indirizzo: le mail non verranno accettate.</p>'}
         <form class="projRow" id="mailForm"><label class="sr" for="mailAddr">Indirizzo</label><input class="inp" id="mailAddr" type="email" placeholder="nome@azienda.it" required><button class="btn primary sm" type="submit">Aggiungi</button></form>
       </div>`;
-      $('#mailForm', body).addEventListener('submit', async (e) => {
+      $('#mailForm', body).addEventListener('submit', once(async (e) => {
         e.preventDefault();
         try { await S.api('/api/mail/senders', { body: { address: $('#mailAddr', body).value } }); await draw(); } catch (err) { toast(err.message); }
-      });
+      }));
     };
     body.onclick = async (e) => {
       const u = e.target.closest('[data-unsend]');
@@ -2917,12 +2926,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           <label class="field"><span>Password (almeno 8 caratteri)</span><input class="inp" name="password" type="password" minlength="8" required autocomplete="new-password"></label>
           <label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" name="isAdmin"> Amministratore</label>
           <button class="btn primary" type="submit">Crea utente</button></form></div>`;
-      $('#newUser', body).addEventListener('submit', async (e) => {
+      $('#newUser', body).addEventListener('submit', once(async (e) => {
         e.preventDefault();
         const f = e.target;
         try { await S.api('/api/admin/users', { body: { username: f.username.value, displayName: f.displayName.value, password: f.password.value, isAdmin: f.isAdmin.checked } }); toast('Utente creato'); draw(); } catch (err) { toast(err.message); }
-      });
-      $('#newInvite', body).addEventListener('submit', async (e) => {
+      }));
+      $('#newInvite', body).addEventListener('submit', once(async (e) => {
         e.preventDefault();
         const f = e.target;
         try {
@@ -2931,7 +2940,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           $('#inviteOut', body).innerHTML = `<p class="hint">${r.sent ? 'Mail inviata. ' : r.error ? `Mail non partita (${esc(r.error)}). ` : ''}Link dell'invito:</p><input class="inp" readonly value="${esc(r.url)}" id="invUrl"><button type="button" class="btn sm" data-copyinv="1">Copia</button>`;
           $('#invUrl', body).select();
         } catch (err) { toast(err.message); }
-      });
+      }));
     };
     body.onclick = async (e) => {
       const pw = e.target.closest('[data-pw]');
@@ -3219,9 +3228,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     ta.selectionStart = ta.selectionEnd = at.from + ins.length;
     ta.focus(); paintMention();
   });
+  let sendingComment = false;
   async function sendComment() {
     const body = $('#fComment').value.trim();
-    if (!body || !editing) return;
+    if (!body || !editing || sendingComment) return;
+    sendingComment = true;
     try {
       await S.sync();
       await S.api(`/api/tasks/${encodeURIComponent(editing.id)}/comments`, { body: { body } });
@@ -3229,6 +3240,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       paintMention();
       paintTalk();
     } catch (err) { toast(err.message); }
+    sendingComment = false;
   }
   $('#fCommentSend').addEventListener('click', sendComment);
   $('#fComment').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendComment(); } });
@@ -3360,11 +3372,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       } catch (err) { out(err.message); }
       e.target.value = '';
     });
-    $('#impApi', body)?.addEventListener('submit', async (e) => {
+    $('#impApi', body)?.addEventListener('submit', once(async (e) => {
       e.preventDefault();
       out('Leggo i task da Todoist…');
       try { done(applyImport(RaptorImport.fromApi(await S.api('/api/import/todoist', { body: { token: $('#impTok', body).value } })))); } catch (err) { out(err.message); }
-    });
+    }));
     if (!side.open) side.showModal();
   }
 
