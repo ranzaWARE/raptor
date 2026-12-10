@@ -106,8 +106,15 @@
     { kind: 'priority', re: new RegExp('(?<![^\\s])(?:!([123])|[pP]([123]))(?![^\\s])', 'gu'), get: (m) => ({ priority: Number(m[1] || m[2]) }) },
     { kind: 'priority', re: rx('(?:con\\s+)?priorit[aà]\\s+(alta|media|bassa)|urgente'), get: (m) => ({ priority: m[1] ? { alta: 1, media: 2, bassa: 3 }[fold(m[1])] : 1 }) },
 
+    // ── Assegnato a: «@luca», «@io» (non le email: «mario@ditta.it» resta testo) ──
+    { kind: 'assign', re: /(?<![\p{L}\p{N}_.@-])@([\p{L}\p{N}_\-.]*[\p{L}\p{N}])/gu, get: (m) => ({ who: m[1] }) },
+
+    // ── Etichette: «*urgente» (come Vikunja), più d'una ──
+    { kind: 'label', re: /(?<![\p{L}\p{N}_*])\*([\p{L}\p{N}][\p{L}\p{N}_\-]{0,39})(?![\p{L}\p{N}_\-*])/gu, get: (m) => ({ label: m[1] }) },
+
     // ── Progetto ──
-    { kind: 'project', re: /(?<![\p{L}\p{N}])#([\p{L}\p{N}_\-.]*[\p{L}\p{N}])/gu, get: (m) => ({ project: m[1] }) },
+    // «#madre#figlio»: sottoprogetto (anche più livelli).
+    { kind: 'project', re: /(?<![\p{L}\p{N}])#([\p{L}\p{N}_\-.]*[\p{L}\p{N}](?:#[\p{L}\p{N}_\-.]*[\p{L}\p{N}])*)/gu, get: (m) => ({ project: m[1] }) },
 
     // ── Date ──
     { kind: 'date', re: rx(`${CONN}(oggi|dopodomani|dopo\\s+domani|domani)(?:${PARTE}|\\s+(\\d{1,2})(?:[:.](\\d{2}))?(?![\\d/.:\\-]|\\s*${UNITA}(?![${W}])))?`), get: (m) => {
@@ -177,6 +184,35 @@
     return out;
   }
 
+  // Persona da «@nome»: nome utente, nome completo senza spazi o solo il nome.
+  function findPerson(key, people, me) {
+    const k = fold(key).replace(/\s+/g, '');
+    if ((k === 'io' || k === 'me') && me) return people.find((p) => p.id === me) || null;
+    const full = (p) => fold(p.name).replace(/\s+/g, '');
+    const firstName = (p) => fold(p.name).split(/\s+/)[0];
+    const hits = (f) => people.filter((p) => f(p));
+    for (const f of [(p) => fold(p.username || '') === k, (p) => full(p) === k, (p) => firstName(p) === k, (p) => k.length >= 3 && full(p).startsWith(k)]) {
+      const h = hits(f);
+      if (h.length === 1) return h[0];
+      if (h.length > 1) return null; // ambiguo: resta nel titolo
+    }
+    return null;
+  }
+  // Percorso «madre#figlio»: il primo nome fra tutti i progetti (prima quelli
+  // senza madre), gli altri fra i figli del precedente. found: il progetto
+  // intero, o la parte che esiste (parent) e i nomi che mancano (missing).
+  function resolvePath(path, projects) {
+    const names = String(path).split('#').filter(Boolean);
+    if (names.length === 1) { const p = findProject(names[0], projects); return p ? { found: p, missing: [] } : { found: null, parent: null, missing: names }; }
+    let cur = findProject(names[0], projects.filter((p) => !p.parent_id)) || findProject(names[0], projects);
+    if (!cur) return { found: null, parent: null, missing: names };
+    for (let i = 1; i < names.length; i++) {
+      const next = findProject(names[i], projects.filter((p) => p.parent_id === cur.id));
+      if (!next) return { found: null, parent: cur, missing: names.slice(i) };
+      cur = next;
+    }
+    return { found: cur, missing: [] };
+  }
   function findProject(name, projects) {
     const key = fold(name).replace(/[_\-.]+/g, ' ').trim();
     const norm = (p) => fold(p.name).trim();
@@ -198,6 +234,8 @@
   function parse(text, opts = {}) {
     const now = opts.now ? new Date(opts.now) : new Date();
     const projects = opts.projects || [];
+    const people = opts.people || [];
+    const assigned = [];
     const ignore = new Map();
     for (const s of opts.ignore || []) { const k = fold(s.trim()); ignore.set(k, (ignore.get(k) || 0) + 1); }
     const shield = quoted(text);
@@ -251,6 +289,7 @@
     found.sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start) || a.order - b.order);
     const skipped = new Set();
     const taken = [];
+    const labels = [];
     const first = {};
     for (const f of found) {
       if (taken.some((t) => f.start < t.end && f.end > t.start)) continue;
@@ -260,13 +299,27 @@
       if (ignore.get(key)) { ignore.set(key, ignore.get(key) - 1); skipped.add(span); continue; }
       // Un'«ogni lunedì» conta come ripetizione e data: niente seconda data.
       const k = f.kind;
+      if (k === 'assign') {
+        const who = findPerson(f.v.who, people, opts.me);
+        if (!who || assigned.some((a) => a.p.id === who.id)) continue;
+        assigned.push({ f, p: who });
+        taken.push(f);
+        continue;
+      }
+      if (k === 'label') {
+        const key = fold(f.v.label);
+        if (labels.some((l) => fold(l.name) === key)) continue;
+        labels.push({ f, name: (opts.labels || []).find((x) => fold(x) === key) || f.v.label });
+        taken.push(f);
+        continue;
+      }
       if (first[k]) continue;
-      if (k === 'project' && !findProject(f.v.project, projects) && !opts.newProjects) continue;
+      if (k === 'project' && !resolvePath(f.v.project, projects).found && !opts.newProjects) continue;
       first[k] = f;
       taken.push(f);
     }
 
-    const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, repeat: 'none', priority: 0, place: null, remind: 'none', remind_offset: 0, tokens: [] };
+    const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, project_parent_id: null, project_missing: [], repeat: 'none', priority: 0, place: null, remind: 'none', remind_offset: 0, assignees: assigned.map((a) => a.p.id), labels: labels.map((l) => l.name), tokens: [] };
     let date = null; let time = null; let part = null;
     const D = first.date?.v;
     if (D) {
@@ -336,9 +389,15 @@
     }
 
     if (first.project) {
-      const p = findProject(first.project.v.project, projects);
-      if (p) { out.project_id = p.id; out.project_name = p.name; }
-      else out.project_name = first.project.v.project.replace(/[_]+/g, ' ');
+      const r = resolvePath(first.project.v.project, projects);
+      const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
+      if (r.found) { out.project_id = r.found.id; out.project_name = r.found.name; }
+      else {
+        out.project_missing = r.missing.map((x) => cap(x.replace(/[_]+/g, ' ')));
+        out.project_parent_id = r.parent ? r.parent.id : null;
+        out.project_parent_name = r.parent ? r.parent.name : null;
+        out.project_name = r.missing[r.missing.length - 1].replace(/[_]+/g, ' ');
+      }
     }
 
     if (date) out.due_date = ymd(date);
@@ -359,7 +418,11 @@
       remind: () => (out.remind === 'alarm' ? 'Sveglia' : 'Notifica') + ' ' + OFFSET_LABEL(out.remind_offset),
       part: () => label.time(),
       offset: () => (first.remind ? OFFSET_LABEL(out.remind_offset) : 'Notifica ' + OFFSET_LABEL(out.remind_offset)),
-      project: () => (out.project_id ? out.project_name : `Nuovo progetto «${out.project_name.charAt(0).toUpperCase() + out.project_name.slice(1)}»`),
+      project: () => {
+        if (out.project_id) { const chain = []; let p = projects.find((x) => x.id === out.project_id); while (p && chain.length < 6) { chain.unshift(p.name); p = projects.find((x) => x.id === p.parent_id); } return chain.join(' › '); }
+        const where = out.project_parent_name ? ` in «${out.project_parent_name}»` : '';
+        return out.project_missing.length > 1 ? `Nuovi progetti «${out.project_missing.join(' › ')}»${where}` : `Nuovo progetto «${out.project_missing[0]}»${where}`;
+      },
     };
     // Già passata: la chip si colora come i task scaduti.
     const due = date && new Date(date.getFullYear(), date.getMonth(), date.getDate(), ...(time || [23, 59]));
@@ -371,6 +434,8 @@
       if (past && (k === 'date' || k === 'time' || k === 'part')) tok.past = true;
       out.tokens.push(tok);
     }
+    for (const a of assigned) out.tokens.push({ kind: 'assign', start: a.f.start, end: a.f.end, text: text.slice(a.f.start, a.f.end), label: 'Assegnato a ' + (a.p.id === opts.me ? 'me' : a.p.name), id: a.p.id });
+    for (const l of labels) out.tokens.push({ kind: 'label', start: l.f.start, end: l.f.end, text: text.slice(l.f.start, l.f.end), label: 'Etichetta ' + l.name });
     out.tokens.sort((a, b) => a.start - b.start);
 
     // Titolo: il testo senza i pezzi riconosciuti, ripulito.
@@ -390,5 +455,5 @@
     return out;
   }
 
-  return { parse, OFFSET_LABEL, PARTE_ORA };
+  return { parse, findPerson, OFFSET_LABEL, PARTE_ORA };
 });

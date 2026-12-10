@@ -1,0 +1,124 @@
+// Modelli di progetto: colonne del Kanban, task con sottotask, etichette e
+// date relative al giorno di partenza. Alcuni pronti, gli altri si salvano da
+// un progetto esistente (sul server, per sé o per tutti).
+// Condiviso da app e server: il server pulisce i modelli con clean().
+(function (root, factory) {
+  const m = factory(root.RaptorBoard || (typeof require === 'function' ? require('./board.js') : null));
+  if (typeof module === 'object' && module.exports) module.exports = m;
+  else root.RaptorTemplates = m;
+})(typeof self !== 'undefined' ? self : this, function (B) {
+  const MAX_TASKS = 300;
+  const str = (v, n) => String(v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ').trim().slice(0, n);
+  const ymdOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+  const color = (c) => (/^#[0-9a-f]{6}$/i.test(c || '') ? c : '#2f6f9f');
+
+  // Un modello valido o null. tasks: { title, notes, day (giorni dalla
+  // partenza, o null), time, priority, labels, col, subs: [titoli] }.
+  function clean(t) {
+    if (typeof t === 'string') { try { t = JSON.parse(t); } catch { return null; } }
+    if (!t || typeof t !== 'object') return null;
+    const name = str(t.name, 80);
+    if (!name) return null;
+    const tasks = (Array.isArray(t.tasks) ? t.tasks : []).slice(0, MAX_TASKS).map((x) => {
+      if (!x || typeof x !== 'object') return null;
+      const title = str(x.title, 500);
+      if (!title) return null;
+      const day = Number.isInteger(x.day) && Math.abs(x.day) <= 3650 ? x.day : null;
+      const labels = (Array.isArray(x.labels) ? x.labels : []).map((l) => str(l, 40)).filter(Boolean).slice(0, 20);
+      return { title, notes: str(x.notes, 5000), day, time: day !== null && /^([01]\d|2[0-3]):[0-5]\d$/.test(x.time || '') ? x.time : null,
+        priority: [0, 1, 2, 3].includes(x.priority) ? x.priority : 0, labels, col: typeof x.col === 'string' && /^[a-z0-9]{1,16}$/i.test(x.col) ? x.col : null,
+        subs: (Array.isArray(x.subs) ? x.subs : []).map((s) => str(s, 500)).filter(Boolean).slice(0, 50) };
+    }).filter(Boolean);
+    const board = B ? B.clean(t.board) : null;
+    // Le regole «assegna a» valgono per le persone di un progetto: nel modello no.
+    if (board) for (const c of board.cols) delete c.rules.assign;
+    return { name, description: str(t.description, 300), color: color(t.color), board, tasks };
+  }
+
+  // Dal progetto al modello: i task aperti (con i sottotask), le date come
+  // giorni dalla prima data del progetto (o da oggi se non ce ne sono).
+  function fromProject(project, tasks, today, name) {
+    const top = tasks.filter((t) => !t.parent_id && t.status !== 'done' && !t.deleted);
+    const dates = top.map((t) => t.due_date).filter(ymdOk).sort();
+    const start = dates[0] || today;
+    const utc = (d) => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)));
+    const diff = (a, b) => Math.round((utc(b) - utc(a)) / 86400000);
+    return clean({
+      name: name || project.name, color: project.color, board: project.board,
+      tasks: top.sort((a, b) => (a.due_date || '9').localeCompare(b.due_date || '9') || (a.position || 0) - (b.position || 0)).map((t) => ({
+        title: t.title, notes: t.notes, day: ymdOk(t.due_date) ? diff(start, t.due_date) : null, time: t.due_time, priority: t.priority,
+        labels: t.labels, col: t.col, subs: tasks.filter((k) => k.parent_id === t.id && !k.deleted).sort((a, b) => (a.position || 0) - (b.position || 0)).map((k) => k.title),
+      })),
+    });
+  }
+
+  // Dal modello alle righe da salvare: il progetto e i task (sottotask con parent_id).
+  function instantiate(tpl, { name, start, uuid, parentId = null }) {
+    const t = clean(tpl);
+    if (!t) return null;
+    const add = (d, n) => { const [y, m, g] = d.split('-').map(Number); const x = new Date(Date.UTC(y, m - 1, g + n)); return x.toISOString().slice(0, 10); };
+    const project = { id: uuid(), name: str(name, 120) || t.name, color: t.color, parent_id: parentId, board: t.board };
+    const rows = [];
+    let pos = Date.now();
+    for (const x of t.tasks) {
+      const col = t.board && x.col ? t.board.cols.find((c) => c.id === x.col) : null;
+      const task = { id: uuid(), project_id: project.id, title: x.title, notes: x.notes, due_date: x.day === null ? null : add(start, x.day), due_time: x.day === null ? null : x.time,
+        priority: x.priority, labels: x.labels, col: col ? col.id : null, status: col ? col.status === 'done' ? 'todo' : col.status : 'todo', position: pos++ };
+      rows.push(task);
+      for (const s of x.subs) rows.push({ id: uuid(), project_id: project.id, parent_id: task.id, title: s, status: 'todo', position: pos++ });
+    }
+    return { project, tasks: rows };
+  }
+
+  const col = (id, name, status) => ({ id, name, status, limit: 0, pull: '', rules: {} });
+  const BUILTIN = [
+    { id: 'evento', name: 'Organizzare un evento', description: 'Data, luogo, invitati, fornitori e ringraziamenti.', color: '#b35c9e',
+      tasks: [
+        { title: 'Scegliere data e luogo', day: 0, priority: 1, subs: ['Tre date possibili', 'Sopralluogo', 'Conferma e acconto'] },
+        { title: 'Lista degli invitati', day: 2 },
+        { title: 'Mandare gli inviti', day: 7, subs: ['Testo dell\'invito', 'Invio', 'Raccogliere le conferme'] },
+        { title: 'Catering e allestimento', day: 10, labels: ['fornitori'] },
+        { title: 'Promemoria agli invitati', day: 25 },
+        { title: 'Giorno dell\'evento', day: 30, priority: 1 },
+        { title: 'Ringraziamenti e foto', day: 32 },
+      ] },
+    { id: 'trasloco', name: 'Trasloco', description: 'Dai preventivi alle utenze della casa nuova.', color: '#c77d2e',
+      tasks: [
+        { title: 'Preventivi per il trasloco', day: 0, subs: ['Chiedere tre preventivi', 'Scegliere e confermare'] },
+        { title: 'Disdire o trasferire le utenze', day: 7, labels: ['burocrazia'], subs: ['Luce', 'Gas', 'Acqua', 'Internet'] },
+        { title: 'Scatoloni e imballaggio', day: 14, subs: ['Comprare scatoloni', 'Una stanza al giorno', 'Etichettare'] },
+        { title: 'Cambio di residenza', day: 21, labels: ['burocrazia'] },
+        { title: 'Giorno del trasloco', day: 28, priority: 1 },
+        { title: 'Aggiornare l\'indirizzo ovunque', day: 30, labels: ['burocrazia'] },
+      ] },
+    { id: 'sprint', name: 'Sprint di sviluppo', description: 'Due settimane: pianificazione, lavoro, revisione e retrospettiva.', color: '#2f6f9f',
+      board: { cols: [col('todo', 'Da fare', 'todo'), col('doing', 'In corso', 'doing'), col('rev', 'Revisione', 'doing'), col('done', 'Fatto', 'done')] },
+      tasks: [
+        { title: 'Pianificazione dello sprint', day: 0, time: '10:00', priority: 1, subs: ['Rivedere il backlog', 'Stimare', 'Obiettivo dello sprint'] },
+        { title: 'Aggiornare la documentazione', day: 9, labels: ['docs'] },
+        { title: 'Demo', day: 13, time: '15:00' },
+        { title: 'Retrospettiva', day: 13, time: '16:00', subs: ['Cosa è andato bene', 'Cosa migliorare', 'Un\'azione concreta'] },
+      ] },
+    { id: 'inserimento', name: 'Inserimento di una persona', description: 'Accessi, postazione, presentazioni e il punto dopo un mese.', color: '#3f8f6b',
+      tasks: [
+        { title: 'Account e accessi', day: -3, priority: 1, subs: ['Email', 'Accesso alle cartelle condivise', 'Raptor'] },
+        { title: 'Preparare la postazione', day: -1 },
+        { title: 'Primo giorno: presentazioni', day: 0, time: '09:00' },
+        { title: 'Formazione sugli strumenti', day: 2 },
+        { title: 'Punto dopo una settimana', day: 7 },
+        { title: 'Punto dopo un mese', day: 30 },
+      ] },
+    { id: 'lancio', name: 'Lancio di un prodotto', description: 'Preparazione, comunicazione, giorno del lancio e verifica.', color: '#d64545',
+      board: { cols: [col('idea', 'Idee', 'todo'), col('todo', 'Da fare', 'todo'), col('doing', 'In corso', 'doing'), col('done', 'Fatto', 'done')] },
+      tasks: [
+        { title: 'Obiettivi e pubblico', day: 0, priority: 1 },
+        { title: 'Pagina del prodotto', day: 7, labels: ['comunicazione'] },
+        { title: 'Materiale per la stampa e i social', day: 14, labels: ['comunicazione'], subs: ['Testi', 'Immagini', 'Calendario dei post'] },
+        { title: 'Prova generale', day: 20 },
+        { title: 'Giorno del lancio', day: 21, priority: 1 },
+        { title: 'Numeri dopo una settimana', day: 28 },
+      ] },
+  ];
+
+  return { clean, fromProject, instantiate, BUILTIN, MAX_TASKS };
+});
