@@ -2498,6 +2498,30 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     await draw();
   }
 
+  // Profilo: nome visualizzato, nome e cognome. L'email si cambia da
+  // «Notifiche via email» (serve la conferma), lo username lo cambia l'admin.
+  async function openProfile() {
+    const body = $('#sideBody');
+    body.onchange = null; body.oninput = null; body.onclick = null;
+    const u = ui.user;
+    body.innerHTML = head('Profilo') + `<form class="setList" id="profForm">
+      <div class="grid2"><label class="field"><span>Nome</span><input class="inp" name="firstName" maxlength="100" autocomplete="given-name" value="${esc(u.firstName || '')}"></label>
+      <label class="field"><span>Cognome</span><input class="inp" name="lastName" maxlength="100" autocomplete="family-name" value="${esc(u.lastName || '')}"></label></div>
+      <label class="field"><span>Nome visualizzato</span><input class="inp" name="displayName" maxlength="100" autocomplete="nickname" value="${esc(u.displayName || '')}" placeholder="Vuoto: Nome Cognome"></label>
+      <p class="hint">Utente <b>${esc(u.username)}</b>${u.email ? ` · ${esc(u.email)}` : ''}. Lo username lo cambia l'amministratore, l'email si imposta da Notifiche via email.</p>
+      <button class="btn primary" type="submit">Salva</button></form>`;
+    $('#profForm', body).addEventListener('submit', once(async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      try {
+        const r = await S.api('/api/me/profile', { method: 'PUT', body: { firstName: f.firstName.value, lastName: f.lastName.value, displayName: f.displayName.value } });
+        ui.user = r.user; toast('Profilo salvato'); openSettings();
+      } catch (err) { toast(err.message); }
+    }));
+    const side = $('#sideSheet');
+    if (side && !side.open) side.showModal();
+  }
+
   // Team (come Vikunja): chiunque ne crea uno e ne è admin; gli admin del
   // team aggiungono persone. Un progetto condiviso col team lo vedono tutti
   // i membri, anche quelli che entrano dopo.
@@ -2673,7 +2697,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (srv) {
         const st = S.status();
         html += `<div class="setRow"><div class="txt"><b>Server collegato</b><small>${esc(srv.url)}${srv.user ? ' · ' + esc(srv.user) : ''}</small><small>${st.error ? 'Errore: ' + esc(st.error) : st.lastSync ? 'Ultima sincronizzazione ' + new Date(st.lastSync).toLocaleString('it-IT') : 'Mai sincronizzato'}</small></div>
-          <div class="btns"><button class="btn sm" data-s="syncNow">Sincronizza ora</button><button class="btn sm danger" data-s="unlink">Scollega</button></div></div>`;
+          <div class="btns">${ui.user ? '<button class="btn sm" data-s="profile">Profilo</button>' : ''}<button class="btn sm" data-s="syncNow">Sincronizza ora</button><button class="btn sm danger" data-s="unlink">Scollega</button></div></div>`;
       } else {
         html += `<div class="setRow"><div class="txt"><b>Server (facoltativo)</b><small>Senza server i task restano solo su questo telefono. Collegalo per averli anche nel browser e sugli altri dispositivi.</small></div></div>
           <form class="setList" id="linkForm">
@@ -2686,7 +2710,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           </form>`;
       }
     } else if (ui.user) {
-      html += `<div class="setRow"><div class="txt"><b>${esc(ui.user.displayName)}</b><small>${esc(ui.user.username)} · ${ui.user.source === 'oidc' ? 'SSO' : 'account locale'}</small></div><button class="btn sm" data-s="logout">Esci</button></div>`;
+      html += `<div class="setRow"><div class="txt"><b>${esc(ui.user.displayName)}</b><small>${esc(ui.user.username)} · ${ui.user.source === 'oidc' ? 'SSO' : 'account locale'}</small></div><div class="btns"><button class="btn sm" data-s="profile">Profilo</button><button class="btn sm" data-s="logout">Esci</button></div></div>`;
     }
 
     html += grp('Calendario e sveglie');
@@ -2821,6 +2845,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         if (s === 'users') openUsers();
         if (s === 'teams') openTeams();
         if (s === 'notifyMail') openNotifyMail();
+        if (s === 'profile') openProfile();
       } catch (err) { toast(err.message); }
     };
   }
@@ -2914,11 +2939,36 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
 
   async function openUsers() {
     const body = $('#sideBody');
+    let users = [];
+    // Modifica di un utente: si apre al posto dell'elenco, Annulla ci torna.
+    const editUser = (u) => {
+      if (!u) return;
+      const sso = u.source !== 'local';
+      body.innerHTML = head('Modifica utente') + `<form class="setList" id="editUser">
+        <label class="field"><span>Utente (per l'accesso)</span><input class="inp" name="username" required value="${esc(u.username)}" ${sso ? 'readonly' : ''}></label>
+        ${sso ? '<p class="hint">Account SSO: lo username lo decide il provider.</p>' : ''}
+        <div class="grid2"><label class="field"><span>Nome</span><input class="inp" name="firstName" maxlength="100" value="${esc(u.first_name || '')}"></label>
+        <label class="field"><span>Cognome</span><input class="inp" name="lastName" maxlength="100" value="${esc(u.last_name || '')}"></label></div>
+        <label class="field"><span>Nome visualizzato</span><input class="inp" name="displayName" maxlength="100" value="${esc(u.display_name || '')}" placeholder="Vuoto: Nome Cognome"></label>
+        <label class="field"><span>Email</span><input class="inp" name="email" type="email" maxlength="200" autocomplete="off" value="${esc(u.email || '')}"></label>
+        <p class="hint">L'email inserita qui vale già come confermata.${u.email_pending ? ` In attesa di conferma: ${esc(u.email_pending)}.` : ''}</p>
+        <div class="btns"><button class="btn primary" type="submit">Salva</button><button class="btn" type="button" data-ueback="1">Annulla</button></div></form>`;
+      $('#editUser', body).addEventListener('submit', once(async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        try {
+          const r = await S.api(`/api/admin/users/${u.id}`, { method: 'PUT', body: { username: f.username.value.trim(), firstName: f.firstName.value, lastName: f.lastName.value, displayName: f.displayName.value, email: f.email.value.trim() } });
+          if (u.id === ui.user.id) ui.user = r.user;
+          toast('Utente aggiornato'); draw();
+        } catch (err) { toast(err.message); }
+      }));
+    };
     const draw = async () => {
-      const [{ users }, inv] = await Promise.all([S.api('/api/admin/users'), S.api('/api/admin/invites')]);
+      const [lu, inv] = await Promise.all([S.api('/api/admin/users'), S.api('/api/admin/invites')]);
+      users = lu.users;
       body.innerHTML = head('Utenti') + `<div class="setList">
-        ${users.map((u) => `<div class="setRow"><div class="txt"><b>${esc(u.display_name || u.username)}${u.is_admin ? ' · admin' : ''}</b><small>${esc(u.username)} · ${u.source === 'oidc' ? 'SSO' : 'locale'}${u.is_active ? '' : ' · disattivato'}</small></div>
-          <div class="btns">${u.source === 'local' ? `<button class="btn sm" data-pw="${u.id}">Password</button>` : ''}${u.id !== ui.user.id ? `<button class="btn sm" data-active="${u.id}" data-on="${u.is_active ? 0 : 1}">${u.is_active ? 'Disattiva' : 'Riattiva'}</button><button class="btn sm danger" data-udel="${u.id}" data-name="${esc(u.display_name || u.username)}">Elimina</button>` : ''}</div></div>`).join('')}
+        ${users.map((u) => `<div class="setRow"><div class="txt"><b>${esc(u.display_name || u.username)}${u.is_admin ? ' · admin' : ''}</b><small>${esc(u.username)}${u.first_name || u.last_name ? ' · ' + esc([u.first_name, u.last_name].filter(Boolean).join(' ')) : ''}${u.email ? ' · ' + esc(u.email) : ''} · ${u.source === 'oidc' ? 'SSO' : 'locale'}${u.is_active ? '' : ' · disattivato'}</small></div>
+          <div class="btns"><button class="btn sm" data-uedit="${u.id}">Modifica</button>${u.source === 'local' ? `<button class="btn sm" data-pw="${u.id}">Password</button>` : ''}${u.id !== ui.user.id ? `<button class="btn sm" data-active="${u.id}" data-on="${u.is_active ? 0 : 1}">${u.is_active ? 'Disattiva' : 'Riattiva'}</button><button class="btn sm danger" data-udel="${u.id}" data-name="${esc(u.display_name || u.username)}">Elimina</button>` : ''}</div></div>`).join('')}
         <form class="setList" id="newInvite"><b>Invita</b>
           <p class="hint">Un link valido 7 giorni: la persona sceglie nome utente e password. ${inv.smtp ? "Con l'indirizzo la mail parte da sola." : 'Copia il link e mandalo tu (per la mail automatica compila SMTP_HOST e SMTP_FROM nel file .env).'}</p>
           <label class="field"><span>Email (facoltativa)</span><input class="inp" name="email" type="email" maxlength="200" autocomplete="off"></label>
@@ -2926,14 +2976,16 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           <button class="btn primary" type="submit">Crea invito</button><div id="inviteOut"></div></form>
         ${inv.invites.length ? `<b>Inviti in attesa</b>${inv.invites.map((i) => `<div class="setRow"><div class="txt"><b>${esc(i.email || 'Senza email')}${i.is_admin ? ' · admin' : ''}</b><small>Scade ${esc(relDate(M.ymd(new Date(i.expires_at))).toLowerCase())}</small></div><button class="btn sm danger" data-invdel="${esc(i.id)}">Revoca</button></div>`).join('')}` : ''}
         <form class="setList" id="newUser"><b>Nuovo utente</b>
-          <div class="grid2"><label class="field"><span>Utente</span><input class="inp" name="username" required></label><label class="field"><span>Nome</span><input class="inp" name="displayName"></label></div>
+          <div class="grid2"><label class="field"><span>Utente</span><input class="inp" name="username" required></label><label class="field"><span>Nome visualizzato</span><input class="inp" name="displayName" placeholder="Vuoto: Nome Cognome"></label></div>
+          <div class="grid2"><label class="field"><span>Nome</span><input class="inp" name="firstName" maxlength="100"></label><label class="field"><span>Cognome</span><input class="inp" name="lastName" maxlength="100"></label></div>
+          <label class="field"><span>Email (facoltativa)</span><input class="inp" name="email" type="email" maxlength="200" autocomplete="off"></label>
           <label class="field"><span>Password (almeno 8 caratteri)</span><input class="inp" name="password" type="password" minlength="8" required autocomplete="new-password"></label>
           <label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" name="isAdmin"> Amministratore</label>
           <button class="btn primary" type="submit">Crea utente</button></form></div>`;
       $('#newUser', body).addEventListener('submit', once(async (e) => {
         e.preventDefault();
         const f = e.target;
-        try { await S.api('/api/admin/users', { body: { username: f.username.value, displayName: f.displayName.value, password: f.password.value, isAdmin: f.isAdmin.checked } }); toast('Utente creato'); draw(); } catch (err) { toast(err.message); }
+        try { await S.api('/api/admin/users', { body: { username: f.username.value, displayName: f.displayName.value, firstName: f.firstName.value, lastName: f.lastName.value, email: f.email.value.trim(), password: f.password.value, isAdmin: f.isAdmin.checked } }); toast('Utente creato'); draw(); } catch (err) { toast(err.message); }
       }));
       $('#newInvite', body).addEventListener('submit', once(async (e) => {
         e.preventDefault();
@@ -2951,7 +3003,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const ac = e.target.closest('[data-active]');
       const del = e.target.closest('[data-udel]');
       const inv = e.target.closest('[data-invdel]');
+      const ed = e.target.closest('[data-uedit]');
       try {
+        if (ed) editUser(users.find((x) => x.id === Number(ed.dataset.uedit)));
+        if (e.target.closest('[data-ueback]')) draw();
         if (e.target.closest('[data-copyinv]')) { await navigator.clipboard.writeText($('#invUrl', body).value); toast('Link copiato'); }
         if (pw) { const p = prompt('Nuova password (almeno 8 caratteri)'); if (p) { await S.api(`/api/admin/users/${pw.dataset.pw}/password`, { body: { password: p } }); toast('Password cambiata'); } }
         if (ac) { await S.api(`/api/admin/users/${ac.dataset.active}/active`, { body: { active: ac.dataset.on === '1' } }); draw(); }
@@ -4505,6 +4560,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       }
       if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(refreshPush).then(render).catch(() => {});
     }
+    // Nell'app: chi sono sul server collegato (per il saluto col nome e il
+    // profilo). Senza rete resta lo username salvato al collegamento.
+    if (S.isApp && S.hasServer()) S.api('/api/me').then(({ user }) => { if (user) ui.user = user; }).catch(() => {});
     const em = new URLSearchParams(location.search).get('email');
     if (em) {
       history.replaceState(null, '', location.pathname);

@@ -331,6 +331,10 @@ const MIGRATIONS = [
    CREATE INDEX IF NOT EXISTS events_project_rev ON events(project_id, rev) WHERE project_id IS NOT NULL;
    DROP INDEX IF EXISTS events_project;
    CREATE INDEX IF NOT EXISTS projects_parent ON projects(parent_id) WHERE parent_id IS NOT NULL;`,
+  // 2: dati anagrafici. Nome e cognome a parte dal nome visualizzato, che
+  // resta quello mostrato nell'app (se vuoto: «Nome Cognome», poi lo username).
+  `ALTER TABLE users ADD COLUMN first_name TEXT;
+   ALTER TABLE users ADD COLUMN last_name TEXT;`,
 ];
 function migrate() {
   const from = db.pragma('user_version', { simple: true });
@@ -369,14 +373,58 @@ function checkPassword(pw, stored) {
 const countUsers = () => db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
 const getUser = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
 const getUserByUsername = (u) => db.prepare('SELECT * FROM users WHERE username = ?').get(String(u || ''));
-const listUsers = () => db.prepare('SELECT id, username, display_name, source, is_admin, is_active, created_at, last_login FROM users ORDER BY username').all();
+const listUsers = () => db.prepare('SELECT id, username, display_name, first_name, last_name, email, email_pending, source, is_admin, is_active, created_at, last_login FROM users ORDER BY username').all();
 
-function createUser({ username, password = null, displayName = null, source = 'local', isAdmin = 0 }) {
+// Modifica dei dati di un utente. Dal profilo: nome visualizzato, nome,
+// cognome. Dall'amministrazione anche username (solo account locali: per SSO
+// lo username è la chiave con cui il provider lo ritrova) ed email, che
+// l'admin imposta già confermata.
+const USERNAME_RE = /^[\w.@-]{2,64}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function updateUser(id, patch, { admin = false } = {}) {
+  const u = getUser(id);
+  if (!u) throw new Error('Utente non trovato');
+  const set = {};
+  const name = (v, label) => {
+    const t = str(v, 100).replace(/\s+/g, ' ').trim();
+    if (/[<>]/.test(t)) throw new Error(`${label}: caratteri non ammessi`);
+    return t || null;
+  };
+  if ('firstName' in patch) set.first_name = name(patch.firstName, 'Nome');
+  if ('lastName' in patch) set.last_name = name(patch.lastName, 'Cognome');
+  if ('displayName' in patch) set.display_name = name(patch.displayName, 'Nome visualizzato');
+  const first = 'first_name' in set ? set.first_name : u.first_name;
+  const last = 'last_name' in set ? set.last_name : u.last_name;
+  if ('display_name' in set && !set.display_name) set.display_name = [first, last].filter(Boolean).join(' ') || null;
+  if (admin && 'username' in patch) {
+    const un = String(patch.username || '').trim();
+    if (un !== u.username) {
+      if (u.source !== 'local') throw new Error("Lo username di un account SSO lo decide il provider");
+      if (!USERNAME_RE.test(un)) throw new Error('Nome utente non valido (2-64 caratteri: lettere, numeri, . _ - @)');
+      const other = getUserByUsername(un);
+      if (other && other.id !== u.id) throw new Error('Nome utente già usato');
+      set.username = un;
+      // Il nome visualizzato era lo username di default: segue quello nuovo.
+      if (u.display_name === u.username && (!('display_name' in set) || set.display_name === u.username)) set.display_name = [first, last].filter(Boolean).join(' ') || un;
+    }
+  }
+  if (admin && 'email' in patch) {
+    const em = str(patch.email, 200).trim().toLowerCase();
+    if (em && !EMAIL_RE.test(em)) throw new Error('Indirizzo email non valido');
+    if ((em || null) !== u.email) Object.assign(set, { email: em || null, email_pending: null, email_token: null, email_token_exp: null });
+  }
+  const keys = Object.keys(set);
+  if (keys.length) db.prepare(`UPDATE users SET ${keys.map((k) => `${k} = @${k}`).join(', ')} WHERE id = @id`).run({ ...set, id });
+  return getUser(id);
+}
+
+function createUser({ username, password = null, displayName = null, firstName = null, lastName = null, source = 'local', isAdmin = 0 }) {
   username = String(username || '').trim();
   if (!/^[\w.@-]{2,64}$/.test(username)) throw new Error('Nome utente non valido (2-64 caratteri: lettere, numeri, . _ - @)');
   if (source === 'local' && (!password || String(password).length < 8)) throw new Error('La password deve avere almeno 8 caratteri');
   const info = db.prepare('INSERT INTO users (username, display_name, password_hash, source, is_admin, created_at) VALUES (?, ?, ?, ?, ?, ?)')
     .run(username, displayName || username, password ? hashPassword(password) : null, source, isAdmin ? 1 : 0, Date.now());
+  if (firstName || lastName) return updateUser(info.lastInsertRowid, { firstName, lastName, ...(displayName ? {} : { displayName: '' }) });
   return getUser(info.lastInsertRowid);
 }
 function setPassword(id, password) {
@@ -1379,7 +1427,7 @@ const deletePushSub = (endpoint, userId = null) => userId == null
 
 module.exports = {
   raw: db, getSetting, setSetting,
-  hashPassword, checkPassword, countUsers, getUser, getUserByUsername, listUsers, createUser, setPassword, setUserActive, touchLogin,
+  hashPassword, checkPassword, countUsers, getUser, getUserByUsername, listUsers, createUser, updateUser, setPassword, setUserActive, touchLogin,
   createDevice, deviceByToken, listDevices, deleteDevice,
   createCalendarToken, hasCalendarToken, deleteCalendarToken, userByCalendarToken, liveRows,
   cleanTask, cleanEvent, cleanAlarm, applyChanges, activityFor, purgeActivity, liveEventsWithReminders, userAlarms, changesSince, currentRev, getTask, childrenOf, patchTask, dueReminders, markReminded,

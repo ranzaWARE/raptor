@@ -12,7 +12,9 @@ const db = require('../db');
 
 test('schema: versione e indici del sync', () => {
   const D = new (require('better-sqlite3'))(process.env.DB_PATH, { readonly: true });
-  assert.ok(D.pragma('user_version', { simple: true }) >= 1);
+  assert.ok(D.pragma('user_version', { simple: true }) >= 2);
+  const cols = D.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  assert.ok(cols.includes('first_name') && cols.includes('last_name'));
   const idx = new Set(D.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all().map((r) => r.name));
   for (const i of ['tasks_project_rev', 'events_project_rev', 'projects_parent']) assert.ok(idx.has(i), i);
   const plan = D.prepare(`EXPLAIN QUERY PLAN SELECT * FROM tasks WHERE rev > 0 AND (user_id = 1 OR project_id IN (SELECT id FROM projects WHERE user_id = 1))`).all().map((r) => r.detail).join(' | ');

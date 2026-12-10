@@ -124,7 +124,7 @@ function requireAdmin(req, res, next) {
   if (!req.user?.is_admin) return res.status(403).json({ error: 'Solo amministratori' });
   next();
 }
-const publicUser = (u) => ({ id: u.id, username: u.username, displayName: u.display_name || u.username, source: u.source, isAdmin: !!u.is_admin });
+const publicUser = (u) => ({ id: u.id, username: u.username, displayName: u.display_name || u.username, firstName: u.first_name || '', lastName: u.last_name || '', email: u.email || null, source: u.source, isAdmin: !!u.is_admin });
 function loginSession(req, user, cb) {
   req.session.regenerate((err) => {
     if (err) return cb(err);
@@ -178,6 +178,15 @@ app.post('/api/logout', (req, res) => {
 });
 
 app.get('/api/me', requireAuth, (req, res) => res.json({ user: publicUser(req.user), device: req.device ? { id: req.device.id, name: req.device.name } : null }));
+
+// Profilo: ognuno cambia il proprio nome visualizzato, nome e cognome.
+// Username ed email no: lo username lo cambia l'admin, l'email passa dalla
+// conferma via mail (Impostazioni › Notifiche via email).
+app.put('/api/me/profile', requireAuth, (req, res) => {
+  const b = req.body || {};
+  const patch = Object.fromEntries(['displayName', 'firstName', 'lastName'].filter((k) => k in b).map((k) => [k, b[k]]));
+  try { res.json({ user: publicUser(db.updateUser(req.user.id, patch)) }); } catch (e) { res.status(400).json({ error: e.message }); }
+});
 
 app.post('/api/me/password', requireAuth, (req, res) => {
   if (req.user.source !== 'local') return res.status(400).json({ error: 'La password si cambia sul provider SSO' });
@@ -701,9 +710,19 @@ app.post('/api/push/test', requireAuth, async (req, res) => {
 app.get('/api/admin/users', requireAuth, requireAdmin, (req, res) => res.json({ users: db.listUsers() }));
 app.post('/api/admin/users', requireAuth, requireAdmin, (req, res) => {
   try {
-    const u = db.createUser({ username: req.body.username, password: req.body.password, displayName: req.body.displayName, isAdmin: !!req.body.isAdmin });
-    res.json({ user: publicUser(u) });
+    const u = db.createUser({ username: req.body.username, password: req.body.password, displayName: req.body.displayName, firstName: req.body.firstName, lastName: req.body.lastName, isAdmin: !!req.body.isAdmin });
+    if (req.body.email) db.updateUser(u.id, { email: req.body.email }, { admin: true });
+    res.json({ user: publicUser(db.getUser(u.id)) });
   } catch (e) { res.status(400).json({ error: e.message.includes('UNIQUE') ? 'Nome utente già usato' : e.message }); }
+});
+// Correggere i dati di un utente: username (solo locali), nome visualizzato,
+// nome, cognome, email (già confermata).
+app.put('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
+  const b = req.body || {};
+  const patch = Object.fromEntries(['username', 'displayName', 'firstName', 'lastName', 'email'].filter((k) => k in b).map((k) => [k, b[k]]));
+  try { res.json({ user: publicUser(db.updateUser(Number(req.params.id), patch, { admin: true })) }); } catch (e) {
+    res.status(e.message === 'Utente non trovato' ? 404 : 400).json({ error: e.message.includes('UNIQUE') ? 'Nome utente già usato' : e.message });
+  }
 });
 app.post('/api/admin/users/:id/active', requireAuth, requireAdmin, (req, res) => {
   const id = Number(req.params.id);
