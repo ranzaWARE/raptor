@@ -72,7 +72,20 @@ app.use('/api/', (req, res, next) => {
 app.use('/api/', (req, res, next) => {
   const h = req.headers.authorization || '';
   if (!h.startsWith('Bearer ')) return next();
-  const d = db.deviceByToken(h.slice(7).trim());
+  const tok = h.slice(7).trim();
+  // Chiave API personale: solo /api/v1, e con «lettura» solo GET.
+  if (tok.startsWith('rk_')) {
+    const k = db.apiKeyByToken(tok);
+    const u = k && db.getUser(k.user_id);
+    if (!u || !u.is_active) return res.status(401).json({ error: 'Chiave API non valida, scaduta o revocata' });
+    if (!req.path.startsWith('/v1/')) return res.status(403).json({ error: 'Con la chiave API si usa solo /api/v1' });
+    if (k.scope !== 'write' && !['GET', 'HEAD'].includes(req.method)) return res.status(403).json({ error: 'Chiave in sola lettura' });
+    delete req.headers.cookie;
+    req.apiKey = k;
+    req.session = { userId: u.id, regenerate(cb) { cb(); }, destroy(cb) { if (cb) cb(); }, save(cb) { if (cb) cb(); } };
+    return next();
+  }
+  const d = db.deviceByToken(tok);
   const u = d && db.getUser(d.user_id);
   if (!u || !u.is_active) return res.status(401).json({ error: 'Dispositivo non collegato o collegamento revocato' });
   req.device = d;
@@ -440,6 +453,48 @@ app.delete('/api/attachments/:id', requireAuth, (req, res) => {
   db.deleteAttachment(a.id);
   res.json({ ok: true });
 });
+// ── Chiavi API e webhook ─────────────────────────────────────
+// Le chiavi le gestisce solo l'utente dalla sua sessione (non con un'altra chiave).
+const noKey = (req, res, next) => (req.apiKey ? res.status(403).json({ error: 'Non con una chiave API' }) : next());
+app.get('/api/keys', requireAuth, noKey, (req, res) => res.json({ keys: db.listApiKeys(req.user.id) }));
+app.post('/api/keys', requireAuth, noKey, (req, res) => {
+  try { const token = db.createApiKey(req.user.id, req.body || {}); res.json({ token, keys: db.listApiKeys(req.user.id) }); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/keys/:id', requireAuth, noKey, (req, res) => {
+  if (!db.deleteApiKey(req.user.id, req.params.id)) return res.status(404).json({ error: 'Chiave non trovata' });
+  res.json({ keys: db.listApiKeys(req.user.id) });
+});
+const webhooks = require('./webhooks');
+const canHook = (req) => db.canManageProject(req.user.id, req.params.id);
+app.get('/api/projects/:id/webhooks', requireAuth, (req, res) => {
+  if (!canHook(req)) return res.status(404).json({ error: 'Progetto non trovato' });
+  res.json({ webhooks: db.listWebhooks(req.params.id), events: db.WEBHOOK_EVENTS });
+});
+app.post('/api/projects/:id/webhooks', requireAuth, (req, res) => {
+  if (!canHook(req)) return res.status(404).json({ error: 'Progetto non trovato' });
+  try { const h = db.createWebhook(req.user.id, req.params.id, req.body || {}); res.json({ secret: h.secret, id: h.id, webhooks: db.listWebhooks(req.params.id) }); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.patch('/api/projects/:id/webhooks/:hid', requireAuth, (req, res) => {
+  if (!canHook(req) || !db.setWebhookActive(req.params.id, req.params.hid, req.body?.active === true)) return res.status(404).json({ error: 'Webhook non trovato' });
+  res.json({ webhooks: db.listWebhooks(req.params.id) });
+});
+app.delete('/api/projects/:id/webhooks/:hid', requireAuth, (req, res) => {
+  if (!canHook(req) || !db.deleteWebhook(req.params.id, req.params.hid)) return res.status(404).json({ error: 'Webhook non trovato' });
+  res.json({ webhooks: db.listWebhooks(req.params.id) });
+});
+app.post('/api/projects/:id/webhooks/:hid/ping', requireAuth, async (req, res) => {
+  const h = db.getWebhook(req.params.hid);
+  if (!canHook(req) || !h || h.project_id !== req.params.id) return res.status(404).json({ error: 'Webhook non trovato' });
+  const r = await webhooks.ping(h);
+  db.webhookResult(h.id, r.ok, r.status);
+  res.json({ ok: r.ok, status: r.status, webhooks: db.listWebhooks(req.params.id) });
+});
+app.use('/api/v1', require('./api-v1')({ db, requireAuth, notify, baseUrl: (req) => baseUrl(req), comment: (req, taskId, body) => {
+  const c = db.addComment(req.user.id, taskId, body);
+  commentNotices(taskId, c, req.user.id, baseUrl(req));
+  return c;
+} }));
+
 // ── Modelli di progetto ──────────────────────────────────────
 app.get('/api/templates', requireAuth, (req, res) => res.json({ templates: db.listTemplates(req.user.id) }));
 app.post('/api/templates', requireAuth, (req, res) => {
@@ -726,6 +781,7 @@ function start() {
   push.init();
   push.startScheduler();
   require('./digest').start(db, mailer, PUBLIC_URL);
+  webhooks.start(db, PUBLIC_URL);
   mail.start();
   calendars.start();
   setInterval(() => { db.purgeAttachments(); db.purgeTombstones(); }, 6 * 3600000).unref();

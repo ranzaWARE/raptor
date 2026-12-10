@@ -428,3 +428,68 @@ test('modelli di progetto: pronti, salvati per sé o per tutti, date spostate', 
   assert.equal((await A('/api/templates', { body: { data: { name: '' } } })).status, 400);
   assert.equal((await A(`/api/templates/${mine}`, { method: 'DELETE' })).json.templates.length, 1);
 });
+
+test('chiavi API: solo /api/v1, lettura o scrittura, revoca; stessi permessi dell\'app', async () => {
+  let r = await D('/api/keys', { body: { name: 'Script', scope: 'read' } });
+  const ro = r.json.token;
+  assert.match(ro, /^rk_/);
+  r = await D('/api/keys', { body: { name: 'Automazione', scope: 'write', days: 30 } });
+  const rw = r.json.token;
+  assert.equal(r.json.keys.length, 2);
+  assert.ok(!JSON.stringify(r.json.keys).includes('rk_'));
+  const call = async (tok, p, { method, body } = {}) => {
+    const res = await fetch(base + p, { method: method || (body ? 'POST' : 'GET'), headers: { Authorization: `Bearer ${tok}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    let json = null; try { json = await res.json(); } catch {}
+    return { status: res.status, json };
+  };
+  assert.equal((await call(ro, '/api/v1/me')).json.username, 'dario');
+  assert.equal((await call(ro, '/api/sync', { body: { since: 0 } })).status, 403);   // fuori da /api/v1
+  assert.equal((await call(ro, '/api/keys')).status, 403);
+  assert.equal((await call(ro, '/api/v1/tasks', { body: { title: 'x' } })).status, 403); // sola lettura
+  assert.equal((await call('rk_falsa', '/api/v1/me')).status, 401);
+  // vede i task dei progetti condivisi (Casa con i figli rimasti)
+  const list = (await call(ro, '/api/v1/tasks?project_id=sp-madre')).json.tasks.map((t) => t.id);
+  assert.ok(list.includes('label-task-1'));
+  assert.ok(!(await call(ro, '/api/v1/tasks')).json.tasks.some((t) => t.id === 'mu-task-1')); // non condiviso con Dario
+  // scrive con il testo come nell'app
+  r = await call(rw, '/api/v1/tasks', { body: { text: 'domani chiama il fornitore #casa *urgente !1' } });
+  assert.equal(r.status, 201);
+  assert.equal(r.json.task.title, 'Chiama il fornitore');
+  assert.equal(r.json.task.project_id, 'sp-madre');
+  assert.deepEqual(r.json.task.labels, ['urgente']);
+  const id = r.json.task.id;
+  assert.equal((await call(rw, `/api/v1/tasks/${id}`, { method: 'PATCH', body: { priority: 2 } })).json.task.priority, 2);
+  assert.equal((await call(rw, `/api/v1/tasks/${id}/done`, { body: {} })).json.task.status, 'done');
+  assert.equal((await call(rw, '/api/v1/tasks/mu-task-1', { method: 'PATCH', body: { title: 'hack' } })).status, 404);
+  assert.equal((await call(rw, `/api/v1/tasks/${id}/comments`, { body: { body: 'Fatto via API' } })).status, 201);
+  // revoca
+  const kid = (await D('/api/keys')).json.keys.find((k) => k.scope === 'write').id;
+  await D(`/api/keys/${kid}`, { method: 'DELETE' });
+  assert.equal((await call(rw, '/api/v1/me')).status, 401);
+});
+
+test('webhook: solo chi gestisce il progetto, eventi, firma, indirizzi interni vietati', async () => {
+  const W = require('../webhooks');
+  assert.equal((await D('/api/projects/sp-madre/webhooks')).status, 404); // Dario scrive ma non gestisce
+  assert.equal((await A('/api/projects/sp-madre/webhooks', { body: { url: 'ftp://x', events: ['task.created'] } })).status, 400);
+  assert.equal((await A('/api/projects/sp-madre/webhooks', { body: { url: 'https://hooks.example.com/x', events: [] } })).status, 400);
+  const r = await A('/api/projects/sp-madre/webhooks', { body: { url: 'https://hooks.example.com/raptor', events: ['task.created', 'comment.created'] } });
+  assert.equal(r.status, 200);
+  assert.ok(r.json.secret.length > 20);
+  assert.ok(!JSON.stringify(r.json.webhooks).includes(r.json.secret));
+  // i cambiamenti arrivano a chi ascolta, anche dai sottoprogetti
+  const seen = [];
+  db.onChange((ev) => seen.push(ev.event));
+  assert.equal(db.webhooksFor('sp-madre', 'task.created').length, 1);
+  assert.equal(db.webhooksFor('sp-madre', 'task.done').length, 0);
+  await A('/api/sync', { body: { since: 0, tasks: [{ id: 'hook-task-1', title: 'Nuovo', project_id: 'sp-madre', updated_at: Date.now() }] } });
+  assert.deepEqual(seen, ['task.created']);
+  db.onChange(null);
+  // indirizzi interni: mai loopback e metadati; reti private solo se permesse
+  for (const ip of ['127.0.0.1', '169.254.169.254', '::1', '0.0.0.0', '::ffff:127.0.0.1']) assert.equal(W.ipKind(ip), 'blocked', ip);
+  assert.equal(W.ipKind('192.168.1.10'), 'private');
+  assert.equal(W.ipKind('93.184.216.34'), 'public');
+  assert.equal((await W.post('http://127.0.0.1:9/x', 's', 'ping', {})).status, 'indirizzo non permesso');
+  assert.equal((await W.post('http://localhost:9/x', 's', 'ping', {})).status, 'indirizzo non permesso');
+  assert.equal(W.sign('k', '{}'), 'sha256=' + require('crypto').createHmac('sha256', 'k').update('{}').digest('hex'));
+});

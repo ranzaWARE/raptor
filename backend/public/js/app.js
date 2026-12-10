@@ -215,7 +215,6 @@
   }
   const LABEL_HUES = [12, 32, 48, 95, 150, 175, 200, 225, 260, 290, 320, 345];
   const labelColor = (l) => { let h = 0; for (const ch of l.toLowerCase()) h = (h * 31 + ch.codePointAt(0)) >>> 0; return `hsl(${LABEL_HUES[h % LABEL_HUES.length]} 60% 45%)`; };
-  const hasLabel = (t, l) => (t.labels || []).some((x) => x.toLowerCase() === l.toLowerCase());
   const initials = (n) => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
   const ROLE_LABEL = { read: 'Sola lettura', write: 'Lettura e scrittura', admin: 'Admin', owner: 'Proprietario' };
   const roleSelect = (cur, attrs) => `<select class="inp sm" ${attrs}>${['read', 'write', 'admin'].map((r) => `<option value="${r}" ${r === cur ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select>`;
@@ -2215,6 +2214,52 @@
     $('#np', body).focus();
   }
 
+  // Chiavi API personali: il token si vede una volta sola; «lettura» fa solo
+  // GET. Valgono solo per /api/v1 e con gli stessi permessi dell'utente.
+  async function openApiKeys() {
+    const body = $('#sideBody');
+    body.oninput = null; body.onchange = null;
+    const when = (ms) => (ms ? relDate(M.ymd(new Date(ms))).toLowerCase() : 'mai');
+    const draw = async (keys, token) => {
+      if (!keys) { try { keys = (await S.api('/api/keys')).keys; } catch (err) { body.innerHTML = head('Chiavi API') + `<p class="hint warn">${esc(err.message)}</p>`; return; } }
+      const url = location.origin + '/api/v1';
+      body.innerHTML = head('Chiavi API') + `<div class="setList">
+        ${token ? `<p class="hint">Chiave creata. Copiala ora: non si potrà rivedere.</p><div class="projRow"><input class="inp" readonly id="keyTok" value="${esc(token)}"><button type="button" class="btn sm" data-kcopy="1">Copia</button></div>` : ''}
+        ${keys.map((k) => `<div class="setRow"><div class="txt"><b>${esc(k.name)}</b><small>${k.scope === 'write' ? 'Lettura e scrittura' : 'Sola lettura'} · usata ${esc(when(k.last_used))}${k.expires_at ? ' · scade ' + esc(when(k.expires_at)) : ''}</small></div><button class="btn sm danger" data-kdel="${k.id}">Revoca</button></div>`).join('') || '<p class="hint">Nessuna chiave.</p>'}
+        <form class="setList" id="keyForm">
+          <label class="field"><span>Nome (a cosa serve)</span><input class="inp" name="name" maxlength="80" required placeholder="Es. Script di backup"></label>
+          <div class="grid2"><label class="field"><span>Permesso</span><select class="inp" name="scope"><option value="read">Sola lettura</option><option value="write">Lettura e scrittura</option></select></label>
+          <label class="field"><span>Scade dopo</span><select class="inp" name="days"><option value="30">30 giorni</option><option value="90" selected>90 giorni</option><option value="365">Un anno</option><option value="0">Mai</option></select></label></div>
+          <button class="btn primary sm" type="submit">Crea chiave</button></form>
+        <details class="apiDoc"><summary>Come si usa</summary><pre>curl -H "Authorization: Bearer rk_…" ${esc(url)}/tasks?assignee=me
+
+GET    /me  /projects  /labels
+GET    /tasks?project_id=&amp;status=&amp;label=&amp;assignee=me&amp;due_before=&amp;updated_since=
+GET    /tasks/:id
+POST   /tasks          {"text": "domani alle 9 chiama Mario #progetto *etichetta"}
+                       oppure {"title": "…", "due_date": "2026-12-31", …}
+PATCH  /tasks/:id      {"priority": 1, "labels": ["urgente"]}
+POST   /tasks/:id/done
+DELETE /tasks/:id
+GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
+        <button class="btn" data-back="1">Indietro</button></div>`;
+      $('#keyForm', body).addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        try { const r = await S.api('/api/keys', { body: { name: f.name.value.trim(), scope: f.scope.value, days: Number(f.days.value) } }); await draw(r.keys, r.token); $('#keyTok', body)?.select(); } catch (err) { toast(err.message); }
+      });
+    };
+    body.onclick = async (e) => {
+      if (e.target.closest('[data-back]')) return openSettings();
+      if (e.target.closest('[data-kcopy]')) { try { await navigator.clipboard.writeText($('#keyTok', body).value); toast('Chiave copiata'); } catch { $('#keyTok', body).select(); } return; }
+      const d = e.target.closest('[data-kdel]');
+      if (d && confirm('Revocare la chiave? Gli script che la usano smettono subito di funzionare.')) { try { await draw((await S.api(`/api/keys/${d.dataset.kdel}`, { method: 'DELETE' })).keys); } catch (err) { toast(err.message); } }
+    };
+    body.innerHTML = head('Chiavi API') + '<p class="hint">Un attimo…</p>';
+    if (!side.open) side.showModal();
+    await draw();
+  }
+
   // Modelli di progetto: quelli pronti, i miei e quelli che altri hanno reso
   // visibili a tutti. Si sceglie nome, giorno di partenza e (facoltativo) dove
   // metterlo; le date dei task si spostano di conseguenza.
@@ -2281,6 +2326,7 @@
   // Condividi un progetto (come Vikunja): con persone o team dello stesso
   // server, ognuno con sola lettura, lettura e scrittura o admin. Il
   // proprietario e gli admin gestiscono; gli altri possono solo lasciarlo.
+  const HOOK_EV = { 'task.created': 'Task creato', 'task.updated': 'Task modificato', 'task.done': 'Task fatto', 'task.deleted': 'Task eliminato', 'comment.created': 'Nuovo commento' };
   async function openShare(pid) {
     const body = $('#sideBody');
     const p = S.project(pid);
@@ -2288,11 +2334,11 @@
     body.onchange = null;
     const enc = encodeURIComponent(pid);
     const draw = async () => {
-      let info, users = [], teams = [], links = [];
+      let info, users = [], teams = [], links = [], hooks = [];
       try {
         await S.sync();
         info = await S.api(`/api/projects/${enc}/members`);
-        if (info.canManage) [users, teams, links] = await Promise.all([S.api('/api/users').then((r) => r.users), S.api('/api/teams').then((r) => r.teams), S.api(`/api/projects/${enc}/links`).then((r) => r.links)]);
+        if (info.canManage) [users, teams, links, hooks] = await Promise.all([S.api('/api/users').then((r) => r.users), S.api('/api/teams').then((r) => r.teams), S.api(`/api/projects/${enc}/links`).then((r) => r.links), S.api(`/api/projects/${enc}/webhooks`).then((r) => r.webhooks)]);
       } catch (err) { body.innerHTML = head('Condividi') + `<p class="hint warn">${esc(err.message)}</p>`; return; }
       const inside = new Set([info.owner.id, ...info.members.map((m) => m.id)]);
       const tIn = new Set(info.teams.map((t) => t.id));
@@ -2322,7 +2368,25 @@
             <div class="grid2"><label class="field"><span>Password (facoltativa, min 8)</span><input class="inp" name="password" type="password" minlength="8" autocomplete="new-password"></label>
             <label class="field"><span>Scade dopo</span><select class="inp" name="days"><option value="0">Mai</option><option value="7">7 giorni</option><option value="30" selected>30 giorni</option><option value="90">90 giorni</option></select></label></div>
             <button class="btn sm" type="submit">Crea link</button><div id="linkOut"></div></form>` : ''}
+        ${info.canManage ? `<h3 class="setGroup">${ic('bolt')}Webhook</h3>
+          <p class="hint">Raptor chiama un indirizzo (n8n, Zapier, un tuo script) quando succede qualcosa in questo progetto o nei sottoprogetti. Ogni chiamata è firmata: intestazione X-Raptor-Signature, HMAC-SHA256 del corpo con il segreto.</p>
+          ${hooks.map((h) => `<div class="setRow shareRow"><div class="txt"><b class="hookUrl">${esc(h.url)}</b><small>${h.events.map((x) => esc(HOOK_EV[x] || x)).join(', ')}${h.last_status ? ' · ultima: ' + esc(h.last_status) : ''}${!h.active ? ' · <span class="warn">spento' + (h.failures >= 10 ? ' dopo 10 errori' : '') + '</span>' : ''}</small></div>
+            <button class="btn sm" data-hping="${h.id}">Prova</button><button class="btn sm" data-hon="${h.id}" data-v="${h.active ? 0 : 1}">${h.active ? 'Spegni' : 'Accendi'}</button><button class="btn sm danger" data-hdel="${h.id}">Togli</button></div>`).join('')}
+          <form class="setList" id="hookForm">
+            <label class="field"><span>Indirizzo</span><input class="inp" name="url" type="url" maxlength="500" placeholder="https://…" required></label>
+            <div class="chips wrap">${Object.entries(HOOK_EV).map(([k, l]) => `<label class="chkRow inline"><input type="checkbox" name="ev" value="${k}" ${k === 'task.created' || k === 'task.done' ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+            <button class="btn sm" type="submit">Aggiungi webhook</button><div id="hookOut"></div></form>` : ''}
         <button class="btn" data-back="1">Indietro</button></div>`;
+      $('#hookForm', body)?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        try {
+          const r = await S.api(`/api/projects/${enc}/webhooks`, { body: { url: f.url.value.trim(), events: [...f.querySelectorAll('[name=ev]:checked')].map((x) => x.value) } });
+          await draw();
+          $('#hookOut', body).innerHTML = `<p class="hint">Segreto per verificare la firma. Copialo ora: non si potrà rivedere.</p><input class="inp" readonly id="hookSecret" value="${esc(r.secret)}">`;
+          $('#hookSecret', body).select();
+        } catch (err) { toast(err.message); }
+      });
       $('#linkForm', body)?.addEventListener('submit', async (e) => {
         e.preventDefault();
         const f = e.target;
@@ -2354,6 +2418,12 @@
     body.onclick = async (e) => {
       if (e.target.closest('[data-back]')) return openProjects();
       if (e.target.closest('[data-copylink]')) { try { await navigator.clipboard.writeText($('#linkUrl', body).value); toast('Link copiato'); } catch { $('#linkUrl', body).select(); } return; }
+      const hp = e.target.closest('[data-hping]'), ho = e.target.closest('[data-hon]'), hd = e.target.closest('[data-hdel]');
+      try {
+        if (hp) { const r = await S.api(`/api/projects/${enc}/webhooks/${hp.dataset.hping}/ping`, { body: {} }); toast(r.ok ? `Risposto: ${r.status}` : `Non riuscito: ${r.status}`); await draw(); return; }
+        if (ho) { await S.api(`/api/projects/${enc}/webhooks/${ho.dataset.hon}`, { method: 'PATCH', body: { active: ho.dataset.v === '1' } }); await draw(); return; }
+        if (hd) { if (confirm('Togliere il webhook?')) { await S.api(`/api/projects/${enc}/webhooks/${hd.dataset.hdel}`, { method: 'DELETE' }); await draw(); } return; }
+      } catch (err) { toast(err.message); return; }
       const ul = e.target.closest('[data-unlink]');
       if (ul) { if (confirm('Revocare il link? Chi lo usa non vedrà più il progetto.')) { try { await S.api(`/api/projects/${enc}/links/${ul.dataset.unlink}`, { method: 'DELETE' }); await draw(); } catch (err) { toast(err.message); } } return; }
       const tm = e.target.closest('[data-unteam]');
@@ -2649,6 +2719,7 @@
     html += grp('Integrazioni');
     if (!S.isApp || S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Link calendario (sola lettura)</b><small>Un link .ics da aggiungere come calendario da Internet in qualsiasi app: task con una data ed eventi.</small></div><div class="btns" id="calBtns"><button class="btn sm" data-s="calNew">Crea link</button></div></div><div id="calOut"></div>`;
     if (S.hasServer()) html += '<div id="calProviders"></div>';
+    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Chiavi API</b><small>Per script e automazioni: leggere e creare task con /api/v1.</small></div><button class="btn sm" data-s="apiKeys">Gestisci</button></div>`;
     if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Task via email</b><small>Scrivi o inoltra una mail a Raptor: l'oggetto diventa il task.</small></div><button class="btn sm" data-s="mail">Imposta</button></div>`;
     html += `<div class="setRow"><div class="txt"><b>Importa da Todoist</b><small>Da file CSV${S.hasServer() ? ' o direttamente dal tuo account' : ''}.</small></div><button class="btn sm" data-s="import">Importa</button></div>`;
     // Collega l'app (dal browser)
@@ -2703,6 +2774,7 @@
         if (s === 'projects') openProjects();
         if (s === 'stats') openStats();
         if (s === 'workload') openWorkload();
+        if (s === 'apiKeys') openApiKeys();
         if (s === 'import') openImport();
         if (s === 'mail') openMail();
         if (s === 'keys') openKeys();

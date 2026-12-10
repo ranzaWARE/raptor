@@ -961,3 +961,8 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .tplForm .btns{ display: flex; gap: 8px; justify-content: flex-end; }
 [data-ptpls] svg.i{ width: 16px; height: 16px; margin-right: 6px; vertical-align: -3px; }
 .tplRow .pdot, .tplHead .pdot{ display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; }
+/* Webhook e chiavi API */
+.hookUrl{ word-break: break-all; font-weight: 600; }
+.chkRow.inline{ display: inline-flex; align-items: center; gap: 6px; margin-right: 12px; font-size: 14px; }
+.apiDoc summary{ cursor: pointer; font-weight: 600; }
+.apiDoc pre{ white-space: pre-wrap; font-size: 12px; background: var(--surface-sunken); padding: 10px; border-radius: 8px; overflow-x: auto; }

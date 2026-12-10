@@ -259,6 +259,33 @@ CREATE TABLE IF NOT EXISTS invites (
   expires_at INTEGER NOT NULL,
   used_by    INTEGER REFERENCES users(id) ON DELETE SET NULL
 );
+-- Chiavi API personali: come i dispositivi, ma con permesso (read/write),
+-- scadenza e solo per /api/v1. Il token si vede una volta sola.
+CREATE TABLE IF NOT EXISTS api_keys (
+  id         INTEGER PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  scope      TEXT NOT NULL DEFAULT 'read',
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER,
+  last_used  INTEGER
+);
+-- Webhook di un progetto: chi lo gestisce (admin) sceglie l'indirizzo e gli
+-- eventi; ogni chiamata è firmata con il segreto (HMAC-SHA256).
+CREATE TABLE IF NOT EXISTS webhooks (
+  id          INTEGER PRIMARY KEY,
+  project_id  TEXT NOT NULL,
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  url         TEXT NOT NULL,
+  secret      TEXT NOT NULL,
+  events      TEXT NOT NULL,
+  active      INTEGER NOT NULL DEFAULT 1,
+  failures    INTEGER NOT NULL DEFAULT 0,
+  last_status TEXT,
+  last_at     INTEGER,
+  created_at  INTEGER NOT NULL
+);
 -- Modelli di progetto salvati: per sé, o visibili a tutti (shared).
 CREATE TABLE IF NOT EXISTS templates (
   id         INTEGER PRIMARY KEY,
@@ -321,6 +348,66 @@ function deviceByToken(token) {
   if (d) db.prepare('UPDATE devices SET last_seen = ? WHERE id = ?').run(Date.now(), d.id);
   return d || null;
 }
+// ── Chiavi API personali ─────────────────────────────────────
+const MAX_KEYS = 20;
+function createApiKey(userId, { name, scope, days } = {}) {
+  if (db.prepare('SELECT COUNT(*) AS n FROM api_keys WHERE user_id = ?').get(userId).n >= MAX_KEYS) throw new Error(`Al massimo ${MAX_KEYS} chiavi`);
+  const token = 'rk_' + crypto.randomBytes(32).toString('base64url');
+  const d = [30, 90, 365].includes(Number(days)) ? Number(days) : null;
+  db.prepare('INSERT INTO api_keys (user_id, name, token_hash, scope, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(userId, str(name, 80) || 'Chiave', sha256(token), scope === 'write' ? 'write' : 'read', Date.now(), d ? Date.now() + d * 86400000 : null);
+  return token;
+}
+function apiKeyByToken(token) {
+  if (typeof token !== 'string' || !token.startsWith('rk_') || token.length > 100) return null;
+  const k = db.prepare('SELECT * FROM api_keys WHERE token_hash = ?').get(sha256(token));
+  if (!k || (k.expires_at && k.expires_at < Date.now())) return null;
+  // last_used al minuto: niente scrittura a ogni chiamata.
+  if (!k.last_used || Date.now() - k.last_used > 60000) db.prepare('UPDATE api_keys SET last_used = ? WHERE id = ?').run(Date.now(), k.id);
+  return k;
+}
+const listApiKeys = (userId) => db.prepare('SELECT id, name, scope, created_at, expires_at, last_used FROM api_keys WHERE user_id = ? ORDER BY created_at DESC').all(userId);
+const deleteApiKey = (userId, id) => db.prepare('DELETE FROM api_keys WHERE user_id = ? AND id = ?').run(userId, Number(id)).changes > 0;
+
+// ── Webhook dei progetti ─────────────────────────────────────
+const WEBHOOK_EVENTS = ['task.created', 'task.updated', 'task.done', 'task.deleted', 'comment.created'];
+const MAX_HOOKS = 10;
+const hookOut = (h) => ({ id: h.id, url: h.url, events: JSON.parse(h.events), active: !!h.active, failures: h.failures, last_status: h.last_status, last_at: h.last_at, created_at: h.created_at });
+const listWebhooks = (pid) => db.prepare('SELECT * FROM webhooks WHERE project_id = ? ORDER BY id').all(String(pid)).map(hookOut);
+function createWebhook(userId, pid, { url, events } = {}) {
+  let u;
+  try { u = new URL(String(url || '')); } catch { throw new Error('Indirizzo non valido'); }
+  if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password || String(url).length > 500) throw new Error('Serve un indirizzo http(s) senza utente e password');
+  const ev = (Array.isArray(events) ? events : []).filter((e) => WEBHOOK_EVENTS.includes(e));
+  if (!ev.length) throw new Error('Scegli almeno un evento');
+  if (db.prepare('SELECT COUNT(*) AS n FROM webhooks WHERE project_id = ?').get(String(pid)).n >= MAX_HOOKS) throw new Error(`Al massimo ${MAX_HOOKS} webhook per progetto`);
+  const secret = crypto.randomBytes(24).toString('base64url');
+  const id = db.prepare('INSERT INTO webhooks (project_id, user_id, url, secret, events, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(String(pid), userId, u.toString(), secret, JSON.stringify([...new Set(ev)]), Date.now()).lastInsertRowid;
+  return { id, secret };
+}
+const deleteWebhook = (pid, id) => db.prepare('DELETE FROM webhooks WHERE project_id = ? AND id = ?').run(String(pid), Number(id)).changes > 0;
+const setWebhookActive = (pid, id, on) => db.prepare('UPDATE webhooks SET active = ?, failures = 0 WHERE project_id = ? AND id = ?').run(on ? 1 : 0, String(pid), Number(id)).changes > 0;
+const getWebhook = (id) => db.prepare('SELECT * FROM webhooks WHERE id = ?').get(Number(id)) || null;
+// I webhook attivi per un evento in un progetto (o nelle sue madri), solo se
+// chi li ha creati gestisce ancora il progetto.
+function webhooksFor(pid, event) {
+  if (!pid) return [];
+  const chain = ancestors(pid);
+  if (!chain.length) return [];
+  return db.prepare(`SELECT * FROM webhooks WHERE active = 1 AND project_id IN (${chain.map(() => '?').join(',')})`).all(...chain)
+    .filter((h) => JSON.parse(h.events).includes(event) && projectRight(h.user_id, h.project_id) >= 3);
+}
+function webhookResult(id, ok, status) {
+  if (ok) db.prepare('UPDATE webhooks SET failures = 0, last_status = ?, last_at = ? WHERE id = ?').run(String(status).slice(0, 120), Date.now(), id);
+  // Dopo 10 errori di fila si spegne: lo si riaccende a mano.
+  else db.prepare('UPDATE webhooks SET failures = failures + 1, last_status = ?, last_at = ?, active = CASE WHEN failures + 1 >= 10 THEN 0 ELSE active END WHERE id = ?').run(String(status).slice(0, 120), Date.now(), id);
+}
+// Chi ascolta i cambiamenti (server.js manda i webhook): dopo la scrittura.
+let changeHook = null;
+const onChange = (fn) => { changeHook = fn; };
+const emitChange = (ev) => { if (changeHook) { try { changeHook(ev); } catch (e) { console.warn('[webhook]', e.message); } } };
+
 const listDevices = (userId) => db.prepare('SELECT id, name, created_at, last_seen FROM devices WHERE user_id = ? ORDER BY created_at DESC').all(userId);
 const deleteDevice = (userId, id) => db.prepare('DELETE FROM devices WHERE user_id = ? AND id = ?').run(userId, id).changes > 0;
 
@@ -692,6 +779,10 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
   }
   if (reparent) applyReshare(reparent);
   if (table === 'tasks') logActivity(userId, cur, row);
+  if (table === 'tasks' && (row.project_id || cur?.project_id)) {
+    const kind = !cur ? 'task.created' : row.deleted && !cur.deleted ? 'task.deleted' : row.status === 'done' && cur.status !== 'done' ? 'task.done' : 'task.updated';
+    emitChange({ event: kind, project_id: row.project_id || cur.project_id, task_id: row.id, by: actor || personOf(userId)?.name || null });
+  }
   // Assegnato a qualcuno di nuovo: lo si avvisa (server.js manda la notifica).
   if (table === 'tasks' && notices && !row.deleted) {
     const had = new Set(cleanAssignees(cur?.assignees));
@@ -761,6 +852,7 @@ function addComment(userId, taskId, body, author = null) {
     db.prepare('INSERT INTO activity (task_id, project_id, user_id, who, action, detail, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(c.task_id, t.project_id, userId, c.author, 'commented', null, c.created_at);
   }
+  if (t?.project_id) emitChange({ event: 'comment.created', project_id: t.project_id, task_id: c.task_id, by: c.author, comment: { id: c.id, body: c.body } });
   return commentOut(c);
 }
 const editComment = (id, body) => db.prepare('UPDATE comments SET body = ?, updated_at = ? WHERE id = ?').run(cleanBody(body), Date.now(), String(id));
@@ -1210,7 +1302,9 @@ module.exports = {
   projectOwner, projectMembers, projectTeams, cleanRole,
   getTeam, listTeams, teamMembers, createTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, setTeamAdmin, isTeamAdmin, isTeamMember,
   taskActivity, listComments, getComment, addComment, mentioned, editComment, deleteComment, taskFollowers,
-  notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, listTemplates, saveTemplate, deleteTemplate, digestUsers, markDigest, calendarRows, calEventsAfter, canSeeEvent, calShared,
+  notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, createApiKey, apiKeyByToken, listApiKeys, deleteApiKey, WEBHOOK_EVENTS, listWebhooks, createWebhook, deleteWebhook, setWebhookActive, getWebhook, webhooksFor, webhookResult, onChange,
+  cleanAssigneesNames: (v) => cleanAssignees(v).map(personOf).filter(Boolean).map((p) => ({ id: p.id, name: p.name })),
+  listTemplates, saveTemplate, deleteTemplate, digestUsers, markDigest, calendarRows, calEventsAfter, canSeeEvent, calShared,
   listLinks, createLink, deleteLink, linkByToken, linkPasswordOk, linkView, linkWrite,
   deleteUser, createInvite, inviteByToken, listInvites, revokeInvite, acceptInvite, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, purgeTombstones, attachPath,
 };
