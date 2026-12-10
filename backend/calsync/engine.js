@@ -96,10 +96,15 @@ function seal(obj) {
 }
 function unseal(s) {
   if (!s) return {};
-  const b = Buffer.from(String(s).slice(3), 'base64');
-  const d = crypto.createDecipheriv('aes-256-gcm', key(), b.subarray(0, 12));
-  d.setAuthTag(b.subarray(12, 28));
-  return JSON.parse(Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8'));
+  try {
+    const b = Buffer.from(String(s).slice(3), 'base64');
+    const d = crypto.createDecipheriv('aes-256-gcm', key(), b.subarray(0, 12));
+    d.setAuthTag(b.subarray(12, 28));
+    return JSON.parse(Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8'));
+  } catch {
+    // Chiave cambiata o persa (per esempio dopo un ripristino senza calendari.key).
+    throw new Error('Credenziali non leggibili: ricollega il calendario');
+  }
 }
 
 // ── HTTP ─────────────────────────────────────────────────────
@@ -387,8 +392,11 @@ function syncLink(userId, providerId) {
     const link = q.link.get(userId, providerId);
     const p = providers.get(providerId);
     if (!link || !p || !p.enabled()) return;
-    const ctx = makeCtx(link);
+    let ctx = null;
     try {
+      // Dentro il try: credenziali non leggibili (chiave persa) o stato
+      // rovinato finiscono in last_error invece di fermare il server.
+      ctx = makeCtx(link);
       await pushChanges(ctx);
       await p.pull(ctx);
       await pushChanges(ctx);
@@ -442,7 +450,8 @@ function dropCopies(ctx) {
 function disconnect(userId, providerId) {
   const link = q.link.get(userId, providerId);
   if (!link) return;
-  if (providers.has(providerId)) dropCopies(makeCtx(link));
+  // Senza makeCtx: scollegare deve riuscire anche con credenziali non più leggibili.
+  if (providers.has(providerId)) dropCopies({ uid: userId, p: providers.get(providerId), mapsOf: (origin) => q.ofOrigin.all(userId, providerId, origin) });
   else q.delMaps.run(userId, providerId);
   q.delLink.run(userId, providerId);
   tokens.delete(`${userId}:${providerId}`);
