@@ -1144,6 +1144,15 @@
     if (r.place && !Number.isFinite(r.place.lat)) setTimeout(() => toast(`Luogo «${r.place.name}» da impostare: apri il task`, 'Apri', () => openTask(S.task(saved.id))), 2600);
   }
   $('#quick').addEventListener('input', paintQuick);
+  // Incollare più righe nella barra: si apre Scrivi in blocco, una riga per task.
+  $('#quick').addEventListener('paste', (e) => {
+    const text = e.clipboardData?.getData('text') || '';
+    if (text.split(/\r?\n/).filter((l) => l.trim()).length < 2) return;
+    e.preventDefault();
+    const before = $('#quick').value.trim();
+    $('#quick').value = ''; qKeep = []; paintQuick();
+    openBulk({ text: (before ? before + '\n' : '') + text });
+  });
   $('#quick').addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('#quick').value = ''; qKeep = []; paintQuick(); $('#quick').blur(); } });
   $('#composer').addEventListener('submit', (e) => { e.preventDefault(); quickSave(); });
   $('#qParsed').addEventListener('click', (e) => { const b = e.target.closest('[data-qkeep]'); if (b) { qKeep.push(b.dataset.qkeep); paintQuick(); $('#quick').focus(); } });
@@ -2065,7 +2074,7 @@
     sheet.close();
     if (k === 'all') return deleteWithUndo(t.id);
     // Solo questa volta: passa alla prossima data, senza contarla come fatta.
-    const { status, completed_at, ...next } = M.nextAfterDone(t);
+    const { status, completed_at, last_done_at, ...next } = M.nextAfterDone(t);
     const old = { due_date: t.due_date, remind_at: t.remind_at, reminded_at: t.reminded_at };
     S.saveTask({ ...t, ...next });
     toast(`Saltato ${relDate(old.due_date).toLowerCase()}: ora ${relDate(next.due_date).toLowerCase()}`, 'Annulla', () => { const x = S.task(t.id); if (x) S.saveTask({ ...x, ...old }); });
@@ -2715,6 +2724,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Team</b><small>Gruppi di persone con cui condividere i progetti.</small></div><button class="btn sm" data-s="teams">Gestisci</button></div>`;
     if (shared()) html += `<div class="setRow"><div class="txt"><b>Carico di lavoro</b><small>Quanti task aperti ha ognuno, e quali sono in ritardo.</small></div><button class="btn sm" data-s="workload">Apri</button></div>`;
     html += `<div class="setRow"><div class="txt"><b>La tua settimana</b><small>Task fatti, giorni di fila, pomodori.</small></div><button class="btn sm" data-s="stats">Apri</button></div>`;
+    html += `<div class="setRow"><div class="txt"><b>Scrivi in blocco</b><small>Tanti task in una volta, uno per riga, o quelli esistenti da modificare come testo.</small></div><button class="btn sm" data-s="bulk">Apri</button></div>`;
+    html += `<div class="setRow"><div class="txt"><b>Registro attività</b><small>Cosa è stato creato, modificato, completato o eliminato, e quando. Si scarica in CSV.</small></div><button class="btn sm" data-s="activity">Apri</button></div>`;
     if (!S.isApp) html += `<div class="setRow"><div class="txt"><b>Scorciatoie da tastiera</b><small>N nuovo task, / cerca, 1 2 3 schede, ? aiuto.</small></div><button class="btn sm" data-s="keys">Mostra</button></div>`;
     html += grp('Integrazioni');
     if (!S.isApp || S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Link calendario (sola lettura)</b><small>Un link .ics da aggiungere come calendario da Internet in qualsiasi app: task con una data ed eventi.</small></div><div class="btns" id="calBtns"><button class="btn sm" data-s="calNew">Crea link</button></div></div><div id="calOut"></div>`;
@@ -2773,6 +2784,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         }
         if (s === 'projects') openProjects();
         if (s === 'stats') openStats();
+        if (s === 'bulk') openBulk();
+        if (s === 'activity') openActivity();
         if (s === 'workload') openWorkload();
         if (s === 'apiKeys') openApiKeys();
         if (s === 'import') openImport();
@@ -3355,6 +3368,219 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (!side.open) side.showModal();
   }
 
+  // ── Registro delle attività ─────────────────────────────────
+  // Tutto quello che è stato creato, modificato, completato o eliminato, dal
+  // più recente. Con il server lo tiene lui (tutti i dispositivi, email,
+  // notifiche); senza, il telefono. Si scarica come CSV o testo.
+  const A = window.RaptorActivity;
+  const actCtx = {
+    project: (id) => S.project(id)?.name || (id ? 'progetto eliminato' : 'nessuno'),
+    task: (id) => S.task(id)?.title || 'task eliminato',
+  };
+  const ACT_KINDS = [['', 'Tutto'], ['tasks', 'Task'], ['projects', 'Progetti'], ['events', 'Eventi'], ['alarms', 'Sveglie']];
+  function saveText(name, text, mime) {
+    if (S.native?.shareText) { S.native.shareText(name, text.length > 400000 ? text.slice(0, 400000) : text); return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: mime }));
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  function openActivity(kind = '') {
+    const body = $('#sideBody');
+    body.onchange = null; body.onclick = null; body.oninput = null;
+    let list = [], done = false, busy = false;
+    body.innerHTML = head('Registro attività') + `<div class="setList">
+      <p class="hint">Task, progetti, eventi e sveglie creati, modificati, completati o eliminati${S.hasServer() ? ', da tutti i dispositivi' : ' su questo telefono'}. Si tiene un anno.</p>
+      <div class="seg" role="group" aria-label="Mostra" id="actSeg">${ACT_KINDS.map(([k, l]) => `<button type="button" data-act-kind="${k}" aria-pressed="${k === kind}">${l}</button>`).join('')}</div>
+      <div class="btns"><button type="button" class="btn sm" data-act-exp="csv">${S.native?.shareText ? 'Condividi CSV' : 'Scarica CSV'}</button><button type="button" class="btn sm" data-act-exp="txt">${S.native?.shareText ? 'Condividi testo' : 'Scarica testo'}</button></div>
+      <div class="actList" id="actList" aria-live="polite"></div>
+      <button type="button" class="btn sm" id="actMore" hidden>Carica le precedenti</button></div>`;
+    const out = $('#actList', body);
+    const dayLabel = (ms) => { const d = M.ymd(new Date(ms)); return d === M.today() ? 'Oggi' : d === M.addDays(M.today(), -1) ? 'Ieri' : cap(longDate(d)); };
+    const draw = () => {
+      if (!list.length) { out.innerHTML = `<p class="hint">${busy ? 'Carico…' : 'Ancora niente da mostrare.'}</p>`; return; }
+      let day = '';
+      out.innerHTML = list.map((e) => {
+        const dl = dayLabel(e.at);
+        const h = dl !== day ? `<h3 class="setGroup">${esc((day = dl))}</h3>` : '';
+        const live = e.kind === 'tasks' && S.task(e.item_id) && !S.task(e.item_id).deleted;
+        const ch = (e.changes || []).map((c) => esc(A.changeText(c, actCtx))).join('<br>');
+        const t = new Date(e.at);
+        return h + `<div class="actItem act-${esc(e.action)}"><span class="actTime">${pad(t.getHours())}:${pad(t.getMinutes())}</span>
+          <div class="txt"><span><i class="actTag">${esc(A.ACTION_LABEL[e.action] || e.action)}</i> <small>${esc((A.KIND_LABEL[e.kind] || e.kind).toLowerCase())}</small></span>
+          ${live ? `<button type="button" class="actTitle" data-act-open="${esc(e.item_id)}">${esc(e.title || 'Senza titolo')}</button>` : `<b class="actTitle">${esc(e.title || 'Senza titolo')}</b>`}
+          ${ch ? `<small>${ch}</small>` : ''}${e.source || e.who ? `<small class="actSrc">${esc([e.who, e.source].filter(Boolean).join(' · '))}</small>` : ''}</div></div>`;
+      }).join('');
+    };
+    const more = async () => {
+      if (busy || done) return;
+      busy = true; draw();
+      try {
+        const got = await S.activity({ before: list.length ? list[list.length - 1].id : null, limit: 100, kind: kind || null });
+        list.push(...got);
+        done = got.length < 100;
+      } catch (err) { toast(err.message); done = true; }
+      busy = false;
+      draw();
+      $('#actMore', body).hidden = done;
+    };
+    body.onclick = async (e) => {
+      const k = e.target.closest('[data-act-kind]');
+      if (k) return openActivity(k.dataset.actKind);
+      const o = e.target.closest('[data-act-open]');
+      if (o) { side.close(); return openTask(S.task(o.dataset.actOpen)); }
+      if (e.target.closest('#actMore')) return more();
+      const x = e.target.closest('[data-act-exp]');
+      if (!x) return;
+      x.disabled = true;
+      try {
+        const all = [];
+        for (let i = 0; i < 20; i++) {
+          const got = await S.activity({ before: all.length ? all[all.length - 1].id : null, limit: 5000, kind: kind || null });
+          all.push(...got);
+          if (got.length < 5000) break;
+        }
+        if (!all.length) { toast('Registro vuoto'); return; }
+        const name = `raptor-attivita-${M.today()}`;
+        if (x.dataset.actExp === 'csv') saveText(name + '.csv', A.toCsv(all, actCtx), 'text/csv;charset=utf-8');
+        else saveText(name + '.txt', A.toText(all, actCtx), 'text/plain;charset=utf-8');
+      } catch (err) { toast(err.message); } finally { x.disabled = false; }
+    };
+    if (!side.open) side.showModal();
+    more();
+  }
+
+  // ── Scrivi in blocco ────────────────────────────────────────
+  // Un task per riga, come nella barra in basso: si aggiungono tanti task in
+  // una volta o si modificano quelli esistenti come testo (vedi bulk.js).
+  const BK = window.RaptorBulk;
+  const visibleTasks = () => [...new Set($$('#main [data-open]').map((el) => el.dataset.open))].map((id) => S.task(id)).filter((t) => t && !t.deleted);
+  const withChildren = (list) => { const out = [...list]; for (const t of list) for (const c of S.children(t.id)) if (!out.includes(c)) out.push(c); return out; };
+  function openBulk(opts = {}) {
+    const body = $('#sideBody');
+    body.onchange = null; body.onclick = null; body.oninput = null;
+    let editSet = withChildren((opts.tasks || []).filter((t) => t && !t.deleted));
+    let plan = null, timer = null;
+    const fmt = (list) => BK.format(list, { projects: S.projects(), children: (id) => S.children(id) });
+    const start = (editSet.length ? fmt(editSet) : '') + (opts.text ? opts.text.replace(/\r\n?/g, '\n').replace(/\n*$/, '\n') : '');
+    side.classList.add('wide');
+    body.innerHTML = head(editSet.length ? `Modifica ${editSet.length === 1 ? '1 task' : editSet.length + ' task'} come testo` : 'Scrivi in blocco') + `<div class="setList">
+      <p class="hint">Un task per riga, come nella barra: «venerdì alle 10 chiama Mario #lavoro !1». Righe rientrate: sottotask. <b>[x]</b> fatto, <b>[~]</b> in corso.
+      Nelle righe con <b>{id}</b> il titolo è a sinistra di «|», a destra data, ripetizione, promemoria, priorità e progetto: quello che togli si toglie dal task.</p>
+      <label class="sr" for="bkText">Task, uno per riga</label>
+      <textarea class="inp bkText" id="bkText" spellcheck="false" autocapitalize="sentences" placeholder="Comprare toner domani #ufficio&#10;Rinnovo licenze 2027-01-15 !1&#10;Riunione fornitori venerdì alle 10&#10;  Preparare listino">${esc(start)}</textarea>
+      <div class="btns"><button type="button" class="btn sm" data-bk="view">+ Task di questa vista</button><button type="button" class="btn sm" data-bk="log">Registro attività</button></div>
+      <label class="bkDel" id="bkDelBox" hidden><input type="checkbox" id="bkDel"> <span id="bkDelTxt"></span></label>
+      <div class="bkPrev" id="bkPrev" aria-live="polite"></div>
+      <div class="btns"><button type="button" class="btn primary grow" id="bkApply" disabled>Applica</button></div></div>`;
+    const ta = $('#bkText', body);
+    const summary = (f) => {
+      const p = f.project_id ? S.project(f.project_id)?.name : f.project_name ? f.project_name + ' (nuovo)' : '';
+      return [f.status && f.status !== 'todo' ? STATUS[f.status].toLowerCase() : '', f.due_date ? relDate(f.due_date).toLowerCase() + (f.due_time ? ' ' + f.due_time : '') : '',
+        f.repeat && f.repeat !== 'none' ? M.repeatLabel(f.repeat).toLowerCase() : '', f.remind && f.remind !== 'none' ? (f.remind === 'alarm' ? 'sveglia' : 'notifica') : '',
+        f.priority ? 'priorità ' + ['', 'alta', 'media', 'bassa'][f.priority] : '', p ? '#' + p : ''].filter(Boolean).join(' · ');
+    };
+    const change = (c) => (c.isNew ? `progetto: ${actCtx.project(c.from)} → ${c.to} (nuovo)` : A.changeText(c, actCtx));
+    const paint = () => {
+      plan = BK.plan(ta.value, { tasks: editSet, projects: S.projects(), parse: (x, o) => P.parse(x, o), places: savedPlaces() });
+      const c = plan.counts;
+      const del = $('#bkDel', body).checked;
+      $('#bkDelBox', body).hidden = !plan.removed.length;
+      $('#bkDelTxt', body).textContent = `Elimina ${plan.removed.length === 1 ? 'il task' : 'i ' + plan.removed.length + ' task'} di cui hai tolto la riga`;
+      const n = c.new + c.edit + (del ? plan.removed.length : 0);
+      const btn = $('#bkApply', body);
+      btn.disabled = !n || c.error > 0;
+      btn.textContent = c.error ? `${c.error === 1 ? '1 riga da correggere' : c.error + ' righe da correggere'}` : n ? 'Applica: ' + [c.new && `${c.new} ${c.new === 1 ? 'nuovo' : 'nuovi'}`, c.edit && `${c.edit} ${c.edit === 1 ? 'modificato' : 'modificati'}`, del && plan.removed.length && `${plan.removed.length} da eliminare`].filter(Boolean).join(', ') : 'Niente da cambiare';
+      const rows = plan.items.filter((i) => i.type !== 'same').slice(0, 300).map((i) => {
+        const what = i.type === 'error' ? esc(i.error) : i.type === 'new' ? esc(summary(i.fields) || 'senza data') : i.changes.map((x) => esc(change(x))).join('<br>');
+        const title = i.type === 'error' ? i.text.trim() : i.type === 'new' ? i.fields.title : i.task.title;
+        return `<div class="bkRow bk-${i.type}"><span class="bkN">${i.n}</span><div class="txt"><span><i class="actTag">${{ new: i.parent ? 'Nuovo sottotask' : 'Nuovo', edit: 'Modifica', error: 'Da correggere' }[i.type]}</i> <b>${esc(title)}</b></span><small>${what}</small></div></div>`;
+      });
+      if (del) for (const t of plan.removed) rows.push(`<div class="bkRow bk-del"><span class="bkN">–</span><div class="txt"><span><i class="actTag">Elimina</i> <b>${esc(t.title)}</b></span></div></div>`);
+      $('#bkPrev', body).innerHTML = rows.join('');
+    };
+    body.oninput = (e) => { if (e.target === ta) { clearTimeout(timer); timer = setTimeout(paint, 180); } };
+    body.onchange = (e) => { if (e.target.id === 'bkDel') paint(); };
+    body.onclick = (e) => {
+      const b = e.target.closest('[data-bk]');
+      if (b?.dataset.bk === 'log') return openActivity();
+      if (b?.dataset.bk === 'view') {
+        const add = withChildren(visibleTasks()).filter((t) => !editSet.includes(t));
+        if (!add.length) return toast('Nessun altro task in questa vista');
+        editSet = [...editSet, ...add];
+        ta.value = ta.value.replace(/\n*$/, ta.value.trim() ? '\n' : '') + fmt(add);
+        return paint();
+      }
+      if (e.target.closest('#bkApply')) applyBulk(plan, $('#bkDel', body).checked);
+    };
+    if (!side.open) side.showModal();
+    paint();
+    ta.focus();
+  }
+  side.addEventListener('close', () => side.classList.remove('wide'));
+  function applyBulk(plan, del) {
+    if (!plan || plan.counts.error) return;
+    const d = composeDefaults();
+    // Progetti nuovi: uno per nome, anche se compare in più righe.
+    const made = new Map();
+    const projectFor = (name) => {
+      const k = name.toLowerCase();
+      if (!made.has(k)) {
+        const used = S.projects().map((p) => p.color);
+        made.set(k, S.saveProject({ name, color: SWATCHES.find((c) => !used.includes(c)) || SWATCHES[0] }).id);
+      }
+      return made.get(k);
+    };
+    // Annulla: i task nuovi si eliminano, quelli toccati tornano com'erano.
+    const touched = new Set();
+    for (const i of plan.items) if (i.type === 'edit') touched.add(i.id);
+    if (del) for (const t of plan.removed) { touched.add(t.id); for (const c of S.children(t.id)) touched.add(c.id); }
+    const snap = [...touched].map((id) => ({ ...S.task(id) }));
+    const created = [];
+    const idOf = new Map();
+    let n = 0, edited = 0, closed = 0;
+    for (const i of plan.items) {
+      const f = i.fields;
+      if (i.type === 'new') {
+        const parent = i.parent ? (i.parent.type === 'new' ? idOf.get(i.parent) : i.parent.id) : null;
+        const pt = parent ? S.task(parent) : null;
+        let due = f.due_date || null;
+        if (f.remind && f.remind !== 'none' && !due) due = M.today();
+        const saved = S.saveTask({
+          title: f.title, status: f.status || 'todo', parent_id: parent || null,
+          project_id: pt ? pt.project_id : f.project_id || (f.project_name ? projectFor(f.project_name) : d.project_id || null),
+          due_date: due, due_time: due ? f.due_time || null : null, repeat: f.repeat || 'none', priority: f.priority || 0,
+          remind: f.remind || 'none', remind_offset: f.remind_offset || 0, place: f.place && Number.isFinite(f.place.lat) ? f.place : null,
+          position: Date.now() + n,
+        });
+        idOf.set(i, saved.id); created.push(saved.id); n++;
+      } else if (i.type === 'edit') {
+        const patch = { id: i.id };
+        let finish = false;
+        for (const c of i.changes) {
+          if (c.f === 'status' && c.to === 'done') { finish = true; continue; }
+          patch[c.f] = c.isNew ? projectFor(c.to) : c.to;
+        }
+        if ('due_date' in patch && !patch.due_date) patch.due_time = null;
+        if (Object.keys(patch).length > 1) S.saveTask(patch);
+        // Segnato fatto: come la spunta, così un ricorrente passa alla data dopo.
+        if (finish) { S.toggleDone(i.id); closed++; }
+        edited++;
+      }
+    }
+    let removed = 0;
+    if (del) for (const t of plan.removed) if (S.task(t.id) && !S.task(t.id).deleted) { S.deleteTask(t.id); removed++; }
+    side.close();
+    if (closed) roar();
+    buzz(12);
+    const msg = [n && `${n} ${n === 1 ? 'aggiunto' : 'aggiunti'}`, edited && `${edited} ${edited === 1 ? 'modificato' : 'modificati'}`, removed && `${removed} ${removed === 1 ? 'eliminato' : 'eliminati'}`].filter(Boolean).join(', ');
+    toast(msg ? cap(msg) : 'Niente da cambiare', msg ? 'Annulla' : null, () => {
+      for (const id of created) S.deleteTask(id);
+      for (const t of snap) S.saveTask(t);
+    });
+  }
+
   // ── Statistiche della settimana ─────────────────────────────
   // Task chiusi negli ultimi 7 giorni, confronto con i 7 prima, giorni di
   // fila con almeno un task fatto, tempo dei pomodori. Raptor festeggia se
@@ -3489,7 +3715,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   }
 
   // ── Scorciatoie da tastiera (web) ───────────────────────────
-  const KEYS = [['Ctrl K', 'Barra comandi: cerca, crea, sposta'], ['Ctrl clic', 'Seleziona più task'], ['N', 'Nuovo task'], ['E', 'Nuovo evento'], ['A', 'Sveglie'], ['/', 'Cerca'], ['1 2 3', 'Oggi, Prossimi, Progetti'], ['S', 'Statistiche della settimana'],
+  const KEYS = [['Ctrl K', 'Barra comandi: cerca, crea, sposta'], ['Ctrl clic', 'Seleziona più task'], ['N', 'Nuovo task'], ['E', 'Nuovo evento'], ['A', 'Sveglie'], ['/', 'Cerca'], ['1 2 3', 'Oggi, Prossimi, Progetti'], ['S', 'Statistiche della settimana'], ['T', 'Modifica come testo i task della vista'],
     ['P', 'Ferma o riprendi il pomodoro'], ['G', 'Vai a oggi nel calendario'], ['Esc', 'Chiudi pannello o ricerca'], ['Ctrl Invio', 'Salva il task'], ['?', 'Questo aiuto']];
   function openKeys() {
     const body = $('#sideBody');
@@ -3515,6 +3741,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       f: () => $('#btnSearch').click(),
       1: () => go('oggi', { sel: null }), 2: () => go('prossimi'), 3: () => go('progetti', { sel: null }),
       s: openStats, '?': openKeys,
+      t: () => openBulk({ tasks: sel.size ? [...sel].map((id) => S.task(id)) : visibleTasks() }),
       g: () => { const d = new Date(); go('prossimi', { cal: 'month', sel: M.today(), month: { y: d.getFullYear(), m: d.getMonth() } }); },
       p: () => { const st = pomoGet(); if (!st) return toast('Avvia un pomodoro da un task'); pomoSet(st.paused != null ? { ...st, end: Date.now() + st.paused, paused: null } : { ...st, paused: pomoLeft(st) }); },
     }[k];
@@ -3545,7 +3772,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // dalla barra comandi. Le azioni valgono per tutti i selezionati, con Annulla.
   const sel = new Set();
   const SEL_ACTS = [['done', 'check', 'Fatto'], ['today', 'sun', 'Oggi'], ['tomorrow', 'later', 'Domani'], ['date', 'cal', 'Data'],
-    ['project', 'folder', 'Progetto'], ['prio', 'flag', 'Priorità'], ['delete', 'trash', 'Elimina']];
+    ['project', 'folder', 'Progetto'], ['prio', 'flag', 'Priorità'], ['text', 'notes', 'Testo'], ['delete', 'trash', 'Elimina']];
   $('#selBar').innerHTML = `<div class="selTop"><button type="button" class="iconBtn" data-sel="close" aria-label="Esci dalla selezione">${ic('close')}</button><b id="selN" aria-live="polite"></b><button type="button" class="selAll" data-sel="all">Tutti</button></div>
     <div class="selActs">${SEL_ACTS.map(([k, i, l]) => `<button type="button" data-sel="${k}" class="${k === 'delete' ? 'danger' : ''}">${ic(i)}<span>${l}</span></button>`).join('')}</div>`;
   function pick(id, on) {
@@ -3603,6 +3830,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (k === 'project') return pickSheet('Sposta in', projOpts((p) => bulk(`in ${p.name}`, (t) => S.saveTask({ id: t.id, project_id: p.id }))));
     if (k === 'prio') return pickSheet('Priorità', prioOpts((n, l) => bulk(`priorità ${l.toLowerCase()}`, (t) => S.saveTask({ id: t.id, priority: n }))));
     if (k === 'delete') return bulk('eliminati', (t) => S.deleteTask(t.id));
+    if (k === 'text') { const list = [...sel].map((id) => S.task(id)); clearSel(); return openBulk({ tasks: list }); }
   });
 
   // ── Barra comandi (Ctrl+K o il tasto >_) ────────────────────
@@ -3637,6 +3865,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       { label: 'Seleziona più task', icon: 'subs', run: () => { const f = $('#main [data-open]'); if (f) pick(f.dataset.open, true); else toast('Nessun task qui'); } },
       { label: 'Cerca nei task', hint: '/', icon: 'search', run: () => $('#btnSearch').click() },
       { label: 'La tua settimana', hint: 'S', icon: 'chart', run: openStats },
+      { label: 'Scrivi in blocco: più task, uno per riga', icon: 'notes', run: () => openBulk() },
+      { label: 'Modifica come testo i task di questa vista', hint: 'T', icon: 'notes', run: () => openBulk({ tasks: visibleTasks() }) },
+      { label: 'Registro attività', icon: 'clock', run: () => openActivity() },
       ...(shared() ? [{ label: 'Carico di lavoro', icon: 'chart', run: () => openWorkload(ui.tab === 'progetto' ? ui.project : null) }] : []),
       { label: 'Impostazioni', icon: 'gear', run: openSettings },
       { label: 'Tema scuro', icon: 'moon', run: () => setTheme('dark') },

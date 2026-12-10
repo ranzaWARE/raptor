@@ -966,3 +966,25 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .chkRow.inline{ display: inline-flex; align-items: center; gap: 6px; margin-right: 12px; font-size: 14px; }
 .apiDoc summary{ cursor: pointer; font-weight: 600; }
 .apiDoc pre{ white-space: pre-wrap; font-size: 12px; background: var(--surface-sunken); padding: 10px; border-radius: 8px; overflow-x: auto; }
+
+/* ── Registro attività e Scrivi in blocco ─────────────────── */
+dialog.sheet.wide{ max-width: 880px; }
+.actList{ display: flex; flex-direction: column; }
+.actItem, .bkRow{ display: flex; gap: 12px; align-items: flex-start; padding: 9px 0; border-top: 1px solid var(--border-soft); }
+.actList .setGroup + .actItem{ border-top: 0; }
+.actItem .txt, .bkRow .txt{ display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.actItem small, .bkRow small{ color: var(--text-muted); font-size: 13px; overflow-wrap: anywhere; }
+.actTime, .bkN{ font-variant-numeric: var(--auror-num); color: var(--text-muted); font-size: 13px; min-width: 40px; padding-top: 2px; }
+.actTitle{ font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+button.actTitle{ border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; }
+.actTag{ font-style: normal; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 2px 7px; border-radius: 999px; background: var(--surface-sunken); color: var(--text-secondary); }
+.act-created .actTag, .bk-new .actTag{ background: var(--accent-soft); color: var(--accent); }
+.act-done .actTag{ background: var(--auror-success); color: #fff; }
+.act-deleted .actTag, .bk-del .actTag, .bk-error .actTag{ background: var(--danger-soft); color: var(--danger); }
+.bk-error small{ color: var(--danger); }
+.actSrc{ font-size: 12px !important; }
+textarea.bkText{ min-height: 260px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; line-height: 1.55; white-space: pre; overflow-x: auto; tab-size: 2; }
+.bkPrev{ display: flex; flex-direction: column; max-height: 34vh; overflow-y: auto; }
+.bkPrev:empty{ display: none; }
+.bkDel{ display: flex; gap: 8px; align-items: center; font-size: 14px; color: var(--danger); }
+.bkDel input{ width: 18px; height: 18px; }

@@ -645,3 +645,30 @@ test('task: scadenza (entro quando) separata dalla data', async () => {
   assert.equal(t.deadline, '2026-12-20');
   assert.equal(t.due_date, null);
 });
+
+test('registro attività: creazioni, modifiche, fatti, eliminazioni e da dove arrivano', async () => {
+  const c = asUser('marco');
+  const id = uid(), rid = uid();
+  const t0 = Date.now();
+  const row = { id, title: 'Registro uno', status: 'todo', due_date: '2026-12-10', updated_at: t0, created_at: t0 };
+  const rec = { id: rid, title: 'Ricorrente', status: 'todo', repeat: 'daily', due_date: M.today(), updated_at: t0, created_at: t0 };
+  await c('/api/sync', { body: { since: 0, tasks: [row, rec] } });
+  await c('/api/sync', { body: { since: 0, tasks: [{ ...row, due_date: '2026-12-11', position: 5, updated_at: t0 + 10 }] } });
+  // solo la posizione: niente nel registro
+  await c('/api/sync', { body: { since: 0, tasks: [{ ...row, due_date: '2026-12-11', position: 9, updated_at: t0 + 20 }] } });
+  await c(`/api/tasks/${rid}/done`, { body: {} });
+  await c('/api/sync', { body: { since: 0, tasks: [{ ...row, due_date: '2026-12-11', position: 9, deleted: 1, updated_at: t0 + 30 }] } });
+  const r = await c('/api/activity?kind=tasks');
+  const mine = r.json.entries.filter((e) => e.item_id === id || e.item_id === rid).reverse();
+  assert.deepStrictEqual(mine.map((e) => [e.title, e.action]), [['Registro uno', 'created'], ['Ricorrente', 'created'], ['Registro uno', 'updated'], ['Ricorrente', 'done'], ['Registro uno', 'deleted']]);
+  assert.deepStrictEqual(mine[2].changes, [{ f: 'due_date', from: '2026-12-10', to: '2026-12-11' }]);
+  assert.equal(mine[0].source, 'test');  // il nome del dispositivo
+  assert.equal(mine[3].source, 'notifica');
+  // paginazione e isolamento
+  const page = await c(`/api/activity?limit=1&before=${mine[2].id}`);
+  assert.equal(page.json.entries.length, 1);
+  assert.ok(page.json.entries[0].id < mine[2].id);
+  assert.equal((await client()('/api/activity')).status, 401);
+  const o = asUser('ospite');
+  assert.ok(!(await o('/api/activity')).json.entries.some((e) => e.item_id === id));
+});
