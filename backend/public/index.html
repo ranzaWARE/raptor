@@ -87,6 +87,7 @@
       <h2 id="taskSheetTitle">Nuovo task</h2>
       <button type="button" class="iconBtn" data-close aria-label="Chiudi"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
+    <p class="hint roNote" id="fReadOnly" hidden>Progetto condiviso in sola lettura: puoi guardare, non modificare.</p>
     <div class="seg kindSeg" id="fKind" role="group" aria-label="Cosa aggiungi">
       <button type="button" data-kind="task" aria-pressed="true">Task</button>
       <button type="button" data-kind="event">Evento</button>
@@ -118,6 +119,8 @@
         <input class="inp" id="fSubNew" placeholder="Aggiungi un sottotask" maxlength="500" autocomplete="off" enterkeyhint="send">
         <button type="button" class="iconBtn" id="fSubAdd" aria-label="Aggiungi sottotask"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
+      <button type="button" class="btn sm" id="fExplode" hidden>Rendi i sottotask task singoli</button>
+      <div id="fExplodeAsk" hidden></div>
     </div>
     <div class="field" id="fDepsBox" hidden>
       <span class="lbl" id="lblDeps">Dipende da</span>
@@ -147,6 +150,15 @@
     <div class="grid2 more-project more-repeat">
       <label class="field more-project"><span>Progetto</span><select class="inp" id="fProject"></select></label>
       <label class="field more-repeat"><span>Ripeti</span><select class="inp" id="fRepeat"></select></label>
+    </div>
+    <div class="field" id="fLabelBox">
+      <label class="lbl" for="fLabelIn">Etichette</label>
+      <div class="chips wrap lblRow"><span id="fLabels" class="chips wrap"></span><input class="inp sm" id="fLabelIn" list="labelList" maxlength="40" placeholder="+ etichetta" autocomplete="off" enterkeyhint="done"></div>
+      <datalist id="labelList"></datalist>
+    </div>
+    <div class="field" id="fWhoBox" hidden>
+      <span class="lbl" id="lblWho">Assegnato a</span>
+      <div class="chips wrap" role="group" aria-labelledby="lblWho" id="fWho"></div>
     </div>
     <div class="field more-priority">
       <span class="lbl" id="lblPriority">Priorità</span>
@@ -194,6 +206,16 @@
       <div class="files" id="fFiles"></div>
       <label class="btn sm fileBtn"><input type="file" id="fFileIn" multiple hidden>+ Aggiungi file o foto</label>
     </div>
+    <div class="field" id="fTalkBox" hidden>
+      <div class="seg mini talkSeg" role="group" aria-label="Commenti e storico" id="fTalkSeg"><button type="button" data-talk="comments" aria-pressed="true">Commenti</button><button type="button" data-talk="activity" aria-pressed="false">Storico</button></div>
+      <div class="talk" id="fTalk" aria-live="polite"></div>
+      <div class="commentAdd" id="fCommentAdd">
+        <label class="sr" for="fComment">Nuovo commento</label>
+        <textarea class="inp" id="fComment" rows="2" maxlength="5000" placeholder="Scrivi un commento… @nome per citare"></textarea>
+        <div class="mentList" id="fMention" hidden></div>
+        <button type="button" class="btn sm" id="fCommentSend">Invia</button>
+      </div>
+    </div>
     <button type="button" class="btn primary" id="fDone" hidden>Segna come fatto</button>
     <div class="btns">
       <button type="button" class="btn danger" id="fDelete" hidden>Elimina</button>
@@ -204,7 +226,7 @@
       <button type="button" class="btn danger" data-del="all">Tutta la serie</button>
       <button type="button" class="btn" data-del="no">Annulla</button>
     </div>
-    <p class="help" id="fHelp">Scrivi come parli: domani, venerdì alle 9, tra 2 ore, ogni lunedì, #progetto, avvisami. I pulsanti servono solo per cambiare quello che ho capito.</p>
+    <p class="help" id="fHelp">Scrivi come parli: domani, venerdì alle 9, tra 2 ore, ogni lunedì, #progetto, @persona, *etichetta, avvisami. I pulsanti servono solo per cambiare quello che ho capito.</p>
   </form>
 </dialog>
 
@@ -214,6 +236,7 @@
 
 <script src="js/model.js"></script>
 <script src="js/board.js"></script>
+<script src="js/templates.js"></script>
 <script src="js/plan.js"></script>
 <script src="js/store.js"></script>
 <script src="js/parse.js"></script>

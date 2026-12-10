@@ -1,0 +1,56 @@
+// Mail in uscita (facoltativa): serve solo per gli inviti. Senza SMTP nel
+// file .env l'amministratore copia il link e lo manda come vuole.
+const nodemailer = require('nodemailer');
+
+const cfg = () => ({
+  host: process.env.SMTP_HOST || '',
+  port: Number(process.env.SMTP_PORT || 587),
+  secure: process.env.SMTP_TLS === 'true' || Number(process.env.SMTP_PORT) === 465,
+  user: process.env.SMTP_USER || '',
+  pass: process.env.SMTP_PASS || '',
+  from: process.env.SMTP_FROM || process.env.SMTP_USER || '',
+  rejectUnauthorized: process.env.SMTP_TLS_REJECT_UNAUTHORIZED !== 'false',
+});
+const enabled = () => { const c = cfg(); return !!(c.host && c.from); };
+
+let transport = null, key = '';
+function transporter() {
+  const c = cfg();
+  const k = JSON.stringify(c);
+  if (!transport || k !== key) {
+    transport = nodemailer.createTransport({ host: c.host, port: c.port, secure: c.secure,
+      auth: c.user ? { user: c.user, pass: c.pass } : undefined, tls: { rejectUnauthorized: c.rejectUnauthorized } });
+    key = k;
+  }
+  return transport;
+}
+
+const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+async function sendInvite(to, { url, by, org }) {
+  const where = org ? `Raptor di ${org}` : 'Raptor';
+  const text = `${by} ti invita su ${where}.\n\nApri questo link per scegliere nome utente e password (vale 7 giorni):\n${url}\n`;
+  await transporter().sendMail({
+    from: cfg().from, to, subject: `Invito su ${where}`, text,
+    html: `<p>${esc(by)} ti invita su <b>${esc(where)}</b>.</p><p><a href="${esc(url)}">Crea il tuo account</a> (il link vale 7 giorni).</p>`,
+  });
+}
+
+// Notifica (task assegnato, commento, promemoria): testo semplice e un link all'app.
+async function sendNotice(to, { subject, text, url, org }) {
+  const where = org ? `Raptor · ${org}` : 'Raptor';
+  await transporter().sendMail({
+    from: cfg().from, to, subject: `${subject} · ${where}`,
+    text: `${text}\n\n${url ? 'Apri Raptor: ' + url + '\n\n' : ''}Ricevi questa mail perché l'hai attivata in Raptor › Impostazioni › Notifiche via email.\n`,
+    html: `<p>${esc(text).replace(/\n/g, '<br>')}</p>${url ? `<p><a href="${esc(url)}">Apri Raptor</a></p>` : ''}<p style="color:#777;font-size:12px">Ricevi questa mail perché l'hai attivata in Raptor › Impostazioni › Notifiche via email.</p>`,
+  });
+}
+async function sendVerify(to, { url, org }) {
+  const where = org ? `Raptor di ${org}` : 'Raptor';
+  await transporter().sendMail({
+    from: cfg().from, to, subject: `Conferma l'indirizzo per ${where}`,
+    text: `Per ricevere le notifiche di ${where} a questo indirizzo apri il link (vale 24 ore):\n${url}\n\nSe non l'hai chiesto tu, ignora questa mail.`,
+    html: `<p>Per ricevere le notifiche di <b>${esc(where)}</b> a questo indirizzo <a href="${esc(url)}">conferma qui</a> (vale 24 ore).</p><p>Se non hai chiesto tu questa mail, ignorala.</p>`,
+  });
+}
+
+module.exports = { enabled, sendInvite, sendNotice, sendVerify };

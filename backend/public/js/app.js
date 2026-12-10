@@ -29,6 +29,7 @@
     close: '<path d="M6 6l12 12M18 6 6 18"/>', notes: '<path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6"/>',
     sub: '<path d="M6 4v7a4 4 0 0 0 4 4h9"/><path d="m15 11 4 4-4 4"/>',
     people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/>',
+    link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
     pin: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
     timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2.5h5"/>',
     chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
@@ -44,6 +45,7 @@
     cal: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
     folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>',
     flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+    copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
     trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
     moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
@@ -75,6 +77,7 @@
     tab: TABS.includes(localStorage.getItem('raptor.tab')) ? localStorage.getItem('raptor.tab') : 'oggi',
     project: localStorage.getItem('raptor.openProject') || null,   // id, o 'none' per i task senza progetto
     projView: ['list', 'gantt'].includes(localStorage.getItem('raptor.projView')) ? localStorage.getItem('raptor.projView') : 'kanban',
+    swim: localStorage.getItem('raptor.swim') === 'on',
     gZoom: localStorage.getItem('raptor.gZoom') === 'week' ? 'week' : 'day',
     gDone: false,
     gx: null, gy: 0, gKey: null,   // scorrimento del Gantt
@@ -166,6 +169,64 @@
     return { late, todayAll, next, rest, done, total: late.length + todayAll.length + done.length };
   }
 
+  // ── Più utenti ──────────────────────────────────────────────
+  // Persone di un progetto condiviso (per assegnare i task) e permesso.
+  const people = (pid) => S.project(pid)?.people || [];
+  const shared = () => S.projects().some((p) => p.people?.length > 1);
+  const peopleNames = (pid) => Object.fromEntries(people(pid).map((x) => [x.id, x.name.split(/\s+/)[0]]));
+  // «#madre#figlio» con progetti che non ci sono: si creano, uno dentro l'altro.
+  function createProjectPath(r) {
+    let parent = r.project_parent_id || null;
+    const names = r.project_missing?.length ? r.project_missing : [r.project_name.charAt(0).toUpperCase() + r.project_name.slice(1)];
+    for (const name of names) {
+      const used = S.projects().map((p) => p.color);
+      const mom = parent && S.project(parent);
+      parent = S.saveProject({ name, parent_id: parent, color: mom ? mom.color : SWATCHES.find((c) => !used.includes(c)) || SWATCHES[0] }).id;
+    }
+    return parent;
+  }
+  // Progetti in ordine ad albero, con la profondità e il percorso «Madre › Figlio».
+  function projTree() {
+    const all = S.projects();
+    const ids = new Set(all.map((p) => p.id));
+    const kids = (id) => all.filter((p) => (p.parent_id && ids.has(p.parent_id) ? p.parent_id : null) === id);
+    const out = [];
+    const walk = (id, depth, path) => { for (const p of kids(id)) { if (out.some((x) => x.p.id === p.id) || depth > 5) continue; const pa = [...path, p.name]; out.push({ p, depth, path: pa.join(' › ') }); walk(p.id, depth + 1, pa); } };
+    walk(null, 0, []);
+    return out;
+  }
+  const projPath = (id) => projTree().find((x) => x.p.id === id)?.path || S.project(id)?.name || '';
+  // Il progetto e tutti i suoi sottoprogetti.
+  function projFamily(id) {
+    const out = new Set([id]);
+    let grew = true;
+    while (grew) { grew = false; for (const p of S.projects()) if (p.parent_id && out.has(p.parent_id) && !out.has(p.id)) { out.add(p.id); grew = true; } }
+    return out;
+  }
+  // Tutte le persone dei progetti condivisi, per «@nome» nella barra.
+  const allPeople = () => { const m = new Map(); for (const p of S.projects()) for (const x of p.people || []) m.set(x.id, x); return [...m.values()]; };
+  const readOnly = (pid) => S.project(pid)?.role === 'read';
+  // Etichette: quelle dei task che vedo (anche degli altri, nei progetti
+  // condivisi), le più usate prima. Il colore viene dal nome.
+  function allLabels() {
+    const n = new Map();
+    for (const t of S.tasks()) for (const l of t.labels || []) { const k = l.toLowerCase(); const c = n.get(k) || { l, n: 0 }; c.n++; n.set(k, c); }
+    return [...n.values()].sort((a, b) => b.n - a.n || a.l.localeCompare(b.l)).map((x) => x.l);
+  }
+  const LABEL_HUES = [12, 32, 48, 95, 150, 175, 200, 225, 260, 290, 320, 345];
+  const labelColor = (l) => { let h = 0; for (const ch of l.toLowerCase()) h = (h * 31 + ch.codePointAt(0)) >>> 0; return `hsl(${LABEL_HUES[h % LABEL_HUES.length]} 60% 45%)`; };
+  const initials = (n) => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+  const ROLE_LABEL = { read: 'Sola lettura', write: 'Lettura e scrittura', admin: 'Admin', owner: 'Proprietario' };
+  const roleSelect = (cur, attrs) => `<select class="inp sm" ${attrs}>${['read', 'write', 'admin'].map((r) => `<option value="${r}" ${r === cur ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select>`;
+  function whoHtml(t) {
+    const ids = t.assignees || [];
+    if (!ids.length) return '';
+    const ps = people(t.project_id);
+    const names = ids.map((id) => ps.find((x) => x.id === id)?.name).filter(Boolean);
+    if (!names.length) return '';
+    return `<span class="who" title="Assegnato a ${esc(names.join(', '))}">${names.slice(0, 3).map((n) => `<i class="av">${esc(initials(n))}</i>`).join('')}${names.length > 3 ? '+' + (names.length - 3) : ''}<span class="sr">Assegnato a ${esc(names.join(', '))}</span></span>`;
+  }
+
   // ── Pezzi di markup ─────────────────────────────────────────
   function metaHtml(t, { date = true, project = true, time = true } = {}) {
     const late = isLate(t);
@@ -192,6 +253,9 @@
     if (t.status !== 'done' && t.remind === 'alarm') parts.push(`<span class="al">${ic('alarm')}<span class="sr">Sveglia</span></span>`);
     if (t.status !== 'done' && t.remind === 'notify') parts.push(`<span class="nt">${ic('bell')}<span class="sr">Notifica</span></span>`);
     if (t.notes) parts.push(`<span title="Ha delle note">${ic('notes')}<span class="sr">Note</span></span>`);
+    for (const l of (t.labels || []).slice(0, 4)) parts.push(`<span class="tlab" style="--lc:${esc(labelColor(l))}">${esc(l)}</span>`);
+    const who = whoHtml(t);
+    if (who) parts.push(who);
     return `<span class="meta">${parts.join('')}</span>`;
   }
   // Priorità: un bordo colorato a sinistra (rosso alta, ambra media, blu bassa).
@@ -327,7 +391,7 @@
 
   // ── Progetti ────────────────────────────────────────────────
   function projectList() {
-    const list = S.projects().map((p) => ({ id: p.id, name: p.name, color: p.color }));
+    const list = projTree().map(({ p, depth, path }) => ({ id: p.id, name: p.name, color: p.color, depth, path }));
     if (open().some((t) => !S.project(t.project_id))) list.push({ id: 'none', name: 'Senza progetto', color: NO_PROJECT });
     return list;
   }
@@ -338,12 +402,13 @@
       const late = mine.filter(isLate).sort(byDue)[0];
       const nx = mine.filter((t) => t.due_date && !isLate(t)).sort(byDue)[0];
       const line = late ? `<span class="late">In ritardo: ${esc(late.title)}</span>` : nx ? `Prossimo: ${esc(relDate(nx.due_date).toLowerCase())}${nx.due_time ? ' ' + esc(nx.due_time) : ''}` : 'Niente in programma';
-      return `<button class="pcard" data-proj="${esc(p.id)}" style="--c:${esc(p.color)}">
-        <span class="txt"><b>${esc(p.name)}</b><small>${mine.length - doing} da fare${doing ? ' · ' + doing + ' in corso' : ''}${S.project(p.id)?.owner ? ' · di ' + esc(S.project(p.id).owner) : S.project(p.id)?.members ? ' · condiviso' : ''}</small><small>${line}</small></span>
+      const subs = S.projects().filter((x) => x.parent_id === p.id).length;
+      return `<button class="pcard ${p.depth ? 'sub' : ''}" data-proj="${esc(p.id)}" style="--c:${esc(p.color)};--d:${p.depth || 0}">
+        <span class="txt"><b>${p.depth ? '<span class="subMark" aria-hidden="true">↳</span>' : ''}${esc(p.name)}${p.depth ? `<span class="sr"> (dentro a ${esc(p.path.split(' › ').slice(0, -1).join(' › '))})</span>` : ''}</b><small>${mine.length - doing} da fare${doing ? ' · ' + doing + ' in corso' : ''}${S.project(p.id)?.owner ? ' · di ' + esc(S.project(p.id).owner) : S.project(p.id)?.members ? ' · condiviso' : ''}</small><small>${line}${subs ? ` · ${subs} ${subs === 1 ? 'sottoprogetto' : 'sottoprogetti'}` : ''}</small></span>
         <span class="num">${mine.length}</span>${ic('right')}</button>`;
     }).join('');
     return `<div class="list">${cards || emptyHtml('aspetta', 'Nessun progetto', 'I progetti raggruppano i task: lavoro, casa, un cliente.')}
-      <button class="addCol" data-act="projects">+ Nuovo progetto</button>
+      <div class="projAdd"><button class="addCol" data-act="projects">+ Nuovo progetto</button><button class="addCol" data-act="templates">${ic('copy')}Da un modello</button></div>
       <p class="note">Il Kanban è dentro ogni progetto: è lì che serve, per il lavoro a fasi.</p></div>`;
   }
   function currentProject() {
@@ -362,10 +427,27 @@
       for (const t of mine) { const c = B.colOf(t, list); if (c) by.get(c.id).push(t); }
       const card = (t) => `<button class="card ${t.status === 'done' ? 'done' : ''} ${prioCls(t)}" data-open="${t.id}" data-drag="${t.id}">
             <span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, { project: false })}</button>`;
+      // Corsie per persona: una riga per chi è nel progetto, più «Nessuno».
+      // Un task assegnato a due persone sta in entrambe le corsie.
+      const ps = people(p.id);
+      if (ui.swim && real && ps.length > 1) {
+        const lanes = [...ps.map((x) => ({ id: x.id, name: x.name })), { id: 0, name: 'Nessuno' }];
+        const inLane = (t, l) => (l.id ? (t.assignees || []).includes(l.id) : !(t.assignees || []).length);
+        return `<div class="lanes">${lanes.map((l) => {
+          const n = mine.filter((t) => t.status !== 'done' && inLane(t, l)).length;
+          return `<section class="lane" aria-label="${esc(l.name)}"><h2 class="laneHead">${l.id ? `<span class="av">${esc(initials(l.name))}</span>` : ''}<span>${esc(l.name)}${l.id === S.me() ? ' (tu)' : ''}</span><small>${n === 1 ? "1 aperto" : n + " aperti"}</small></h2>
+          <div class="board">${list.map((c) => {
+            const all = by.get(c.id).filter((t) => inLane(t, l));
+            const items = c.status === 'done' ? all.sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0)).slice(0, 10) : all.sort(byDue);
+            return `<div class="col" data-drop="col:${esc(c.id)}:${l.id}"><div class="colHead"><h3><i class="st-${c.status}"></i><span class="cn">${esc(c.name)}</span></h3><span class="count">${all.length}</span></div>
+              ${items.map(card).join('')}<button class="addCol" data-new-col="${esc(c.id)}" data-new-lane="${l.id}" aria-label="Aggiungi in ${esc(c.name)} per ${esc(l.name)}">+</button></div>`;
+          }).join('')}</div></section>`;
+        }).join('')}</div>`;
+      }
       return `<div class="board">${list.map((c) => {
         const all = by.get(c.id);
         const items = c.status === 'done' ? all.sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0)).slice(0, 30) : all.sort(byDue);
-        const auto = B.describe(c);
+        const auto = B.describe(c, peopleNames(p.id));
         const full = c.limit && all.length > c.limit;
         return `<section class="col" data-drop="col:${esc(c.id)}" aria-label="${esc(c.name)}">
           <div class="colHead"><h2><i class="st-${c.status}"></i><span class="cn">${esc(c.name)}</span></h2>
@@ -519,6 +601,7 @@
   }
   // Sposta senza il messaggio automatico: chi chiama dice tutto in un messaggio.
   let shiftMute = false, lastShift = null;
+  S.onDenied(() => toast('Progetto condiviso in sola lettura: non puoi modificarlo'));
   S.onShift((moved, before, origin) => {
     lastShift = { moved, before, origin };
     if (shiftMute) return;
@@ -677,7 +760,7 @@
     const projs = projectList().map((p) => {
       const n = open().filter((t) => inProject(t, p.id) && !isSub(t)).length;
       const on = ui.tab === 'progetto' && ui.project === p.id;
-      return `<button class="railItem proj" data-proj="${esc(p.id)}" data-drop="proj:${p.id === 'none' ? '' : esc(p.id)}" aria-current="${on ? 'page' : 'false'}"><i class="pdot" style="background:${esc(p.color)}"></i><span>${esc(p.name)}</span>${n ? `<span class="n">${n}</span>` : ''}</button>`;
+      return `<button class="railItem proj" data-proj="${esc(p.id)}" data-drop="proj:${p.id === 'none' ? '' : esc(p.id)}" aria-current="${on ? 'page' : 'false'}" style="--d:${p.depth || 0}"><i class="pdot" style="background:${esc(p.color)}"></i><span>${esc(p.name)}</span>${n ? `<span class="n">${n}</span>` : ''}</button>`;
     }).join('');
     $('#rail').innerHTML = `<div class="railSec"><span>Progetti</span><button class="railAdd" data-act="projects" aria-label="Gestisci progetti">${ic('plus')}</button></div>
       <div class="railProj">${projs || '<p class="railHint">Nessun progetto</p>'}</div>
@@ -745,7 +828,7 @@
   // ── Ricerca ─────────────────────────────────────────────────
   // Parole chiave della ricerca: si combinano tra loro e con il testo.
   //   #progetto  !1 !2 !3  ritardo  oggi  domani  settimana  «senza data»
-  //   aperti  «in corso»  fatti  ricorrenti  promemoria
+  //   aperti  «in corso»  fatti  ricorrenti  promemoria  *etichetta  -*etichetta
   const fold = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   function searchFilter(raw) {
     const t0 = M.today();
@@ -754,13 +837,26 @@
     const words = [];
     let wantDone = null;
     for (const w of q.split(/\s+/).filter(Boolean)) {
-      if (w.startsWith('#') && w.length > 1) { const k = w.slice(1); tests.push((t) => fold(S.project(t.project_id)?.name).replace(/\s+/g, '').startsWith(k)); continue; }
+      if (w.startsWith('#') && w.length > 1) {
+        // «#madre» trova anche i task dei sottoprogetti; «#madre#figlio» solo quelli del figlio.
+        const parts = w.slice(1).split('#').filter(Boolean);
+        const k = parts[parts.length - 1];
+        const hit = (p) => { if (!p || !fold(p.name).replace(/\s+/g, '').startsWith(k)) return false; let m = p, i = parts.length - 2; while (i >= 0) { m = m.parent_id && S.project(m.parent_id); if (!m || !fold(m.name).replace(/\s+/g, '').startsWith(parts[i])) return false; i--; } return true; };
+        const ids = new Set(S.projects().filter(hit).flatMap((p) => [...projFamily(p.id)]));
+        tests.push((t) => ids.has(t.project_id));
+        continue;
+      }
+      // @nome: assegnato a quella persona
+      if (w.startsWith('@') && w.length > 1) { const k = w.slice(1); tests.push((t) => (t.assignees || []).some((id) => fold(people(t.project_id).find((x) => x.id === id)?.name).replace(/\s+/g, '').startsWith(k))); continue; }
+      // *etichetta (anche «-*etichetta» per escluderla)
+      const lm = /^(-?)\*(.+)$/.exec(w);
+      if (lm) { const k = lm[2], no = !!lm[1]; tests.push((t) => no !== (t.labels || []).some((l) => fold(l) === k)); continue; }
       const pm = /^(?:!|p)([123])$/.exec(w);
       if (pm) { tests.push((t) => t.priority === Number(pm[1])); continue; }
       const kw = {
         ritardo: (t) => isLate(t), oggi: (t) => t.due_date === t0, domani: (t) => t.due_date === M.addDays(t0, 1),
         settimana: (t) => !!t.due_date && t.due_date >= t0 && t.due_date <= M.addDays(t0, 7), senzadata: (t) => !t.due_date,
-        incorso: (t) => t.status === 'doing', ricorrenti: (t) => M.isRepeat(t.repeat), promemoria: (t) => t.remind !== 'none',
+        incorso: (t) => t.status === 'doing', miei: (t) => (t.assignees || []).includes(S.me()), assegnati: (t) => !!(t.assignees || []).length, ricorrenti: (t) => M.isRepeat(t.repeat), promemoria: (t) => t.remind !== 'none',
       }[w];
       if (kw) { tests.push(kw); continue; }
       if (w === 'fatti' || w === 'fatto') { wantDone = true; continue; }
@@ -786,7 +882,8 @@
     const saved = savedSearches();
     $('#filters').innerHTML =
       saved.map((x, i) => `<button class="chip saved" data-saved="${i}" aria-pressed="${fold(q) === fold(x)}">${esc(x)}<span class="x" data-unsave="${i}" role="button" aria-label="Togli ricerca salvata">×</span></button>`).join('') +
-      QUICK.map(([k, l]) => `<button class="chip" data-filter="${esc(k)}" aria-pressed="${has(k)}">${l}</button>`).join('') +
+      [...QUICK, ...(shared() ? [['miei', 'Assegnati a me']] : [])].map(([k, l]) => `<button class="chip" data-filter="${esc(k)}" aria-pressed="${has(k)}">${l}</button>`).join('') +
+      allLabels().slice(0, 8).map((l) => { const k = '*' + l; return `<button class="chip" data-filter="${esc(k)}" aria-pressed="${has(k)}"><i class="sw" style="background:${esc(labelColor(l))};border-radius:50%"></i>${esc(l)}</button>`; }).join('') +
       S.projects().slice(0, 12).map((p) => { const k = '#' + p.name.replace(/\s+/g, ''); return `<button class="chip" data-filter="${esc(k)}" aria-pressed="${has(k)}"><i class="sw" style="background:${esc(p.color)}"></i>${esc(p.name)}</button>`; }).join('') +
       (q && !saved.some((x) => fold(x) === fold(q)) ? '<button class="chip saved" data-act-save="1">+ Salva ricerca</button>' : '');
   }
@@ -813,8 +910,12 @@
     const seg = (act, items, cur) => `<div class="seg mini" role="group" aria-label="Vista">${items.map(([v, l]) => `<button data-${act}="${v}" aria-pressed="${cur === v}">${l}</button>`).join('')}</div>`;
     if (ui.tab === 'progetto') {
       const p = currentProject();
-      return `<div class="hRow"><h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1></div>
-        ${seg('projview', [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt']], ui.projView)}`;
+      const mom = p.parent_id && S.project(p.parent_id);
+      const kids = S.projects().filter((x) => x.parent_id === p.id);
+      return `${mom ? `<button class="crumb" data-proj="${esc(mom.id)}">${ic('left')}${esc(projPath(mom.id))}</button>` : ''}
+        <div class="hRow"><h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1>${p.people?.length > 1 ? `<button class="peopleBtn" data-act="workload" title="Carico di lavoro" aria-label="Carico di lavoro: ${p.people.length} persone">${p.people.slice(0, 4).map((x) => `<span class="av">${esc(initials(x.name))}</span>`).join('')}${p.people.length > 4 ? `<span class="av more">+${p.people.length - 4}</span>` : ''}</button>` : ''}</div>
+        ${kids.length ? `<div class="subProjs" aria-label="Sottoprogetti">${kids.map((k) => `<button class="chip" data-proj="${esc(k.id)}"><i class="sw" style="background:${esc(k.color)}"></i>${esc(k.name)}</button>`).join('')}</div>` : ''}
+        <div class="hRow2">${seg('projview', [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt']], ui.projView)}${ui.projView === 'kanban' && p.people?.length > 1 ? `<button class="btn sm swimBtn" data-act="swim" aria-pressed="${!!ui.swim}" title="Una riga per persona">${ic('subs')}Corsie</button>` : ''}</div>`;
     }
     const heading = { oggi: 'Oggi', prossimi: 'Prossimi', sveglie: 'Sveglie', progetti: 'Progetti' }[ui.tab];
     let right = '';
@@ -944,7 +1045,8 @@
     if (t.dataset.newStatus) return openTask(null, { status: t.dataset.newStatus });
     if (t.dataset.newCol) {
       const c = B.cols(S.project(ui.project)).find((x) => x.id === t.dataset.newCol);
-      return openTask(null, { status: c ? c.status : 'todo', col: t.dataset.newCol });
+      const lane = Number(t.dataset.newLane);
+      return openTask(null, { status: c ? c.status : 'todo', col: t.dataset.newCol, assignees: lane ? [lane] : [] });
     }
     if (t.dataset.coledit) return openColEdit(ui.project, t.dataset.coledit);
     if (t.dataset.newDate) return openTask(null, { due_date: t.dataset.newDate });
@@ -977,6 +1079,9 @@
     if (a === 'compose') newItem();
     if (a === 'intro') playIntro();
     if (a === 'stats') openStats();
+    if (a === 'workload') openWorkload(ui.project);
+    if (a === 'templates') openTemplates();
+    if (a === 'swim') { ui.swim = !ui.swim; localStorage.setItem('raptor.swim', ui.swim ? 'on' : 'off'); render(); }
     if (a === 'lateToToday') {
       const moved = today().late.filter((x) => x.due_date < M.today()).map((x) => ({ id: x.id, due_date: x.due_date }));
       for (const m of moved) S.saveTask({ id: m.id, due_date: M.today() });
@@ -1005,7 +1110,7 @@
   // Si scrive lì: sopra compaiono i pezzi capiti (tocca per lasciarli nel
   // titolo), Invio aggiunge. Il pulsante dei dettagli apre il pannello.
   let qKeep = [];
-  const qParse = () => P.parse($('#quick').value, { projects: S.projects(), ignore: qKeep, newProjects: true, places: savedPlaces() });
+  const qParse = () => P.parse($('#quick').value, { projects: S.projects(), ignore: qKeep, newProjects: true, places: savedPlaces(), people: allPeople(), me: S.me(), labels: allLabels() });
   function paintQuick() {
     const text = $('#quick').value;
     const box = $('#qParsed');
@@ -1025,14 +1130,15 @@
     if (!r.title) { paintQuick(); return $('#quick').focus(); }
     const d = composeDefaults();
     let project_id = r.project_id || d.project_id || null;
-    if (!r.project_id && r.project_name) {
-      const used = S.projects().map((p) => p.color);
-      project_id = S.saveProject({ name: r.project_name.charAt(0).toUpperCase() + r.project_name.slice(1), color: SWATCHES.find((c) => !used.includes(c)) || SWATCHES[0] }).id;
-    }
+    if (!r.project_id && r.project_name) project_id = createProjectPath(r);
     let due = r.due_date || d.due_date || null;
     if (r.remind !== 'none' && !due) due = M.today();
+    // @nome vale solo per le persone del progetto del task.
+    const ps = people(project_id).map((x) => x.id);
+    const assignees = (r.assignees || []).filter((id) => ps.includes(id));
+    if (r.assignees?.length > assignees.length) setTimeout(() => toast(project_id ? 'Si assegna solo a chi è nel progetto' : 'Per assegnare scegli un progetto condiviso (#progetto)'), 2600);
     const saved = S.saveTask({ title: r.title, due_date: due, due_time: due ? r.due_time : null, project_id, status: d.status || 'todo',
-      repeat: r.repeat, priority: r.priority || 0, remind: r.remind, remind_offset: r.remind_offset, place: r.place && Number.isFinite(r.place.lat) ? r.place : null });
+      repeat: r.repeat, priority: r.priority || 0, remind: r.remind, remind_offset: r.remind_offset, place: r.place && Number.isFinite(r.place.lat) ? r.place : null, assignees });
     $('#quick').value = ''; qKeep = []; paintQuick();
     toast(`Aggiunto${saved.due_date ? ' a ' + relDate(saved.due_date).toLowerCase() + (saved.due_time ? ' ' + saved.due_time : '') : ''}: ${saved.title}`, 'Apri', () => openTask(S.task(saved.id)));
     if (r.place && !Number.isFinite(r.place.lat)) setTimeout(() => toast(`Luogo «${r.place.name}» da impostare: apri il task`, 'Apri', () => openTask(S.task(saved.id))), 2600);
@@ -1196,8 +1302,21 @@
   function dropOn(id, target) {
     const t = S.task(id);
     if (!t || !target) return;
-    const [kind, v] = target.split(':');
-    if (kind === 'col') return moveToCol(id, v);
+    const [kind, v, lane] = target.split(':');
+    if (kind === 'col') {
+      const r = moveToCol(id, v);
+      // Nella corsia di un'altra persona: il task passa a lei (se aveva una
+      // persona sola), o lei si aggiunge; in «Nessuno» non è più di nessuno.
+      if (lane != null) {
+        const now = S.task(id), who = now?.assignees || [], uid = Number(lane);
+        const next = !uid ? [] : who.includes(uid) ? who : who.length <= 1 ? [uid] : [...who, uid];
+        if (now && !readOnly(now.project_id) && JSON.stringify(next) !== JSON.stringify(who)) {
+          S.saveTask({ id, assignees: next });
+          if (!r) toast(uid ? `Assegnato a ${people(now.project_id).find((x) => x.id === uid)?.name || 'lei'}` : 'Non più assegnato', 'Annulla', () => S.saveTask({ id, assignees: who }));
+        }
+      }
+      return r;
+    }
     if (kind === 'status' && v !== t.status) {
       if (v === 'done') maybeUndo(S.toggleDone(id));
       else S.saveTask({ id, status: v });
@@ -1217,7 +1336,7 @@
   // ── Kanban: spostare tra colonne, regole automatiche ───────
   // Entrando in una colonna il task prende lo stato della colonna e le sue
   // regole (scadenza, priorità, avviso, sottotask). Annulla rimette tutto.
-  const SNAP = ['status', 'col', 'due_date', 'due_time', 'priority', 'remind', 'remind_offset'];
+  const SNAP = ['status', 'col', 'due_date', 'due_time', 'priority', 'remind', 'remind_offset', 'assignees', 'labels'];
   const sameProject = (a, b) => (a.project_id || null) === (b.project_id || null);
   function moveToCol(id, colId, opts = {}) {
     const t = S.task(id);
@@ -1259,7 +1378,7 @@
     const ruled = Object.keys(patch).length || r.subsDone || added.length;
     if (saved.status === 'done') toast(`Fatto: ${t.title}${over}`, 'Annulla', undo);
     else if (c.status === 'done') toast(`Prossima volta: ${relDate(saved.due_date)}`, 'Annulla', undo);
-    else if (ruled || over) toast(`In «${c.name}»${ruled ? ': ' + B.describe({ rules: c.rules }).join(', ') : ''}${over}`, 'Annulla', undo);
+    else if (ruled || over) toast(`In «${c.name}»${ruled ? ': ' + B.describe({ rules: c.rules }, peopleNames(t.project_id)).join(', ') : ''}${over}`, 'Annulla', undo);
     return saved;
   }
 
@@ -1300,6 +1419,9 @@
   }
   function openColEdit(pid, cid, fresh = false) {
     const body = $('#sideBody');
+    // «Assegna a» scelto ma nessuna persona ancora: la regola non c'è, la scelta resta qui.
+    let colMode = null;
+    const assignMode = (r) => colMode ?? (!r.assign ? '' : !r.assign.to.length ? 'none' : r.assign.add ? 'add' : 'set');
     const opt = (list, cur) => list.map(([v, l]) => `<option value="${v}" ${String(cur ?? '') === v ? 'selected' : ''}>${l}</option>`).join('');
     const draw = () => {
       const b = boardOf(pid);
@@ -1316,6 +1438,12 @@
           <label class="field"><span>Priorità</span><select class="inp" name="priority">${opt([['', 'Non cambiare'], ['1', 'Alta'], ['2', 'Media'], ['3', 'Bassa'], ['0', 'Nessuna']], r.priority)}</select></label>
         </div>
         <label class="field"><span>Avviso</span><select class="inp" name="remind">${opt([['', 'Non cambiare'], ['notify', 'Notifica'], ['alarm', 'Sveglia'], ['none', 'Nessuno']], r.remind)}</select></label>
+        ${people(pid).length > 1 ? `<label class="field"><span>Assegna</span><select class="inp" name="assignMode">${opt([['', 'Non cambiare'], ['set', 'Assegna solo a…'], ['add', 'Aggiungi agli assegnati…'], ['none', 'Togli tutti gli assegnati']], assignMode(r))}</select></label>
+        <div class="chips wrap" id="colWho" ${['set', 'add'].includes(assignMode(r)) ? '' : 'hidden'}>${people(pid).map((x) => `<button type="button" class="chip" data-cwho="${x.id}" aria-pressed="${!!r.assign?.to.includes(x.id)}"><i class="av">${esc(initials(x.name))}</i>${esc(x.name)}</button>`).join('')}</div>` : ''}
+        <div class="grid2">
+          <label class="field"><span>Metti le etichette</span><input class="inp" name="labelsAdd" maxlength="300" list="labelList" placeholder="urgente, cliente" value="${esc((r.labels?.add || []).join(', '))}" autocomplete="off"></label>
+          <label class="field"><span>Togli le etichette</span><input class="inp" name="labelsRemove" maxlength="300" placeholder="da rivedere" value="${esc((r.labels?.remove || []).join(', '))}" autocomplete="off"></label>
+        </div>
         <label class="field"><span>Aggiungi sottotask (uno per riga)</span><textarea class="inp" name="subs" rows="3" placeholder="Es. Controllare il preventivo">${esc((r.subs || []).join('\n'))}</textarea></label>
         <label class="chkRow"><input type="checkbox" name="subsDone" ${r.subsDone ? 'checked' : ''}> Segna come fatti i sottotask</label>
         <h3 class="setGroup">Raccogli qui da sola</h3>
@@ -1340,15 +1468,41 @@
       if (n === 'priority') setRule(c, n, el.value === '' ? '' : Number(el.value));
       if (n === 'subs') { const l = el.value.split('\n').map((x) => x.trim()).filter(Boolean); setRule(c, n, l.length ? l : ''); }
       if (n === 'subsDone') setRule(c, n, el.checked);
+      if (n === 'labelsAdd' || n === 'labelsRemove') {
+        const list = (v) => String(v || '').split(/[,\n]/).map((x) => x.replace(/^\s*\*+/, '').trim()).filter(Boolean);
+        const cur = c.rules.labels || { add: [], remove: [] };
+        const next = { ...cur, [n === 'labelsAdd' ? 'add' : 'remove']: list(el.value) };
+        setRule(c, 'labels', next.add.length || next.remove.length ? next : '');
+      }
+      if (n === 'assignMode') {
+        colMode = el.value;
+        const to = c.rules.assign?.to || [];
+        if (el.value === '') delete c.rules.assign;
+        else if (el.value === 'none') c.rules.assign = { to: [], add: false };
+        else if (to.length) c.rules.assign = { to, add: el.value === 'add' };
+        else delete c.rules.assign;
+      }
     });
     let typing = null;
     body.oninput = (e) => {
-      if (!['name', 'limit', 'subs'].includes(e.target.name)) return;
+      if (!['name', 'limit', 'subs', 'labelsAdd', 'labelsRemove'].includes(e.target.name)) return;
       clearTimeout(typing);
       typing = setTimeout(() => apply(e.target), 400);
     };
-    body.onchange = (e) => { if (e.target.name) { clearTimeout(typing); apply(e.target); } };
+    body.onchange = (e) => { if (e.target.name) { clearTimeout(typing); apply(e.target); if (e.target.name === 'assignMode') draw(); } };
     body.onclick = (e) => {
+      const who = e.target.closest('[data-cwho]');
+      if (who) {
+        const id = Number(who.dataset.cwho);
+        update((c) => {
+          const mode = assignMode(c.rules);
+          const to = new Set(c.rules.assign?.to || []);
+          if (to.has(id)) to.delete(id); else to.add(id);
+          colMode = mode;
+          if (to.size) c.rules.assign = { to: [...to], add: mode === 'add' }; else delete c.rules.assign;
+        });
+        return draw();
+      }
       const st = e.target.closest('[data-cst]');
       if (st) {
         // Cambia lo stato della colonna: i task che ci sono la seguono.
@@ -1531,7 +1685,7 @@
   function openTask(t, defaults = {}) {
     editing = t;
     newCol = t ? null : defaults.col || null;
-    const v = t || { title: '', notes: '', due_date: defaults.due_date ?? null, due_time: null, project_id: defaults.project_id ?? (ui.tab === 'progetto' && ui.project !== 'none' ? ui.project : null), status: defaults.status || 'todo', repeat: 'none', remind: 'none', remind_offset: 0 };
+    const v = t || { title: '', notes: '', due_date: defaults.due_date ?? null, due_time: null, project_id: defaults.project_id ?? (ui.tab === 'progetto' && ui.project !== 'none' ? ui.project : null), status: defaults.status || 'todo', repeat: 'none', remind: 'none', remind_offset: 0, assignees: defaults.assignees || [] };
     const par = t && S.parent(t);
     sheet.className = 'sheet task ' + (t ? 'isEdit' : 'isNew') + (par ? ' isSub' : '');
     for (const b of $$('[data-more]', sheet)) b.setAttribute('aria-expanded', 'false');
@@ -1554,8 +1708,22 @@
     $('#fDeadline').value = v.deadline || '';
     $('#fDepFind').value = '';
     $('#fDepRes').hidden = true;
-    $('#fProject').innerHTML = '<option value="">Nessun progetto</option>' + S.projects().map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+    $('#fProject').innerHTML = '<option value="">Nessun progetto</option>' + projTree().filter(({ p }) => !readOnly(p.id) || p.id === v.project_id)
+      .map(({ p, path }) => `<option value="${esc(p.id)}">${esc(path)}${p.role === 'read' ? ' (sola lettura)' : ''}</option>`).join('');
     $('#fProject').value = v.project_id || '';
+    fWho = new Set(v.assignees || []);
+    paintWho();
+    fLabels = [...(v.labels || [])];
+    paintLabels();
+    // Progetto condiviso in sola lettura: si guarda soltanto.
+    const ro = !!t && readOnly(t.project_id);
+    $('#fReadOnly').hidden = !ro;
+    for (const el of form.elements) if (!el.closest('.sheetHead') && !el.closest('#fTalkSeg')) el.disabled = ro;
+    $('#fTalkBox').hidden = !t || !S.hasServer();
+    $('#fComment').value = '';
+    talkTab = 'comments';
+    paintTalk();
+    sheet.classList.toggle('ro', ro);
     fillRepeat(v.repeat || 'none');
     fStatus = v.status; setSeg($('#fStatus'), fStatus);
     fPriority = v.priority || 0; setSeg($('#fPriority'), String(fPriority));
@@ -1602,6 +1770,8 @@
     const kids = S.children(editing.id);
     const d = kids.filter((k) => k.status === 'done').length;
     $('#lblSubs').textContent = kids.length ? `Sottotask · ${d}/${kids.length}` : 'Sottotask';
+    $('#fExplode').hidden = kids.length < 1 || readOnly(editing.project_id);
+    $('#fExplodeAsk').hidden = true;
     $('#fSubs').innerHTML = kids.map((k) => {
       const done = k.status === 'done';
       return `<div class="row ${done ? 'done' : ''}" style="--c:${esc(color(k))}">
@@ -1640,6 +1810,38 @@
     paintSubs();
     inp.focus();
   }
+  // Esplodi: i sottotask diventano task singoli nello stesso progetto. Quello
+  // che a loro manca (data, priorità, assegnati, colonna) lo prendono dal padre.
+  $('#fExplode').addEventListener('click', () => {
+    const n = S.children(editing.id).length;
+    $('#fExplodeAsk').hidden = false;
+    $('#fExplodeAsk').innerHTML = `<p class="hint">${n === 1 ? 'Il sottotask diventa un task singolo' : `I ${n} sottotask diventano task singoli`}. E «${esc(editing.title || 'Senza titolo')}»?</p>
+      <div class="btns"><button type="button" class="btn sm" data-explode="keep">Tienilo</button><button type="button" class="btn sm danger" data-explode="drop">Eliminalo</button><button type="button" class="btn sm" data-explode="no">Annulla</button></div>`;
+  });
+  $('#fExplodeAsk').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-explode]');
+    if (!b) return;
+    if (b.dataset.explode === 'no') { $('#fExplodeAsk').hidden = true; return; }
+    keepForm();
+    const par = S.task(editing.id);
+    const kids = S.children(par.id);
+    const before = kids.map((k) => ({ ...k }));
+    for (const k of kids) {
+      const f = { id: k.id, parent_id: null, position: par.position + (k.position - (kids[0]?.position || 0)) / 1e6 };
+      if (!k.due_date && par.due_date) { f.due_date = par.due_date; f.due_time = par.due_time || null; }
+      if (!k.priority && par.priority) f.priority = par.priority;
+      if (!(k.assignees || []).length && (par.assignees || []).length) f.assignees = par.assignees;
+      if (!k.col && par.col && k.status === par.status) f.col = par.col;
+      S.saveTask(f);
+    }
+    const drop = b.dataset.explode === 'drop';
+    if (drop) S.deleteTask(par.id);
+    sheet.close();
+    toast(`${kids.length} ${kids.length === 1 ? 'task singolo' : 'task singoli'}${drop ? ', padre eliminato' : ''}`, 'Annulla', () => {
+      if (drop) S.saveTask({ id: par.id, deleted: 0 });
+      for (const k of before) S.saveTask({ id: k.id, parent_id: k.parent_id, position: k.position, due_date: k.due_date, due_time: k.due_time, priority: k.priority, assignees: k.assignees || [], col: k.col || null });
+    });
+  });
   $('#fSubNew').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addSub(); } });
   $('#fSubAdd').addEventListener('click', addSub);
   $('#fSubNew').addEventListener('input', paintSubAdd);
@@ -1740,7 +1942,7 @@
   // promemoria escono dal titolo e riempiono i campi (non quelli cambiati a mano).
   function liveParse() {
     if (editing || !P) return;
-    const r = P.parse($('#fTitle').value, { projects: S.projects(), ignore: keepText, newProjects: true, places: savedPlaces() });
+    const r = P.parse($('#fTitle').value, { projects: S.projects(), ignore: keepText, newProjects: true, places: savedPlaces(), people: allPeople(), me: S.me(), labels: allLabels() });
     parsed = r.tokens.length ? r : null;
     const box = $('#fParsed');
     box.hidden = !parsed;
@@ -1752,6 +1954,9 @@
     set('date', $('#fDate'), r.due_date || base.date);
     set('time', $('#fTime'), r.due_time || base.time);
     set('project', $('#fProject'), r.project_id || base.project);
+    if (!byHand.has('who')) fWho = new Set(r.assignees || []);
+    paintWho();
+    if (!byHand.has('labels')) { fLabels = [...(r.labels || [])]; paintLabels(); }
     if (!byHand.has('repeat')) fillRepeat(r.repeat !== 'none' ? r.repeat : base.repeat);
     if (!byHand.has('priority')) { fPriority = r.priority || base.priority; setSeg($('#fPriority'), String(fPriority)); }
     if (!byHand.has('place')) { fPlace = r.place || base.place; if (r.place) sheet.classList.add('show-place'); paintPlace(); }
@@ -1877,10 +2082,53 @@
   // «#spesa» senza un progetto con quel nome: lo crea.
   function newProjectFromText() {
     if (editing || !parsed || parsed.project_id || !parsed.project_name || byHand.has('project')) return null;
-    const name = parsed.project_name.charAt(0).toUpperCase() + parsed.project_name.slice(1);
-    const used = S.projects().map((p) => p.color);
-    return S.saveProject({ name, color: SWATCHES.find((c) => !used.includes(c)) || SWATCHES[0] }).id;
+    return createProjectPath(parsed);
   }
+  // Assegnato a: le persone del progetto scelto (solo se condiviso).
+  let fWho = new Set();
+  function paintWho() {
+    const ps = people($('#fProject').value);
+    $('#fWhoBox').hidden = ps.length < 2;
+    const me = S.me();
+    $('#fWho').innerHTML = ps.map((x) => `<button type="button" class="chip" data-who="${x.id}" aria-pressed="${fWho.has(x.id)}"><i class="av">${esc(initials(x.name))}</i>${esc(x.id === me ? 'Io' : x.name)}</button>`).join('');
+  }
+  $('#fWho').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-who]');
+    if (!b) return;
+    const id = Number(b.dataset.who);
+    if (fWho.has(id)) fWho.delete(id); else fWho.add(id);
+    byHand.add('who');
+    paintWho();
+  });
+  $('#fProject').addEventListener('change', paintWho);
+  // Etichette: chip da togliere, un campo per aggiungerne (con quelle già usate).
+  let fLabels = [];
+  function paintLabels() {
+    sheet.classList.toggle('has-labels', fLabels.length > 0);
+    $('#fLabels').innerHTML = fLabels.map((l) => `<button type="button" class="chip lblChip" data-ldrop="${esc(l)}" style="--lc:${esc(labelColor(l))}" aria-label="Togli l'etichetta ${esc(l)}"><i class="lc"></i>${esc(l)}${ic('close')}</button>`).join('');
+    $('#labelList').innerHTML = allLabels().filter((l) => !fLabels.some((x) => x.toLowerCase() === l.toLowerCase())).slice(0, 50).map((l) => `<option value="${esc(l)}">`).join('');
+  }
+  function addLabel(v) {
+    const l = String(v || '').replace(/^\*+/, '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40);
+    if (!l || fLabels.length >= 20) return;
+    const known = allLabels().find((x) => x.toLowerCase() === l.toLowerCase());
+    if (!fLabels.some((x) => x.toLowerCase() === l.toLowerCase())) fLabels.push(known || l);
+    byHand.add('labels');
+    paintLabels();
+  }
+  $('#fLabels').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ldrop]');
+    if (!b) return;
+    fLabels = fLabels.filter((x) => x !== b.dataset.ldrop);
+    byHand.add('labels');
+    paintLabels();
+  });
+  $('#fLabelIn').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ',') return;
+    e.preventDefault();
+    addLabel(e.target.value); e.target.value = '';
+  });
+  $('#fLabelIn').addEventListener('change', (e) => { if (allLabels().includes(e.target.value)) { addLabel(e.target.value); e.target.value = ''; } });
   function formFields() {
     const typed = $('#fTitle').value.trim();
     if (!typed) return null;
@@ -1897,6 +2145,10 @@
       place: fPlace && Number.isFinite(fPlace.lat) ? fPlace : null,
       remind: fRemind, remind_offset: fRemind === 'none' ? 0 : fOffset,
     };
+    const ps = people(fields.project_id).map((x) => x.id);
+    fields.assignees = [...fWho].filter((id) => ps.includes(id));
+    if ($('#fLabelIn').value.trim()) { addLabel($('#fLabelIn').value); $('#fLabelIn').value = ''; }
+    fields.labels = [...fLabels];
     if (editing) fields.id = editing.id;
     else if (newCol) fields.col = newCol;
     return fields;
@@ -1924,14 +2176,17 @@
     const draw = () => {
       body.innerHTML = head('Progetti') + `<div class="setList">
         <form class="projRow" id="newProj"><label class="sr" for="np">Nuovo progetto</label><input class="inp" id="np" placeholder="Nome del nuovo progetto" maxlength="120" required><button class="btn primary sm" type="submit">Aggiungi</button></form>
+        <button class="btn sm" data-ptpls="1">${ic('copy')}Da un modello</button>
         ${S.projects().length ? '<p class="hint">I tuoi progetti: tocca un nome per rinominarlo.</p>' : ''}
-        ${S.projects().map((p) => p.owner ? `<div class="projRow">
-          <i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt grow"><b>${esc(p.name)}</b><small>Condiviso da ${esc(p.owner)}</small></div>
+        ${projTree().map(({ p, depth }) => p.owner ? `<div class="projRow" style="--d:${depth}">
+          <i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt grow"><b>${esc(p.name)}</b><small>Condiviso da ${esc(p.owner)} · ${esc(ROLE_LABEL[p.role] || 'Lettura e scrittura')}</small></div>
           <button class="btn sm" data-pshare="${p.id}">Persone</button>
         </div>` : `<div class="projRow">
           <label class="sr" for="pc-${p.id}">Colore di ${esc(p.name)}</label><input type="color" id="pc-${p.id}" value="${esc(p.color)}" data-pcolor="${p.id}">
           <label class="sr" for="pn-${p.id}">Nome</label><input class="inp" id="pn-${p.id}" value="${esc(p.name)}" data-pname="${p.id}" maxlength="120">
+          <label class="sr" for="pp-${p.id}">Dentro a</label><select class="inp sm pParent" id="pp-${p.id}" data-pparent="${p.id}" title="Dentro a"><option value="">In cima</option>${projTree().filter((x) => !projFamily(p.id).has(x.p.id) && x.depth < 4 && !readOnly(x.p.id)).map((x) => `<option value="${esc(x.p.id)}" ${x.p.id === p.parent_id ? 'selected' : ''}>${esc(x.path)}</option>`).join('')}</select>
           ${S.hasServer() ? `<button class="iconBtn" data-pshare="${p.id}" aria-label="Condividi ${esc(p.name)}">${ic('people')}${p.members ? `<span class="badge">${p.members}</span>` : ''}</button>` : ''}
+          ${S.hasServer() ? `<button class="iconBtn" data-ptpl="${p.id}" aria-label="Salva ${esc(p.name)} come modello" title="Salva come modello">${ic('copy')}</button>` : ''}
           <button class="iconBtn" data-pdel="${p.id}" aria-label="Elimina ${esc(p.name)}">${ic('close')}</button>
         </div>`).join('') || '<p class="hint">Nessun progetto. I progetti raggruppano i task e li colorano nelle viste.</p>'}
       </div>`;
@@ -1949,10 +2204,14 @@
       const el = e.target;
       if (el.dataset.pname) S.saveProject({ id: el.dataset.pname, name: el.value.trim() || 'Senza nome' });
       if (el.dataset.pcolor) S.saveProject({ id: el.dataset.pcolor, color: el.value });
+      if (el.dataset.pparent !== undefined) { S.saveProject({ id: el.dataset.pparent, parent_id: el.value || null }); draw(); }
     };
     body.onclick = (e) => {
       const sh = e.target.closest('[data-pshare]');
       if (sh) return openShare(sh.dataset.pshare);
+      if (e.target.closest('[data-ptpls]')) return openTemplates();
+      const tp = e.target.closest('[data-ptpl]');
+      if (tp) return saveAsTemplate(tp.dataset.ptpl);
       const b = e.target.closest('[data-pdel]');
       if (!b) return;
       const p = S.project(b.dataset.pdel);
@@ -1964,49 +2223,361 @@
     $('#np', body).focus();
   }
 
-  // Condividi un progetto con un collega (stesso server): vede e modifica i
-  // task del progetto. Chi l'ha ricevuto può solo lasciarlo.
+  // Chiavi API personali: il token si vede una volta sola; «lettura» fa solo
+  // GET. Valgono solo per /api/v1 e con gli stessi permessi dell'utente.
+  async function openApiKeys() {
+    const body = $('#sideBody');
+    body.oninput = null; body.onchange = null;
+    const when = (ms) => (ms ? relDate(M.ymd(new Date(ms))).toLowerCase() : 'mai');
+    const draw = async (keys, token) => {
+      if (!keys) { try { keys = (await S.api('/api/keys')).keys; } catch (err) { body.innerHTML = head('Chiavi API') + `<p class="hint warn">${esc(err.message)}</p>`; return; } }
+      const url = location.origin + '/api/v1';
+      body.innerHTML = head('Chiavi API') + `<div class="setList">
+        ${token ? `<p class="hint">Chiave creata. Copiala ora: non si potrà rivedere.</p><div class="projRow"><input class="inp" readonly id="keyTok" value="${esc(token)}"><button type="button" class="btn sm" data-kcopy="1">Copia</button></div>` : ''}
+        ${keys.map((k) => `<div class="setRow"><div class="txt"><b>${esc(k.name)}</b><small>${k.scope === 'write' ? 'Lettura e scrittura' : 'Sola lettura'} · usata ${esc(when(k.last_used))}${k.expires_at ? ' · scade ' + esc(when(k.expires_at)) : ''}</small></div><button class="btn sm danger" data-kdel="${k.id}">Revoca</button></div>`).join('') || '<p class="hint">Nessuna chiave.</p>'}
+        <form class="setList" id="keyForm">
+          <label class="field"><span>Nome (a cosa serve)</span><input class="inp" name="name" maxlength="80" required placeholder="Es. Script di backup"></label>
+          <div class="grid2"><label class="field"><span>Permesso</span><select class="inp" name="scope"><option value="read">Sola lettura</option><option value="write">Lettura e scrittura</option></select></label>
+          <label class="field"><span>Scade dopo</span><select class="inp" name="days"><option value="30">30 giorni</option><option value="90" selected>90 giorni</option><option value="365">Un anno</option><option value="0">Mai</option></select></label></div>
+          <button class="btn primary sm" type="submit">Crea chiave</button></form>
+        <details class="apiDoc"><summary>Come si usa</summary><pre>curl -H "Authorization: Bearer rk_…" ${esc(url)}/tasks?assignee=me
+
+GET    /me  /projects  /labels
+GET    /tasks?project_id=&amp;status=&amp;label=&amp;assignee=me&amp;due_before=&amp;updated_since=
+GET    /tasks/:id
+POST   /tasks          {"text": "domani alle 9 chiama Mario #progetto *etichetta"}
+                       oppure {"title": "…", "due_date": "2026-12-31", …}
+PATCH  /tasks/:id      {"priority": 1, "labels": ["urgente"]}
+POST   /tasks/:id/done
+DELETE /tasks/:id
+GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
+        <button class="btn" data-back="1">Indietro</button></div>`;
+      $('#keyForm', body).addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        try { const r = await S.api('/api/keys', { body: { name: f.name.value.trim(), scope: f.scope.value, days: Number(f.days.value) } }); await draw(r.keys, r.token); $('#keyTok', body)?.select(); } catch (err) { toast(err.message); }
+      });
+    };
+    body.onclick = async (e) => {
+      if (e.target.closest('[data-back]')) return openSettings();
+      if (e.target.closest('[data-kcopy]')) { try { await navigator.clipboard.writeText($('#keyTok', body).value); toast('Chiave copiata'); } catch { $('#keyTok', body).select(); } return; }
+      const d = e.target.closest('[data-kdel]');
+      if (d && confirm('Revocare la chiave? Gli script che la usano smettono subito di funzionare.')) { try { await draw((await S.api(`/api/keys/${d.dataset.kdel}`, { method: 'DELETE' })).keys); } catch (err) { toast(err.message); } }
+    };
+    body.innerHTML = head('Chiavi API') + '<p class="hint">Un attimo…</p>';
+    if (!side.open) side.showModal();
+    await draw();
+  }
+
+  // Modelli di progetto: quelli pronti, i miei e quelli che altri hanno reso
+  // visibili a tutti. Si sceglie nome, giorno di partenza e (facoltativo) dove
+  // metterlo; le date dei task si spostano di conseguenza.
+  const T = window.RaptorTemplates;
+  async function openTemplates() {
+    const body = $('#sideBody');
+    body.oninput = null;
+    let saved = [], pick = null, err = '';
+    if (S.hasServer()) { try { saved = (await S.api('/api/templates')).templates; } catch (e) { err = e.message; } }
+    const all = () => [...T.BUILTIN.map((t) => ({ key: 'b:' + t.id, data: T.clean(t), kind: 'Pronto' })),
+      ...saved.map((t) => ({ key: 's:' + t.id, id: t.id, data: t.data, mine: t.mine, kind: t.mine ? (t.shared ? 'Tuo, visibile a tutti' : 'Tuo') : `Di ${t.by || 'un collega'}` }))];
+    const draw = () => {
+      const sel = all().find((x) => x.key === pick);
+      body.innerHTML = head('Nuovo da un modello') + `<div class="setList">
+        ${err ? `<p class="hint warn">${esc(err)}</p>` : ''}
+        ${sel ? `<form class="tplForm" id="tplForm">
+          <div class="tplHead"><i class="pdot big" style="background:${esc(sel.data.color)}"></i><b>${esc(sel.data.name)}</b></div>
+          <p class="hint">${sel.data.tasks.length} task${sel.data.board ? `, ${sel.data.board.cols.length} colonne` : ''}. ${sel.data.tasks.slice(0, 4).map((x) => esc(x.title)).join(' · ')}${sel.data.tasks.length > 4 ? '…' : ''}</p>
+          <label class="field"><span>Nome del progetto</span><input class="inp" name="name" maxlength="120" value="${esc(sel.data.name)}" required></label>
+          <label class="field"><span>Si parte il</span><input class="inp" name="start" type="date" value="${M.today()}" required></label>
+          <label class="field"><span>Dentro a</span><select class="inp" name="parent"><option value="">In cima</option>${projTree().filter((x) => x.depth < 4 && !readOnly(x.p.id)).map((x) => `<option value="${esc(x.p.id)}">${esc(x.path)}</option>`).join('')}</select></label>
+          <div class="btns"><button type="button" class="btn" data-tback="1">Indietro</button><button class="btn primary" type="submit">Crea il progetto</button></div>
+        </form>` : all().map((x) => `<div class="setRow tplRow"><button type="button" class="txt grow" data-tpick="${esc(x.key)}"><b><i class="pdot" style="background:${esc(x.data.color)}"></i>${esc(x.data.name)}</b><small>${esc(x.kind)} · ${x.data.tasks.length} task${x.data.description ? ' · ' + esc(x.data.description) : ''}</small></button>
+          ${x.mine ? `<button class="iconBtn" data-tdel="${x.id}" aria-label="Elimina il modello ${esc(x.data.name)}">${ic('close')}</button>` : ''}</div>`).join('')}
+        ${sel ? '' : `<p class="hint">${S.hasServer() ? 'Per farne uno tuo: Impostazioni › Progetti, il pulsante con i due fogli accanto al progetto.' : ''}</p><button class="btn" data-back="1">Indietro</button>`}
+      </div>`;
+      $('#tplForm', body)?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const f = e.target;
+        const r = T.instantiate(sel.data, { name: f.name.value, start: f.start.value || M.today(), uuid: M.uuid, parentId: f.parent.value || null });
+        if (!r) return toast('Modello non valido');
+        const p = S.saveProject(r.project);
+        for (const t of r.tasks) S.saveTask(t);
+        side.close();
+        toast(`Creato «${p.name}» con ${r.tasks.filter((t) => !t.parent_id).length} task`);
+        go('progetto', { project: p.id });
+      });
+    };
+    body.onchange = null;
+    body.onclick = async (e) => {
+      if (e.target.closest('[data-back]')) return openProjects();
+      if (e.target.closest('[data-tback]')) { pick = null; return draw(); }
+      const pk = e.target.closest('[data-tpick]');
+      if (pk) { pick = pk.dataset.tpick; return draw(); }
+      const dl = e.target.closest('[data-tdel]');
+      if (dl && confirm('Eliminare questo modello? I progetti già creati restano.')) {
+        try { saved = (await S.api(`/api/templates/${encodeURIComponent(dl.dataset.tdel)}`, { method: 'DELETE' })).templates; draw(); } catch (err2) { toast(err2.message); }
+      }
+    };
+    draw();
+    if (!side.open) side.showModal();
+  }
+  async function saveAsTemplate(pid) {
+    const p = S.project(pid);
+    if (!p) return;
+    const name = prompt('Nome del modello', p.name);
+    if (!name || !name.trim()) return;
+    const shared = confirm('Renderlo visibile a tutti gli utenti di questo Raptor?\n\nOK: a tutti · Annulla: solo a te');
+    const fam = S.tasks().filter((t) => t.project_id === pid);
+    const data = T.fromProject(p, fam, M.today(), name.trim());
+    try { await S.sync(); await S.api('/api/templates', { body: { data, shared } }); toast(`Modello «${data.name}» salvato: ${data.tasks.length} task`); } catch (err) { toast(err.message); }
+  }
+
+  // Condividi un progetto (come Vikunja): con persone o team dello stesso
+  // server, ognuno con sola lettura, lettura e scrittura o admin. Il
+  // proprietario e gli admin gestiscono; gli altri possono solo lasciarlo.
+  const HOOK_EV = { 'task.created': 'Task creato', 'task.updated': 'Task modificato', 'task.done': 'Task fatto', 'task.deleted': 'Task eliminato', 'comment.created': 'Nuovo commento' };
   async function openShare(pid) {
     const body = $('#sideBody');
     const p = S.project(pid);
     if (!p) return;
     body.onchange = null;
+    const enc = encodeURIComponent(pid);
     const draw = async () => {
-      let info, users = [];
+      let info, users = [], teams = [], links = [], hooks = [];
       try {
         await S.sync();
-        info = await S.api(`/api/projects/${encodeURIComponent(pid)}/members`);
-        if (info.mine) users = (await S.api('/api/users')).users;
+        info = await S.api(`/api/projects/${enc}/members`);
+        if (info.canManage) [users, teams, links, hooks] = await Promise.all([S.api('/api/users').then((r) => r.users), S.api('/api/teams').then((r) => r.teams), S.api(`/api/projects/${enc}/links`).then((r) => r.links), S.api(`/api/projects/${enc}/webhooks`).then((r) => r.webhooks)]);
       } catch (err) { body.innerHTML = head('Condividi') + `<p class="hint warn">${esc(err.message)}</p>`; return; }
-      const inside = new Set(info.members.map((m) => m.id));
+      const inside = new Set([info.owner.id, ...info.members.map((m) => m.id)]);
+      const tIn = new Set(info.teams.map((t) => t.id));
       const name = (u) => esc(u.display_name || u.username);
+      const me = S.me() || ui.user?.id;
       body.innerHTML = head(`Condividi «${esc(p.name)}»`) + `<div class="setList">
-        <p class="hint">Chi è nel progetto vede e modifica i suoi task, dal browser e dall'app collegata al server.</p>
+        <p class="hint">Sola lettura: vede task ed eventi. Lettura e scrittura: li aggiunge, modifica e assegna. Admin: in più gestisce chi è nel progetto e lo rinomina.</p>
         <div class="setRow"><div class="txt"><b>${name(info.owner)}</b><small>${esc(info.owner.username)} · proprietario</small></div></div>
-        ${info.members.map((m) => `<div class="setRow"><div class="txt"><b>${name(m)}</b><small>${esc(m.username)}</small></div>
-          ${info.mine ? `<button class="btn sm danger" data-unshare="${m.id}">Togli</button>` : m.id === ui.user?.id || !ui.user ? `<button class="btn sm danger" data-unshare="${m.id}">Lascia</button>` : ''}</div>`).join('')}
-        ${info.mine ? `<form class="projRow" id="shareForm"><label class="sr" for="shareUser">Utente</label>
-          <select class="inp" id="shareUser" required><option value="">Scegli un collega…</option>${users.filter((u) => !inside.has(u.id)).map((u) => `<option value="${esc(u.username)}">${name(u)} (${esc(u.username)})</option>`).join('')}</select>
+        ${info.members.map((m) => `<div class="setRow shareRow"><div class="txt"><b>${name(m)}</b><small>${esc(m.username)}${info.canManage ? '' : ' · ' + esc(ROLE_LABEL[m.role])}</small></div>
+          ${info.canManage ? roleSelect(m.role, `data-mrole="${m.id}" aria-label="Permesso di ${name(m)}"`) : ''}
+          ${info.canManage ? `<button class="btn sm danger" data-unshare="${m.id}">Togli</button>` : m.id === me ? `<button class="btn sm danger" data-unshare="${m.id}">Lascia</button>` : ''}</div>`).join('')}
+        ${info.teams.map((t) => `<div class="setRow shareRow"><div class="txt"><b>${ic('people')} ${esc(t.name)}</b><small>Team · ${t.size} ${t.size === 1 ? 'persona' : 'persone'}${info.canManage ? '' : ' · ' + esc(ROLE_LABEL[t.role])}</small></div>
+          ${info.canManage ? roleSelect(t.role, `data-trole="${t.id}" aria-label="Permesso del team ${esc(t.name)}"`) + `<button class="btn sm danger" data-unteam="${t.id}">Togli</button>` : ''}</div>`).join('')}
+        ${info.canManage ? `<form class="projRow shareRow" id="shareForm"><label class="sr" for="shareUser">Persona o team</label>
+          <select class="inp" id="shareUser" required><option value="">Aggiungi una persona o un team…</option>
+            ${users.filter((u) => !inside.has(u.id)).map((u) => `<option value="u:${esc(u.username)}">${name(u)} (${esc(u.username)})</option>`).join('')}
+            ${teams.filter((t) => !tIn.has(t.id)).map((t) => `<option value="t:${t.id}">Team ${esc(t.name)} (${t.size})</option>`).join('')}</select>
+          ${roleSelect('write', 'id="shareRole" aria-label="Permesso"')}
           <button class="btn primary sm" type="submit">Aggiungi</button></form>` : ''}
+        ${info.canManage ? `<h3 class="setGroup">${ic('link')}Link senza account</h3>
+          <p class="hint">Per chi non ha un utente (cliente, fornitore): vede i task e gli eventi del progetto; con «lettura e scrittura» aggiunge task, li segna fatti e commenta. Chi apre il link compare col suo nome nello storico.</p>
+          ${links.map((l) => `<div class="setRow shareRow"><div class="txt"><b>${esc(l.name)}</b><small>${l.role === 'write' ? 'Lettura e scrittura' : 'Sola lettura'}${l.password ? ' · con password' : ''}${l.expires_at ? ' · scade ' + esc(relDate(M.ymd(new Date(l.expires_at))).toLowerCase()) : ''}${l.created_by ? ' · di ' + esc(l.created_by) : ''}</small></div>
+            <button class="btn sm danger" data-unlink="${esc(l.id)}">Revoca</button></div>`).join('')}
+          <form class="setList" id="linkForm">
+            <div class="grid2"><label class="field"><span>Nome (es. Cliente Rossi)</span><input class="inp" name="name" maxlength="60" required></label>
+            <label class="field"><span>Permesso</span><select class="inp" name="role"><option value="read">Sola lettura</option><option value="write">Lettura e scrittura</option></select></label></div>
+            <div class="grid2"><label class="field"><span>Password (facoltativa, min 8)</span><input class="inp" name="password" type="password" minlength="8" autocomplete="new-password"></label>
+            <label class="field"><span>Scade dopo</span><select class="inp" name="days"><option value="0">Mai</option><option value="7">7 giorni</option><option value="30" selected>30 giorni</option><option value="90">90 giorni</option></select></label></div>
+            <button class="btn sm" type="submit">Crea link</button><div id="linkOut"></div></form>` : ''}
+        ${info.canManage ? `<h3 class="setGroup">${ic('bolt')}Webhook</h3>
+          <p class="hint">Raptor chiama un indirizzo (n8n, Zapier, un tuo script) quando succede qualcosa in questo progetto o nei sottoprogetti. Ogni chiamata è firmata: intestazione X-Raptor-Signature, HMAC-SHA256 del corpo con il segreto.</p>
+          ${hooks.map((h) => `<div class="setRow shareRow"><div class="txt"><b class="hookUrl">${esc(h.url)}</b><small>${h.events.map((x) => esc(HOOK_EV[x] || x)).join(', ')}${h.last_status ? ' · ultima: ' + esc(h.last_status) : ''}${!h.active ? ' · <span class="warn">spento' + (h.failures >= 10 ? ' dopo 10 errori' : '') + '</span>' : ''}</small></div>
+            <button class="btn sm" data-hping="${h.id}">Prova</button><button class="btn sm" data-hon="${h.id}" data-v="${h.active ? 0 : 1}">${h.active ? 'Spegni' : 'Accendi'}</button><button class="btn sm danger" data-hdel="${h.id}">Togli</button></div>`).join('')}
+          <form class="setList" id="hookForm">
+            <label class="field"><span>Indirizzo</span><input class="inp" name="url" type="url" maxlength="500" placeholder="https://…" required></label>
+            <div class="chips wrap">${Object.entries(HOOK_EV).map(([k, l]) => `<label class="chkRow inline"><input type="checkbox" name="ev" value="${k}" ${k === 'task.created' || k === 'task.done' ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+            <button class="btn sm" type="submit">Aggiungi webhook</button><div id="hookOut"></div></form>` : ''}
         <button class="btn" data-back="1">Indietro</button></div>`;
+      $('#hookForm', body)?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        try {
+          const r = await S.api(`/api/projects/${enc}/webhooks`, { body: { url: f.url.value.trim(), events: [...f.querySelectorAll('[name=ev]:checked')].map((x) => x.value) } });
+          await draw();
+          $('#hookOut', body).innerHTML = `<p class="hint">Segreto per verificare la firma. Copialo ora: non si potrà rivedere.</p><input class="inp" readonly id="hookSecret" value="${esc(r.secret)}">`;
+          $('#hookSecret', body).select();
+        } catch (err) { toast(err.message); }
+      });
+      $('#linkForm', body)?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        try {
+          const r = await S.api(`/api/projects/${enc}/links`, { body: { name: f.name.value.trim(), role: f.role.value, password: f.password.value, days: Number(f.days.value) } });
+          await draw();
+          $('#linkOut', body).innerHTML = `<p class="hint">Link creato. Copialo ora: per sicurezza non si potrà rivedere.</p><input class="inp" readonly id="linkUrl" value="${esc(r.url)}"><button type="button" class="btn sm" data-copylink="1">Copia</button>`;
+          $('#linkUrl', body).select();
+        } catch (err) { toast(err.message); }
+      });
       $('#shareForm', body)?.addEventListener('submit', async (e) => {
         e.preventDefault();
-        try { await S.api(`/api/projects/${encodeURIComponent(pid)}/members`, { body: { username: $('#shareUser', body).value } }); toast('Progetto condiviso'); await draw(); } catch (err) { toast(err.message); }
+        const v = $('#shareUser', body).value, role = $('#shareRole', body).value;
+        if (!v) return;
+        try {
+          if (v.startsWith('t:')) await S.api(`/api/projects/${enc}/teams`, { body: { teamId: Number(v.slice(2)), role } });
+          else await S.api(`/api/projects/${enc}/members`, { body: { username: v.slice(2), role } });
+          toast('Progetto condiviso'); await draw();
+        } catch (err) { toast(err.message); }
       });
+    };
+    body.onchange = async (e) => {
+      const m = e.target.closest('[data-mrole]'), t = e.target.closest('[data-trole]');
+      try {
+        if (m) { await S.api(`/api/projects/${enc}/members/${m.dataset.mrole}`, { method: 'PATCH', body: { role: m.value } }); toast('Permesso cambiato'); }
+        if (t) { await S.api(`/api/projects/${enc}/teams`, { body: { teamId: Number(t.dataset.trole), role: t.value } }); toast('Permesso cambiato'); }
+      } catch (err) { toast(err.message); await draw(); }
     };
     body.onclick = async (e) => {
       if (e.target.closest('[data-back]')) return openProjects();
+      if (e.target.closest('[data-copylink]')) { try { await navigator.clipboard.writeText($('#linkUrl', body).value); toast('Link copiato'); } catch { $('#linkUrl', body).select(); } return; }
+      const hp = e.target.closest('[data-hping]'), ho = e.target.closest('[data-hon]'), hd = e.target.closest('[data-hdel]');
+      try {
+        if (hp) { const r = await S.api(`/api/projects/${enc}/webhooks/${hp.dataset.hping}/ping`, { body: {} }); toast(r.ok ? `Risposto: ${r.status}` : `Non riuscito: ${r.status}`); await draw(); return; }
+        if (ho) { await S.api(`/api/projects/${enc}/webhooks/${ho.dataset.hon}`, { method: 'PATCH', body: { active: ho.dataset.v === '1' } }); await draw(); return; }
+        if (hd) { if (confirm('Togliere il webhook?')) { await S.api(`/api/projects/${enc}/webhooks/${hd.dataset.hdel}`, { method: 'DELETE' }); await draw(); } return; }
+      } catch (err) { toast(err.message); return; }
+      const ul = e.target.closest('[data-unlink]');
+      if (ul) { if (confirm('Revocare il link? Chi lo usa non vedrà più il progetto.')) { try { await S.api(`/api/projects/${enc}/links/${ul.dataset.unlink}`, { method: 'DELETE' }); await draw(); } catch (err) { toast(err.message); } } return; }
+      const tm = e.target.closest('[data-unteam]');
+      if (tm) { try { await S.api(`/api/projects/${enc}/teams/${tm.dataset.unteam}`, { method: 'DELETE' }); await draw(); } catch (err) { toast(err.message); } return; }
       const u = e.target.closest('[data-unshare]');
       if (!u) return;
-      const me = !S.project(pid)?.owner ? false : true;
-      if (me && !confirm(`Lasciare il progetto «${p.name}»? Non vedrai più i suoi task.`)) return;
+      const self = Number(u.dataset.unshare) === (S.me() || ui.user?.id);
+      if (self && !confirm(`Lasciare il progetto «${p.name}»? Non vedrai più i suoi task.`)) return;
       try {
-        await S.api(`/api/projects/${encodeURIComponent(pid)}/members/${u.dataset.unshare}`, { method: 'DELETE' });
-        if (me) { await S.sync(); toast('Hai lasciato il progetto'); return openProjects(); }
+        const r = await S.api(`/api/projects/${enc}/members/${u.dataset.unshare}`, { method: 'DELETE' });
+        if (self || r.left) { await S.sync(); toast('Hai lasciato il progetto'); return openProjects(); }
         await draw();
       } catch (err) { toast(err.message); }
     };
     body.innerHTML = head('Condividi') + '<p class="hint">Un attimo…</p>';
+    if (!side.open) side.showModal();
+    await draw();
+  }
+
+  // Notifiche via email (indirizzo confermato con un link) e calendari:
+  // cosa mandare per mail, e se il link .ics e i calendari esterni mostrano
+  // anche i task assegnati a te e gli eventi dei progetti condivisi.
+  async function openNotifyMail() {
+    const body = $('#sideBody');
+    body.onchange = null; body.oninput = null;
+    const draw = async (p) => {
+      if (!p) { try { p = await S.api('/api/me/notify'); } catch (err) { body.innerHTML = head('Notifiche via email') + `<p class="hint warn">${esc(err.message)}</p>`; return; } }
+      const chk = (k, l, d) => `<label class="chkRow"><input type="checkbox" data-pref="${k}" ${p[k] ? 'checked' : ''} ${p.email ? '' : 'disabled'}> <span><b>${l}</b><br><small>${d}</small></span></label>`;
+      body.innerHTML = head('Notifiche via email') + `<div class="setList">
+        ${!p.smtp ? `<p class="hint warn">La mail non è configurata sul server. ${ui.user?.isAdmin ? 'Compila SMTP_HOST e SMTP_FROM nel file .env e riavvia.' : "Chiedi all'amministratore."}</p>` : ''}
+        ${p.email ? `<div class="setRow"><div class="txt"><b>${esc(p.email)}</b><small>Indirizzo confermato</small></div><button class="btn sm" data-mailoff="1">Togli</button></div>` : ''}
+        ${p.pending ? `<p class="hint">Ti ho mandato un link di conferma a <b>${esc(p.pending)}</b> (vale 24 ore).</p>` : ''}
+        ${p.smtp ? `<form class="projRow" id="mailForm"><label class="sr" for="mailAddr">Indirizzo</label><input class="inp" id="mailAddr" type="email" maxlength="200" placeholder="${p.email ? 'Cambia indirizzo' : 'Il tuo indirizzo email'}" required autocomplete="email"><button class="btn primary sm" type="submit">Conferma</button></form>` : ''}
+        <b>Mandami una mail quando</b>
+        ${chk('assign', 'Mi assegnano un task', 'Chi e quale task.')}
+        ${chk('comment', 'Commentano un mio task', 'I task che ho creato o che mi sono assegnati.')}
+        ${chk('mention', 'Mi citano con @nome', 'In un commento, anche su task non miei.')}
+        ${chk('reminder', 'Scatta un promemoria', 'Oltre alla notifica sul telefono o nel browser.')}
+        <b>Ogni mattina</b>
+        ${chk('digest', 'Riepilogo della giornata', 'Una mail con i task in ritardo, quelli di oggi (anche assegnati a te) e gli eventi. Se non c\'è nulla, non arriva.')}
+        <h3 class="setGroup">Calendari</h3>
+        <label class="chkRow"><input type="checkbox" data-pref="calShared" ${p.calShared ? 'checked' : ''}> <span><b>Mostra anche quelli degli altri</b><br><small>Nel link .ics e nei calendari collegati (Outlook, Google, CalDAV): i task assegnati a te e gli eventi dei progetti condivisi. Lì restano in sola lettura: si modificano in Raptor.</small></span></label>
+        <button class="btn" data-back="1">Indietro</button></div>`;
+      $('#mailForm', body)?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try { draw(await S.api('/api/me/email', { body: { email: $('#mailAddr', body).value.trim() } })); toast('Link di conferma inviato'); } catch (err) { toast(err.message); }
+      });
+    };
+    body.onchange = async (e) => {
+      const k = e.target.dataset?.pref;
+      if (!k) return;
+      try { await draw(await S.api('/api/me/notify', { method: 'PUT', body: { [k]: e.target.checked } })); } catch (err) { toast(err.message); }
+    };
+    body.onclick = async (e) => {
+      if (e.target.closest('[data-back]')) return openSettings();
+      if (e.target.closest('[data-mailoff]')) { try { await draw(await S.api('/api/me/email', { method: 'DELETE' })); } catch (err) { toast(err.message); } }
+    };
+    body.innerHTML = head('Notifiche via email') + '<p class="hint">Un attimo…</p>';
+    if (!side.open) side.showModal();
+    await draw();
+  }
+
+  // Team (come Vikunja): chiunque ne crea uno e ne è admin; gli admin del
+  // team aggiungono persone. Un progetto condiviso col team lo vedono tutti
+  // i membri, anche quelli che entrano dopo.
+  async function openTeams() {
+    const body = $('#sideBody');
+    body.onchange = null; body.oninput = null;
+    const draw = async () => {
+      let teams;
+      try { teams = (await S.api('/api/teams')).teams; } catch (err) { body.innerHTML = head('Team') + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      body.innerHTML = head('Team') + `<div class="setList">
+        <p class="hint">Un team raggruppa persone: condividi un progetto col team invece che con una persona alla volta.</p>
+        ${teams.map((t) => `<div class="setRow"><div class="txt"><b>${esc(t.name)}</b><small>${t.size} ${t.size === 1 ? 'persona' : 'persone'}${t.admin ? ' · sei admin' : t.member ? '' : ' · non ne fai parte'}${t.description ? ' · ' + esc(t.description) : ''}</small></div>
+          <button class="btn sm" data-team="${t.id}">Apri</button></div>`).join('') || '<p class="hint">Nessun team per ora.</p>'}
+        <form class="projRow" id="newTeam"><label class="sr" for="nt">Nuovo team</label><input class="inp" id="nt" placeholder="Nome del nuovo team" maxlength="80" required><button class="btn primary sm" type="submit">Crea</button></form>
+        <button class="btn" data-back="1">Indietro</button></div>`;
+      $('#newTeam', body).addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try { const r = await S.api('/api/teams', { body: { name: $('#nt', body).value } }); openTeam(r.team.id); } catch (err) { toast(err.message); }
+      });
+    };
+    body.onclick = (e) => {
+      if (e.target.closest('[data-back]')) return openSettings();
+      const t = e.target.closest('[data-team]');
+      if (t) openTeam(Number(t.dataset.team));
+    };
+    body.innerHTML = head('Team') + '<p class="hint">Un attimo…</p>';
+    if (!side.open) side.showModal();
+    await draw();
+  }
+  async function openTeam(id) {
+    const body = $('#sideBody');
+    body.onchange = null; body.oninput = null;
+    let info;
+    const draw = async () => {
+      let users = [];
+      try {
+        info = await S.api(`/api/teams/${id}`);
+        if (info.team.admin) users = (await S.api('/api/users')).users;
+      } catch (err) { body.innerHTML = head('Team') + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+      const t = info.team, adm = t.admin;
+      const inside = new Set(info.members.map((m) => m.id));
+      const me = S.me() || ui.user?.id;
+      const name = (u) => esc(u.display_name || u.username);
+      body.innerHTML = head(esc(t.name)) + `<div class="setList">
+        ${adm ? `<form class="setList" id="teamEdit"><label class="field"><span>Nome</span><input class="inp" name="name" maxlength="80" required value="${esc(t.name)}"></label>
+          <label class="field"><span>Descrizione</span><input class="inp" name="description" maxlength="500" value="${esc(t.description || '')}"></label>
+          <button class="btn sm" type="submit">Salva</button></form>` : t.description ? `<p class="hint">${esc(t.description)}</p>` : ''}
+        <b>Persone · ${info.members.length}</b>
+        ${info.members.map((m) => `<div class="setRow shareRow"><div class="txt"><b>${name(m)}${m.id === me ? ' (tu)' : ''}</b><small>${esc(m.username)}${m.is_admin ? ' · admin del team' : ''}</small></div>
+          ${adm ? `<button class="btn sm" data-tadmin="${m.id}" data-on="${m.is_admin ? 0 : 1}">${m.is_admin ? 'Togli admin' : 'Rendi admin'}</button>` : ''}
+          ${adm || m.id === me ? `<button class="btn sm danger" data-tout="${m.id}">${m.id === me ? 'Esci' : 'Togli'}</button>` : ''}</div>`).join('')}
+        ${adm ? `<form class="projRow" id="teamAdd"><label class="sr" for="tu">Persona</label><select class="inp" id="tu" required><option value="">Aggiungi una persona…</option>
+          ${users.filter((u) => !inside.has(u.id)).map((u) => `<option value="${esc(u.username)}">${name(u)} (${esc(u.username)})</option>`).join('')}</select>
+          <button class="btn primary sm" type="submit">Aggiungi</button></form>` : ''}
+        <div class="btns"><button class="btn" data-back="1">Indietro</button>${adm ? '<button class="btn danger" data-tdel="1">Elimina team</button>' : ''}</div></div>`;
+      $('#teamAdd', body)?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try { await S.api(`/api/teams/${id}/members`, { body: { username: $('#tu', body).value } }); await draw(); } catch (err) { toast(err.message); }
+      });
+      $('#teamEdit', body)?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try { await S.api(`/api/teams/${id}`, { method: 'PUT', body: { name: e.target.name.value, description: e.target.description.value } }); toast('Team salvato'); await draw(); } catch (err) { toast(err.message); }
+      });
+    };
+    body.onclick = async (e) => {
+      if (e.target.closest('[data-back]')) return openTeams();
+      const ad = e.target.closest('[data-tadmin]'), out = e.target.closest('[data-tout]'), del = e.target.closest('[data-tdel]');
+      try {
+        if (ad) { await S.api(`/api/teams/${id}/members/${ad.dataset.tadmin}`, { method: 'PATCH', body: { admin: ad.dataset.on === '1' } }); await draw(); }
+        if (out) {
+          const self = Number(out.dataset.tout) === (S.me() || ui.user?.id);
+          if (self && !confirm(`Uscire dal team «${info.team.name}»? Perdi i progetti condivisi col team.`)) return;
+          const r = await S.api(`/api/teams/${id}/members/${out.dataset.tout}`, { method: 'DELETE' });
+          await S.sync();
+          if (r.left) return openTeams();
+          await draw();
+        }
+        if (del && confirm(`Eliminare il team «${info.team.name}»? Chi era nel team perde i progetti condivisi col team.`)) {
+          await S.api(`/api/teams/${id}`, { method: 'DELETE' }); await S.sync(); toast('Team eliminato'); openTeams();
+        }
+      } catch (err) { toast(err.message); }
+    };
+    body.innerHTML = head('Team') + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
   }
@@ -2135,6 +2706,7 @@
       html += `<div class="setRow"><div class="txt"><b>Notifiche</b><small>Questo browser non supporta le notifiche push, oppure la pagina non è in HTTPS con un certificato valido.</small></div></div>`;
     }
 
+    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Notifiche via email e calendari</b><small>Task assegnati, commenti, promemoria per mail; task ed eventi degli altri nel calendario.</small></div><button class="btn sm" data-s="notifyMail">Imposta</button></div>`;
     html += grp('Aspetto');
     // Aspetto
     html += `<div class="setRow"><div class="txt"><b>Tema</b><small>Automatico segue il tema scuro del ${S.isApp ? 'telefono' : 'sistema'}.</small></div><div class="seg" role="group" aria-label="Tema" id="themeSeg">
@@ -2149,6 +2721,8 @@
     html += `<div class="setRow"><div class="txt"><b>Gesti e scorciatoie</b><small>Swipe, pressione lunga, barra comandi.</small></div><button class="btn sm" data-s="tips">Rivedi</button></div>`;
     html += grp('Organizza');
     html += `<div class="setRow"><div class="txt"><b>Progetti</b><small>${S.projects().length} ${S.projects().length === 1 ? 'progetto' : 'progetti'}</small></div><button class="btn sm" data-s="projects">Gestisci</button></div>`;
+    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Team</b><small>Gruppi di persone con cui condividere i progetti.</small></div><button class="btn sm" data-s="teams">Gestisci</button></div>`;
+    if (shared()) html += `<div class="setRow"><div class="txt"><b>Carico di lavoro</b><small>Quanti task aperti ha ognuno, e quali sono in ritardo.</small></div><button class="btn sm" data-s="workload">Apri</button></div>`;
     html += `<div class="setRow"><div class="txt"><b>La tua settimana</b><small>Task fatti, giorni di fila, pomodori.</small></div><button class="btn sm" data-s="stats">Apri</button></div>`;
     html += `<div class="setRow"><div class="txt"><b>Scrivi in blocco</b><small>Tanti task in una volta, uno per riga, o quelli esistenti da modificare come testo.</small></div><button class="btn sm" data-s="bulk">Apri</button></div>`;
     html += `<div class="setRow"><div class="txt"><b>Registro attività</b><small>Cosa è stato creato, modificato, completato o eliminato, e quando. Si scarica in CSV.</small></div><button class="btn sm" data-s="activity">Apri</button></div>`;
@@ -2156,6 +2730,7 @@
     html += grp('Integrazioni');
     if (!S.isApp || S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Link calendario (sola lettura)</b><small>Un link .ics da aggiungere come calendario da Internet in qualsiasi app: task con una data ed eventi.</small></div><div class="btns" id="calBtns"><button class="btn sm" data-s="calNew">Crea link</button></div></div><div id="calOut"></div>`;
     if (S.hasServer()) html += '<div id="calProviders"></div>';
+    if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Chiavi API</b><small>Per script e automazioni: leggere e creare task con /api/v1.</small></div><button class="btn sm" data-s="apiKeys">Gestisci</button></div>`;
     if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Task via email</b><small>Scrivi o inoltra una mail a Raptor: l'oggetto diventa il task.</small></div><button class="btn sm" data-s="mail">Imposta</button></div>`;
     html += `<div class="setRow"><div class="txt"><b>Importa da Todoist</b><small>Da file CSV${S.hasServer() ? ' o direttamente dal tuo account' : ''}.</small></div><button class="btn sm" data-s="import">Importa</button></div>`;
     // Collega l'app (dal browser)
@@ -2164,7 +2739,7 @@
     }
 
     html += grp('Sistema');
-    if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Utenti</b><small>Amministrazione degli account locali.</small></div><button class="btn sm" data-s="users">Gestisci</button></div>`;
+    if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Utenti</b><small>Account, inviti, eliminazione.</small></div><button class="btn sm" data-s="users">Gestisci</button></div>`;
     if (S.isApp && S.native?.canUpdate?.()) html += `<div class="setRow"><div class="txt"><b>Raptor ${esc(S.native.appVersion())}</b><small>Si aggiorna da solo quando esce una versione nuova.</small></div><button class="btn sm" data-s="checkUpdate">Controlla</button></div>`;
     else html += `<div class="setRow"><div class="txt"><small>Raptor ${esc(S.native?.appVersion?.() || '')}</small></div></div>`;
     html += '</div>';
@@ -2211,6 +2786,8 @@
         if (s === 'stats') openStats();
         if (s === 'bulk') openBulk();
         if (s === 'activity') openActivity();
+        if (s === 'workload') openWorkload();
+        if (s === 'apiKeys') openApiKeys();
         if (s === 'import') openImport();
         if (s === 'mail') openMail();
         if (s === 'keys') openKeys();
@@ -2229,6 +2806,8 @@
           if (act === 'off' && confirm('Scollegare questo calendario? I suoi eventi spariscono da Raptor; quelli creati in Raptor restano anche lì.')) { await S.api('/api/calendars/' + id, { method: 'DELETE' }); await S.sync(); loadCalendars(body); toast('Calendario scollegato'); }
         }
         if (s === 'users') openUsers();
+        if (s === 'teams') openTeams();
+        if (s === 'notifyMail') openNotifyMail();
       } catch (err) { toast(err.message); }
     };
   }
@@ -2323,10 +2902,16 @@
   async function openUsers() {
     const body = $('#sideBody');
     const draw = async () => {
-      const { users } = await S.api('/api/admin/users');
+      const [{ users }, inv] = await Promise.all([S.api('/api/admin/users'), S.api('/api/admin/invites')]);
       body.innerHTML = head('Utenti') + `<div class="setList">
         ${users.map((u) => `<div class="setRow"><div class="txt"><b>${esc(u.display_name || u.username)}${u.is_admin ? ' · admin' : ''}</b><small>${esc(u.username)} · ${u.source === 'oidc' ? 'SSO' : 'locale'}${u.is_active ? '' : ' · disattivato'}</small></div>
-          <div class="btns">${u.source === 'local' ? `<button class="btn sm" data-pw="${u.id}">Password</button>` : ''}${u.id !== ui.user.id ? `<button class="btn sm" data-active="${u.id}" data-on="${u.is_active ? 0 : 1}">${u.is_active ? 'Disattiva' : 'Riattiva'}</button>` : ''}</div></div>`).join('')}
+          <div class="btns">${u.source === 'local' ? `<button class="btn sm" data-pw="${u.id}">Password</button>` : ''}${u.id !== ui.user.id ? `<button class="btn sm" data-active="${u.id}" data-on="${u.is_active ? 0 : 1}">${u.is_active ? 'Disattiva' : 'Riattiva'}</button><button class="btn sm danger" data-udel="${u.id}" data-name="${esc(u.display_name || u.username)}">Elimina</button>` : ''}</div></div>`).join('')}
+        <form class="setList" id="newInvite"><b>Invita</b>
+          <p class="hint">Un link valido 7 giorni: la persona sceglie nome utente e password. ${inv.smtp ? "Con l'indirizzo la mail parte da sola." : 'Copia il link e mandalo tu (per la mail automatica compila SMTP_HOST e SMTP_FROM nel file .env).'}</p>
+          <label class="field"><span>Email (facoltativa)</span><input class="inp" name="email" type="email" maxlength="200" autocomplete="off"></label>
+          <label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" name="isAdmin"> Amministratore</label>
+          <button class="btn primary" type="submit">Crea invito</button><div id="inviteOut"></div></form>
+        ${inv.invites.length ? `<b>Inviti in attesa</b>${inv.invites.map((i) => `<div class="setRow"><div class="txt"><b>${esc(i.email || 'Senza email')}${i.is_admin ? ' · admin' : ''}</b><small>Scade ${esc(relDate(M.ymd(new Date(i.expires_at))).toLowerCase())}</small></div><button class="btn sm danger" data-invdel="${esc(i.id)}">Revoca</button></div>`).join('')}` : ''}
         <form class="setList" id="newUser"><b>Nuovo utente</b>
           <div class="grid2"><label class="field"><span>Utente</span><input class="inp" name="username" required></label><label class="field"><span>Nome</span><input class="inp" name="displayName"></label></div>
           <label class="field"><span>Password (almeno 8 caratteri)</span><input class="inp" name="password" type="password" minlength="8" required autocomplete="new-password"></label>
@@ -2337,13 +2922,30 @@
         const f = e.target;
         try { await S.api('/api/admin/users', { body: { username: f.username.value, displayName: f.displayName.value, password: f.password.value, isAdmin: f.isAdmin.checked } }); toast('Utente creato'); draw(); } catch (err) { toast(err.message); }
       });
+      $('#newInvite', body).addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        try {
+          const r = await S.api('/api/admin/invites', { body: { email: f.email.value.trim(), isAdmin: f.isAdmin.checked } });
+          await draw();
+          $('#inviteOut', body).innerHTML = `<p class="hint">${r.sent ? 'Mail inviata. ' : r.error ? `Mail non partita (${esc(r.error)}). ` : ''}Link dell'invito:</p><input class="inp" readonly value="${esc(r.url)}" id="invUrl"><button type="button" class="btn sm" data-copyinv="1">Copia</button>`;
+          $('#invUrl', body).select();
+        } catch (err) { toast(err.message); }
+      });
     };
     body.onclick = async (e) => {
       const pw = e.target.closest('[data-pw]');
       const ac = e.target.closest('[data-active]');
+      const del = e.target.closest('[data-udel]');
+      const inv = e.target.closest('[data-invdel]');
       try {
+        if (e.target.closest('[data-copyinv]')) { await navigator.clipboard.writeText($('#invUrl', body).value); toast('Link copiato'); }
         if (pw) { const p = prompt('Nuova password (almeno 8 caratteri)'); if (p) { await S.api(`/api/admin/users/${pw.dataset.pw}/password`, { body: { password: p } }); toast('Password cambiata'); } }
         if (ac) { await S.api(`/api/admin/users/${ac.dataset.active}/active`, { body: { active: ac.dataset.on === '1' } }); draw(); }
+        if (inv) { await S.api(`/api/admin/invites/${inv.dataset.invdel}`, { method: 'DELETE' }); draw(); }
+        if (del && confirm(`Eliminare ${del.dataset.name}? I suoi task e progetti personali spariscono per sempre. I progetti che condivideva passano a un altro membro. Se vuoi solo bloccarlo, usa Disattiva.`)) {
+          await S.api(`/api/admin/users/${del.dataset.udel}`, { method: 'DELETE' }); toast('Utente eliminato'); draw();
+        }
       } catch (err) { toast(err.message); }
     };
     body.onchange = null;
@@ -2549,6 +3151,99 @@
   // ── Allegati (solo con il server) ───────────────────────────
   const blobUrls = [];
   const kb = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+  // ── Commenti e storico (sul server, come gli allegati) ──────
+  let talkTab = 'comments';
+  const when = (ms) => { const d = new Date(ms); return `${relDate(M.ymd(d))} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const ACT_FIELD = { title: 'titolo', notes: 'note', status: 'stato', due_date: 'data', due_time: 'ora', start_date: 'inizio', deadline: 'scadenza', priority: 'priorità',
+    assignees: 'assegnati', project_id: 'progetto', parent_id: 'task padre', repeat: 'ripetizione', remind: 'avviso', col: 'colonna', deps: 'dipendenze', place: 'luogo' };
+  const ACT_DO = { created: 'ha creato il task', completed: 'l\'ha segnato fatto', reopened: 'l\'ha riaperto', deleted: 'l\'ha eliminato', restored: 'l\'ha ripristinato', commented: 'ha commentato' };
+  function actValue(f, v) {
+    if (v == null) return 'nessuno';
+    if (f === 'status') return STATUS[v] || v;
+    if (f === 'priority') return M.PRIORITY_LABEL[v] || 'nessuna';
+    if (f === 'due_date' || f === 'deadline') return relDate(v).toLowerCase();
+    return v;
+  }
+  async function paintTalk() {
+    const box = $('#fTalk');
+    if (!editing || $('#fTalkBox').hidden) { box.innerHTML = ''; return; }
+    for (const b of $$('[data-talk]', $('#fTalkSeg'))) b.setAttribute('aria-pressed', String(b.dataset.talk === talkTab));
+    $('#fCommentAdd').hidden = talkTab !== 'comments' || readOnly(editing.project_id);
+    const id = editing.id;
+    try {
+      if (talkTab === 'comments') {
+        const { comments } = await S.api(`/api/tasks/${encodeURIComponent(id)}/comments`);
+        if (!editing || editing.id !== id) return;
+        const me = S.me() || ui.user?.id;
+        const role = S.project(editing.project_id)?.role;
+        const manage = !editing.project_id || role === 'owner' || role === 'admin';
+        box.innerHTML = comments.map((c) => `<div class="cmt"><div class="hd"><b>${esc(c.author)}</b><span>${esc(when(c.created_at))}${c.updated_at > c.created_at + 1000 ? ' · modificato' : ''}</span><span class="sp"></span>
+          ${c.user_id === me && !readOnly(editing.project_id) ? `<button type="button" data-cedit="${esc(c.id)}">Modifica</button>` : ''}${c.user_id === me || manage ? `<button type="button" data-cdrop="${esc(c.id)}">Elimina</button>` : ''}</div>
+          <div class="bd">${mentionHtml(c.body, editing.project_id)}</div></div>`).join('') || '<p class="hint">Nessun commento.</p>';
+        box._comments = comments;
+      } else {
+        const { activity } = await S.api(`/api/tasks/${encodeURIComponent(id)}/activity`);
+        if (!editing || editing.id !== id) return;
+        box.innerHTML = activity.map((a) => `<div class="act"><small>${esc(when(a.at))}</small><span><b>${esc(a.who)}</b> ${a.action === 'edited'
+          ? 'ha cambiato ' + (a.detail || []).map((d) => esc(ACT_FIELD[d.f] || d.f) + ('v' in d ? ` (${esc(actValue(d.f, d.v))})` : '')).join(', ')
+          : esc(ACT_DO[a.action] || a.action)}</span></div>`).join('') || '<p class="hint">Lo storico parte quando il progetto è condiviso.</p>';
+      }
+    } catch (err) { box.innerHTML = `<p class="hint warn">${esc(err.message)}</p>`; }
+  }
+  $('#fTalkSeg').addEventListener('click', (e) => { const b = e.target.closest('[data-talk]'); if (b) { talkTab = b.dataset.talk; paintTalk(); } });
+  // @nome nei commenti: evidenziato, e un elenco mentre si scrive.
+  const talkPeople = (pid) => { const l = people(pid); return l.length ? l : [S.me() && { id: S.me(), name: ui.user?.displayName || ui.user?.username || '', username: ui.user?.username || '' }].filter(Boolean); };
+  function mentionHtml(text, pid) {
+    const who = talkPeople(pid);
+    return esc(text).replace(/(^|[^\p{L}\p{N}._%+-])@([\p{L}\p{N}._-]{2,40})/gu, (m, pre, k) => (P.findPerson(k.replace(/[._-]+$/, ''), who) ? `${pre}<b class="ment">@${k}</b>` : m));
+  }
+  function mentionAt() {
+    const ta = $('#fComment');
+    const m = ta.value.slice(0, ta.selectionStart).match(/(?:^|\s)@([\p{L}\p{N}._-]{0,40})$/u);
+    return m ? { key: m[1], from: ta.selectionStart - m[1].length } : null;
+  }
+  function paintMention() {
+    const box = $('#fMention'), at = editing && mentionAt();
+    const k = at ? at.key.toLowerCase() : '';
+    const hits = at ? talkPeople(editing.project_id).filter((p) => !k || (p.username || '').toLowerCase().startsWith(k) || p.name.toLowerCase().split(/\s+/).some((w) => w.startsWith(k))).slice(0, 6) : [];
+    box.hidden = !hits.length;
+    box.innerHTML = hits.map((p) => `<button type="button" class="chip" data-ment="${esc(p.username)}"><span class="av">${esc(initials(p.name))}</span>${esc(p.name)}</button>`).join('');
+  }
+  $('#fComment').addEventListener('input', paintMention);
+  $('#fMention').addEventListener('mousedown', (e) => e.preventDefault());
+  $('#fMention').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ment]'), at = mentionAt();
+    if (!b || !at) return;
+    const ta = $('#fComment'), end = ta.selectionStart, ins = b.dataset.ment + ' ';
+    ta.value = ta.value.slice(0, at.from) + ins + ta.value.slice(end);
+    ta.selectionStart = ta.selectionEnd = at.from + ins.length;
+    ta.focus(); paintMention();
+  });
+  async function sendComment() {
+    const body = $('#fComment').value.trim();
+    if (!body || !editing) return;
+    try {
+      await S.sync();
+      await S.api(`/api/tasks/${encodeURIComponent(editing.id)}/comments`, { body: { body } });
+      $('#fComment').value = '';
+      paintMention();
+      paintTalk();
+    } catch (err) { toast(err.message); }
+  }
+  $('#fCommentSend').addEventListener('click', sendComment);
+  $('#fComment').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendComment(); } });
+  $('#fTalk').addEventListener('click', async (e) => {
+    const ed = e.target.closest('[data-cedit]'), dr = e.target.closest('[data-cdrop]');
+    try {
+      if (ed) {
+        const c = ($('#fTalk')._comments || []).find((x) => x.id === ed.dataset.cedit);
+        const v = c && prompt('Modifica il commento', c.body);
+        if (v && v.trim() && v !== c.body) { await S.api(`/api/comments/${encodeURIComponent(c.id)}`, { method: 'PATCH', body: { body: v } }); paintTalk(); }
+      }
+      if (dr && confirm('Eliminare il commento?')) { await S.api(`/api/comments/${encodeURIComponent(dr.dataset.cdrop)}`, { method: 'DELETE' }); paintTalk(); }
+    } catch (err) { toast(err.message); }
+  });
+
   async function paintFiles() {
     const box = $('#fFiles');
     while (blobUrls.length) URL.revokeObjectURL(blobUrls.pop());
@@ -2890,6 +3585,49 @@
   // Task chiusi negli ultimi 7 giorni, confronto con i 7 prima, giorni di
   // fila con almeno un task fatto, tempo dei pomodori. Raptor festeggia se
   // stai facendo meglio della settimana scorsa.
+  // Carico di lavoro: per ogni persona dei progetti condivisi, i task aperti
+  // assegnati (in ritardo, oggi, entro 7 giorni, più avanti o senza data).
+  // Solo i task che vedo io; un progetto (con i sottoprogetti) per filtrare.
+  function openWorkload(pid = null) {
+    const body = $('#sideBody');
+    body.onchange = null; body.oninput = null;
+    let open = null;
+    const draw = () => {
+      const fam = pid ? projFamily(pid) : null;
+      const who = pid ? [...new Map([...fam].flatMap((id) => people(id)).map((x) => [x.id, x])).values()] : allPeople();
+      const t0 = M.today(), wk = M.addDays(t0, 7);
+      const todo = S.tasks().filter((t) => t.status !== 'done' && (t.assignees || []).length && (!fam || fam.has(t.project_id)));
+      const bucket = (t) => (isLate(t) ? 'late' : t.due_date === t0 ? 'today' : t.due_date && t.due_date <= wk ? 'week' : 'later');
+      const rows = who.map((p) => {
+        const mine = todo.filter((t) => t.assignees.includes(p.id)).sort((a, b) => (a.due_date || '9').localeCompare(b.due_date || '9'));
+        const n = { late: 0, today: 0, week: 0, later: 0 };
+        for (const t of mine) n[bucket(t)]++;
+        return { p, mine, n };
+      }).sort((a, b) => b.mine.length - a.mine.length || a.p.name.localeCompare(b.p.name));
+      const max = Math.max(1, ...rows.map((r) => r.mine.length));
+      const seg = (r, k) => (r.n[k] ? `<i class="wl-${k}" style="flex:${r.n[k]}"></i>` : '');
+      const fams = S.projects().filter((p) => p.people?.length > 1 && !(p.parent_id && S.project(p.parent_id)?.people?.length > 1));
+      body.innerHTML = head('Carico di lavoro') + `<div class="setList">
+        <label class="sr" for="wlProj">Progetto</label><select class="inp" id="wlProj"><option value="">Tutti i progetti condivisi</option>${fams.map((p) => `<option value="${esc(p.id)}" ${p.id === pid ? 'selected' : ''}>${esc(projPath(p.id))}</option>`).join('')}</select>
+        <div class="wlLegend"><span><i class="wl-late"></i>In ritardo</span><span><i class="wl-today"></i>Oggi</span><span><i class="wl-week"></i>7 giorni</span><span><i class="wl-later"></i>Più avanti</span></div>
+        ${rows.map((r) => `<div class="wlRow"><button type="button" class="wlHead" data-wl="${r.p.id}" aria-expanded="${open === r.p.id}"><span class="av">${esc(initials(r.p.name))}</span><span class="wlName">${esc(r.p.name)}${r.p.id === S.me() ? ' (tu)' : ''}</span><b>${r.mine.length}</b></button>
+          <div class="wlBar" style="width:${Math.round((r.mine.length / max) * 100)}%">${seg(r, 'late')}${seg(r, 'today')}${seg(r, 'week')}${seg(r, 'later')}</div>
+          ${open === r.p.id ? `<div class="wlList">${r.mine.map((t) => `<button type="button" class="wlTask" data-wlopen="${esc(t.id)}"><span>${esc(t.title || 'Senza titolo')}</span><small class="${isLate(t) ? 'late' : ''}">${t.due_date ? esc(relDate(t.due_date)) : 'Senza data'} · ${esc(projPath(t.project_id))}</small></button>`).join('') || '<p class="hint">Niente di aperto.</p>'}</div>` : ''}</div>`).join('')
+          || '<p class="hint">Nessun progetto condiviso: il carico di lavoro serve quando si lavora in più persone.</p>'}
+        <button class="btn" data-back="1">Indietro</button></div>`;
+    };
+    body.onchange = (e) => { if (e.target.id === 'wlProj') { pid = e.target.value || null; open = null; draw(); } };
+    body.onclick = (e) => {
+      if (e.target.closest('[data-back]')) return openSettings();
+      const h = e.target.closest('[data-wl]');
+      if (h) { const id = Number(h.dataset.wl); open = open === id ? null : id; return draw(); }
+      const o = e.target.closest('[data-wlopen]');
+      if (o) { const t = S.task(o.dataset.wlopen); side.close(); if (t) openTask(t); }
+    };
+    draw();
+    if (!side.open) side.showModal();
+  }
+
   function openStats() {
     const body = $('#sideBody');
     body.onchange = null; body.onclick = null;
@@ -3130,6 +3868,7 @@
       { label: 'Scrivi in blocco: più task, uno per riga', icon: 'notes', run: () => openBulk() },
       { label: 'Modifica come testo i task di questa vista', hint: 'T', icon: 'notes', run: () => openBulk({ tasks: visibleTasks() }) },
       { label: 'Registro attività', icon: 'clock', run: () => openActivity() },
+      ...(shared() ? [{ label: 'Carico di lavoro', icon: 'chart', run: () => openWorkload(ui.tab === 'progetto' ? ui.project : null) }] : []),
       { label: 'Impostazioni', icon: 'gear', run: openSettings },
       { label: 'Tema scuro', icon: 'moon', run: () => setTheme('dark') },
       { label: 'Tema chiaro', icon: 'sun', run: () => setTheme('light') },
@@ -3323,7 +4062,10 @@
     Object.assign(evForm, { remind: v.remind || 'none', offset: v.remind_offset || 0, color: v.color || null });
     const allDay = !v.start_time && !defaults.timed;
     const reps = REPEATS.includes(v.repeat) || !M.isRepeat(v.repeat) ? REPEATS : [...REPEATS, v.repeat];
-    body.innerHTML = head(ev ? 'Evento' : 'Nuovo evento') + `<form class="setList evForm ${allDay ? 'allDay' : ''}" id="evForm" novalidate>
+    // Un evento in un progetto condiviso lo vedono tutti quelli del progetto.
+    const evRo = !!ev && readOnly(ev.project_id);
+    const evProjects = S.projects().filter((p) => p.people?.length > 1 && (!readOnly(p.id) || p.id === v.project_id));
+    body.innerHTML = head(ev ? 'Evento' : 'Nuovo evento') + `${evRo ? '<p class="hint roNote">Progetto condiviso in sola lettura: puoi guardare, non modificare.</p>' : ''}<form class="setList evForm ${allDay ? 'allDay' : ''}" id="evForm" novalidate>
       <label class="sr" for="evTitle">Titolo</label>
       <input class="inp title" id="evTitle" name="title" placeholder="Es. Dentista, Riunione con Rossi" maxlength="500" autocomplete="off" value="${esc(v.title)}">
       <label class="chkRow"><input type="checkbox" name="allDay" ${allDay ? 'checked' : ''}> Tutto il giorno</label>
@@ -3333,6 +4075,7 @@
         <label class="field"><span>Fine</span><input class="inp" type="date" name="end_date" value="${esc(v.end_date || v.start_date || M.today())}"></label>
         <label class="field evT"><span>Ora</span><input class="inp" type="time" name="end_time" value="${esc(v.end_time || '')}"></label>
       </div>
+      ${evProjects.length ? `<label class="field"><span>Condividi con</span><select class="inp" name="project_id"><option value="">Solo io</option>${evProjects.map((p) => `<option value="${esc(p.id)}" ${p.id === v.project_id ? 'selected' : ''}>${esc(p.name)} · ${p.people.length} persone</option>`).join('')}</select></label>` : ''}
       <label class="field"><span>Luogo</span><input class="inp" name="location" maxlength="300" placeholder="Indirizzo, sala, link della call" value="${esc(v.location || '')}"></label>
       <label class="field"><span>Ripeti</span><select class="inp" name="repeat">${reps.map((r) => `<option value="${esc(r)}" ${r === (v.repeat || 'none') ? 'selected' : ''}>${esc(M.repeatLabel(r))}</option>`).join('')}</select></label>
       <div class="field"><span class="lbl" id="lblEvRemind">Promemoria</span>
@@ -3347,6 +4090,7 @@
       <div class="btns" id="evBtns">${ev ? '<button type="button" class="btn danger" data-ev-del>Elimina</button>' : ''}<button type="submit" class="btn primary grow">Salva</button></div>
     </form>`;
     const f = $('#evForm', body);
+    if (evRo) for (const el of f.elements) el.disabled = true;
     const paint = () => {
       setSeg($('#evRemind', body), evForm.remind);
       const offs = $('#evOffs', body);
@@ -3398,7 +4142,8 @@
       if (!all && f.start_time.value && f.end_time.value && !end && f.end_time.value < f.start_time.value) { err.hidden = false; err.textContent = 'La fine viene prima dell\'inizio.'; return; }
       const saved = S.saveEvent({ ...(ev ? { id: ev.id } : {}), title, start_date: f.start_date.value, end_date: end,
         start_time: all ? null : f.start_time.value || null, end_time: all ? null : f.end_time.value || null,
-        location: f.location.value.trim(), repeat: f.repeat.value, notes: f.notes.value, remind: evForm.remind, remind_offset: evForm.offset, color: evForm.color });
+        location: f.location.value.trim(), repeat: f.repeat.value, notes: f.notes.value, remind: evForm.remind, remind_offset: evForm.offset, color: evForm.color,
+        project_id: f.project_id ? f.project_id.value || null : v.project_id || null });
       side.close();
       if (saved.remind !== 'none' && S.isApp) ensureNativePermissions(saved.remind === 'alarm');
       toast(`${ev ? 'Evento salvato' : 'Evento aggiunto'}: ${relDate(saved.start_date).toLowerCase()}${saved.start_time ? ' ' + saved.start_time : ''}`);
@@ -3701,6 +4446,11 @@
         if (localStorage.getItem('raptor.owner') !== String(user.id)) { S.resetLocal(); localStorage.setItem('raptor.owner', String(user.id)); }
       } catch { return; }
       if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(refreshPush).then(render).catch(() => {});
+    }
+    const em = new URLSearchParams(location.search).get('email');
+    if (em) {
+      history.replaceState(null, '', location.pathname);
+      setTimeout(() => toast(em === 'ok' ? 'Indirizzo email confermato' : 'Link di conferma scaduto o già usato'), 800);
     }
     const cal = new URLSearchParams(location.search).get('calendar');
     if (cal) {

@@ -84,9 +84,14 @@ async function tick() {
     for (const t of db.dueReminders(now)) {
       db.markReminded(t.id, now);
       if (now - t.remind_at > 24 * 60 * 60 * 1000) continue; // troppo vecchio
-      await sendToUser(t.user_id, {
-        title: t.title || 'Task', body: describe(t), tag: `task-${t.id}`, taskId: t.id, alarm: t.remind === 'alarm',
-      });
+      // Al creatore e a chi è assegnato, se vede ancora il progetto.
+      let to = [t.user_id];
+      try { to = [...new Set([t.user_id, ...JSON.parse(t.assignees || '[]')])].filter((u) => u === t.user_id || db.canAccessProject(u, t.project_id)); } catch {}
+      for (const u of to) {
+        const payload = { title: t.title || 'Task', body: describe(t), tag: `task-${t.id}`, taskId: t.id, alarm: t.remind === 'alarm' };
+        await sendToUser(u, payload);
+        if (mailHook) try { mailHook(u, payload); } catch {}
+      }
     }
   } catch (e) {
     console.error('[push] scheduler:', e.message);
@@ -102,4 +107,7 @@ function startScheduler(ms = 15000) {
   return timer;
 }
 
-module.exports = { init, publicKey, sendToUser, startScheduler, tick, describe, dueOthers };
+// Promemoria anche via mail, per chi l'ha attivato (server.js).
+let mailHook = null;
+const setMailer = (fn) => { mailHook = fn; };
+module.exports = { setMailer, init, publicKey, sendToUser, startScheduler, tick, describe, dueOthers };

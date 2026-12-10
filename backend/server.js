@@ -11,6 +11,7 @@ const db = require('./db');
 const auth = require('./auth');
 const push = require('./push');
 const calendars = require('./calsync');
+const mailer = require('./mailer');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -71,7 +72,20 @@ app.use('/api/', (req, res, next) => {
 app.use('/api/', (req, res, next) => {
   const h = req.headers.authorization || '';
   if (!h.startsWith('Bearer ')) return next();
-  const d = db.deviceByToken(h.slice(7).trim());
+  const tok = h.slice(7).trim();
+  // Chiave API personale: solo /api/v1, e con «lettura» solo GET.
+  if (tok.startsWith('rk_')) {
+    const k = db.apiKeyByToken(tok);
+    const u = k && db.getUser(k.user_id);
+    if (!u || !u.is_active) return res.status(401).json({ error: 'Chiave API non valida, scaduta o revocata' });
+    if (!req.path.startsWith('/v1/')) return res.status(403).json({ error: 'Con la chiave API si usa solo /api/v1' });
+    if (k.scope !== 'write' && !['GET', 'HEAD'].includes(req.method)) return res.status(403).json({ error: 'Chiave in sola lettura' });
+    delete req.headers.cookie;
+    req.apiKey = k;
+    req.session = { userId: u.id, regenerate(cb) { cb(); }, destroy(cb) { if (cb) cb(); }, save(cb) { if (cb) cb(); } };
+    return next();
+  }
+  const d = db.deviceByToken(tok);
   const u = d && db.getUser(d.user_id);
   if (!u || !u.is_active) return res.status(401).json({ error: 'Dispositivo non collegato o collegamento revocato' });
   req.device = d;
@@ -88,9 +102,10 @@ app.use(session({
   cookie: { secure: 'auto', httpOnly: true, sameSite: 'lax', maxAge: 30 * 24 * 60 * 60 * 1000 },
 }));
 
+const loginLimiterRef = () => loginLimiter;
 const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, message: { error: 'Troppi tentativi, riprova tra 15 minuti' } });
 const apiLimiter = rateLimit({ windowMs: 60 * 1000, max: 600, keyGenerator: (req) => (req.session?.userId ? `u:${req.session.userId}` : req.ip) });
-app.use(['/api/login', '/api/setup', '/api/devices/login'], loginLimiter);
+app.use(['/api/login', '/api/setup', '/api/devices/login', '/api/invite'], loginLimiter);
 app.use('/api/', apiLimiter);
 
 // ── Helpers ──────────────────────────────────────────────────
@@ -121,6 +136,19 @@ function baseUrl(req) {
   if (PUBLIC_URL) return PUBLIC_URL;
   return `${req.protocol}://${req.headers.host}`;
 }
+
+// Notifica a un utente: push sempre, mail se l'ha attivata per quel tipo.
+function notify(userId, kind, payload, base = PUBLIC_URL) {
+  push.sendToUser(userId, payload).catch(() => {});
+  const to = mailer.enabled() && db.mailFor(userId, kind);
+  if (to) mailer.sendNotice(to, { subject: payload.title, text: payload.body, url: base ? base + '/' : '', org: process.env.ORG_NAME || '' })
+    .catch((e) => console.warn('[mail] notifica non inviata:', e.message));
+}
+push.setMailer?.((userId, payload) => {
+  const to = mailer.enabled() && db.mailFor(userId, 'reminder');
+  if (to) mailer.sendNotice(to, { subject: payload.title, text: `Promemoria: ${payload.body}`, url: PUBLIC_URL ? PUBLIC_URL + '/' : '', org: process.env.ORG_NAME || '' })
+    .catch((e) => console.warn('[mail] promemoria non inviato:', e.message));
+});
 
 // ── Accesso ──────────────────────────────────────────────────
 app.get('/api/auth/config', (req, res) => {
@@ -210,9 +238,14 @@ app.get('/api/sync', requireAuth, (req, res) => {
 });
 app.post('/api/sync', requireAuth, (req, res) => {
   const since = Number(req.body.since) || 0;
-  const conflicts = [];
-  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [] }, conflicts, req.device ? req.device.name : 'browser');
+  const conflicts = [], notices = [];
+  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [] }, conflicts, notices, req.device ? req.device.name : 'browser');
   if (Array.isArray(req.body.events) && req.body.events.length) calendars.kick(req.user.id);
+  // Task assegnato a qualcuno: gli arriva una notifica (e la mail, se l'ha chiesta).
+  const by = req.user.display_name || req.user.username;
+  for (const n of notices.slice(0, 50)) {
+    notify(n.user, 'assign', { title: `${by} ti ha assegnato un task`, body: n.task.title || 'Task', tag: `assign-${n.task.id}`, taskId: n.task.id }, baseUrl(req));
+  }
   res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since) });
 });
 
@@ -241,27 +274,101 @@ app.delete('/api/mail/senders/:addr', requireAuth, (req, res) => {
 });
 
 // ── Progetti condivisi (server e browser) ────────────────────
+// Come Vikunja: si condivide con una persona o con un team, con permesso
+// read (sola lettura), write (lettura e scrittura) o admin (gestisce anche
+// la condivisione). Il proprietario e gli admin aggiungono e tolgono.
+const pid = (req) => String(req.params.id);
+function shareInfo(req) {
+  const o = db.getUser(db.projectOwner(pid(req)));
+  const right = db.projectRight(req.user.id, pid(req));
+  return { owner: { id: o.id, username: o.username, display_name: o.display_name }, members: db.projectMembers(pid(req)), teams: db.projectTeams(pid(req)),
+    mine: o.id === req.user.id, canManage: right >= 3, role: ['', 'read', 'write', 'admin', 'owner'][right] };
+}
+const notFound = (res) => res.status(404).json({ error: 'Progetto non trovato sul server: sincronizza e riprova' });
 app.get('/api/projects/:id/members', requireAuth, (req, res) => {
-  const owner = db.projectOwner(req.params.id);
-  if (!owner || !db.canAccessProject(req.user.id, req.params.id)) return res.status(404).json({ error: 'Progetto non trovato' });
-  const o = db.getUser(owner);
-  res.json({ owner: { id: o.id, username: o.username, display_name: o.display_name }, members: db.projectMembers(req.params.id), mine: owner === req.user.id });
+  if (!db.projectOwner(pid(req)) || !db.canAccessProject(req.user.id, pid(req))) return notFound(res);
+  res.json(shareInfo(req));
 });
 app.post('/api/projects/:id/members', requireAuth, (req, res) => {
-  if (db.projectOwner(req.params.id) !== req.user.id) return res.status(404).json({ error: 'Progetto non trovato sul server: sincronizza e riprova' });
+  if (!db.canManageProject(req.user.id, pid(req))) return notFound(res);
   const u = db.getUserByUsername(String(req.body?.username || '').trim());
   if (!u || !u.is_active) return res.status(404).json({ error: 'Utente non trovato' });
-  try { db.shareProject(req.user.id, req.params.id, u.id); res.json({ members: db.projectMembers(req.params.id) }); } catch (e) { res.status(400).json({ error: e.message }); }
+  try { db.shareProject(req.user.id, pid(req), u.id, req.body?.role); res.json(shareInfo(req)); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.patch('/api/projects/:id/members/:uid', requireAuth, (req, res) => {
+  const uid = Number(req.params.uid);
+  if (!db.canManageProject(req.user.id, pid(req)) || !db.projectMembers(pid(req)).some((m) => m.id === uid)) return notFound(res);
+  try { db.shareProject(req.user.id, pid(req), uid, req.body?.role); res.json(shareInfo(req)); } catch (e) { res.status(400).json({ error: e.message }); }
 });
 app.delete('/api/projects/:id/members/:uid', requireAuth, (req, res) => {
   const uid = Number(req.params.uid);
-  if (db.projectOwner(req.params.id) !== req.user.id && uid !== req.user.id) return res.status(404).json({ error: 'Progetto non trovato' });
-  db.unshareProject(req.params.id, uid);
-  res.json({ members: db.projectMembers(req.params.id) });
+  if (!db.canManageProject(req.user.id, pid(req)) && uid !== req.user.id) return notFound(res);
+  db.unshareProject(pid(req), uid);
+  res.json(db.canAccessProject(req.user.id, pid(req)) ? shareInfo(req) : { left: true });
+});
+app.post('/api/projects/:id/teams', requireAuth, (req, res) => {
+  if (!db.canManageProject(req.user.id, pid(req))) return notFound(res);
+  const teamId = Number(req.body?.teamId);
+  // Si condivide con i propri team; l'amministratore del server con tutti.
+  if (!req.user.is_admin && !db.isTeamMember(req.user.id, teamId) && !db.projectTeams(pid(req)).some((t) => t.id === teamId)) return res.status(404).json({ error: 'Team non trovato' });
+  try { db.shareProjectTeam(req.user.id, pid(req), teamId, req.body?.role); res.json(shareInfo(req)); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/projects/:id/teams/:tid', requireAuth, (req, res) => {
+  if (!db.canManageProject(req.user.id, pid(req))) return notFound(res);
+  db.unshareProjectTeam(pid(req), Number(req.params.tid));
+  res.json(shareInfo(req));
 });
 // Elenco utenti per scegliere con chi condividere (solo nome utente e nome).
 app.get('/api/users', requireAuth, (req, res) => {
   res.json({ users: db.listUsers().filter((u) => u.is_active && u.id !== req.user.id).map((u) => ({ id: u.id, username: u.username, display_name: u.display_name })) });
+});
+
+// ── Team ─────────────────────────────────────────────────────
+const team = (req) => db.getTeam(req.params.id);
+const canSeeTeam = (req, t) => t && (req.user.is_admin || db.isTeamMember(req.user.id, t.id));
+const canManageTeam = (req, t) => t && (req.user.is_admin || db.isTeamAdmin(req.user.id, t.id));
+const teamInfo = (req, t) => ({ team: { ...t, admin: canManageTeam(req, t) }, members: db.teamMembers(t.id) });
+app.get('/api/teams', requireAuth, (req, res) => res.json({ teams: db.listTeams(req.user.id, !!req.user.is_admin) }));
+app.post('/api/teams', requireAuth, (req, res) => {
+  try { const t = db.createTeam(req.user.id, req.body || {}); res.json(teamInfo(req, t)); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.get('/api/teams/:id', requireAuth, (req, res) => {
+  const t = team(req);
+  if (!canSeeTeam(req, t)) return res.status(404).json({ error: 'Team non trovato' });
+  res.json(teamInfo(req, t));
+});
+app.put('/api/teams/:id', requireAuth, (req, res) => {
+  const t = team(req);
+  if (!canManageTeam(req, t)) return res.status(404).json({ error: 'Team non trovato' });
+  try { db.updateTeam(t.id, req.body || {}); res.json(teamInfo(req, db.getTeam(t.id))); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/teams/:id', requireAuth, (req, res) => {
+  const t = team(req);
+  if (!canManageTeam(req, t)) return res.status(404).json({ error: 'Team non trovato' });
+  db.deleteTeam(t.id);
+  res.json({ ok: true });
+});
+app.post('/api/teams/:id/members', requireAuth, (req, res) => {
+  const t = team(req);
+  if (!canManageTeam(req, t)) return res.status(404).json({ error: 'Team non trovato' });
+  const u = db.getUserByUsername(String(req.body?.username || '').trim());
+  if (!u || !u.is_active) return res.status(404).json({ error: 'Utente non trovato' });
+  db.addTeamMember(t.id, u.id, !!req.body?.admin);
+  res.json(teamInfo(req, t));
+});
+app.patch('/api/teams/:id/members/:uid', requireAuth, (req, res) => {
+  const t = team(req);
+  if (!canManageTeam(req, t)) return res.status(404).json({ error: 'Team non trovato' });
+  try { db.setTeamAdmin(t.id, Number(req.params.uid), !!req.body?.admin); res.json(teamInfo(req, t)); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/teams/:id/members/:uid', requireAuth, (req, res) => {
+  const t = team(req);
+  const uid = Number(req.params.uid);
+  if (!canManageTeam(req, t) && !(t && uid === req.user.id && db.isTeamMember(uid, t.id))) return res.status(404).json({ error: 'Team non trovato' });
+  try {
+    db.removeTeamMember(t.id, uid);
+    res.json(canSeeTeam(req, t) ? teamInfo(req, t) : { left: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 // ── Calendario ICS (Outlook, Google) ─────────────────────────
@@ -327,7 +434,7 @@ app.get('/api/tasks/:id/attachments', requireAuth, (req, res) => {
   res.json({ attachments: db.listAttachments(req.params.id) });
 });
 app.post('/api/tasks/:id/attachments', requireAuth, express.raw({ type: () => true, limit: MAX_ATTACH }), (req, res) => {
-  if (!canSeeTask(req.user, req.params.id)) return res.status(404).json({ error: 'Task non trovato sul server: sincronizza e riprova' });
+  if (!db.canEditTask(req.user.id, req.params.id)) return res.status(404).json({ error: 'Task non trovato sul server: sincronizza e riprova' });
   if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'File vuoto' });
   let name = 'file';
   try { name = decodeURIComponent(String(req.headers['x-filename'] || 'file')); } catch {}
@@ -349,10 +456,180 @@ app.get('/api/attachments/:id', requireAuth, (req, res) => {
 });
 app.delete('/api/attachments/:id', requireAuth, (req, res) => {
   const a = db.getAttachment(req.params.id);
-  if (!a || !canSeeTask(req.user, a.task_id)) return res.status(404).json({ error: 'Allegato non trovato' });
+  if (!a || !db.canEditTask(req.user.id, a.task_id)) return res.status(404).json({ error: 'Allegato non trovato' });
   db.deleteAttachment(a.id);
   res.json({ ok: true });
 });
+// ── Chiavi API e webhook ─────────────────────────────────────
+// Le chiavi le gestisce solo l'utente dalla sua sessione (non con un'altra chiave).
+const noKey = (req, res, next) => (req.apiKey ? res.status(403).json({ error: 'Non con una chiave API' }) : next());
+app.get('/api/keys', requireAuth, noKey, (req, res) => res.json({ keys: db.listApiKeys(req.user.id) }));
+app.post('/api/keys', requireAuth, noKey, (req, res) => {
+  try { const token = db.createApiKey(req.user.id, req.body || {}); res.json({ token, keys: db.listApiKeys(req.user.id) }); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/keys/:id', requireAuth, noKey, (req, res) => {
+  if (!db.deleteApiKey(req.user.id, req.params.id)) return res.status(404).json({ error: 'Chiave non trovata' });
+  res.json({ keys: db.listApiKeys(req.user.id) });
+});
+const webhooks = require('./webhooks');
+const canHook = (req) => db.canManageProject(req.user.id, req.params.id);
+app.get('/api/projects/:id/webhooks', requireAuth, (req, res) => {
+  if (!canHook(req)) return res.status(404).json({ error: 'Progetto non trovato' });
+  res.json({ webhooks: db.listWebhooks(req.params.id), events: db.WEBHOOK_EVENTS });
+});
+app.post('/api/projects/:id/webhooks', requireAuth, (req, res) => {
+  if (!canHook(req)) return res.status(404).json({ error: 'Progetto non trovato' });
+  try { const h = db.createWebhook(req.user.id, req.params.id, req.body || {}); res.json({ secret: h.secret, id: h.id, webhooks: db.listWebhooks(req.params.id) }); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.patch('/api/projects/:id/webhooks/:hid', requireAuth, (req, res) => {
+  if (!canHook(req) || !db.setWebhookActive(req.params.id, req.params.hid, req.body?.active === true)) return res.status(404).json({ error: 'Webhook non trovato' });
+  res.json({ webhooks: db.listWebhooks(req.params.id) });
+});
+app.delete('/api/projects/:id/webhooks/:hid', requireAuth, (req, res) => {
+  if (!canHook(req) || !db.deleteWebhook(req.params.id, req.params.hid)) return res.status(404).json({ error: 'Webhook non trovato' });
+  res.json({ webhooks: db.listWebhooks(req.params.id) });
+});
+app.post('/api/projects/:id/webhooks/:hid/ping', requireAuth, async (req, res) => {
+  const h = db.getWebhook(req.params.hid);
+  if (!canHook(req) || !h || h.project_id !== req.params.id) return res.status(404).json({ error: 'Webhook non trovato' });
+  const r = await webhooks.ping(h);
+  db.webhookResult(h.id, r.ok, r.status);
+  res.json({ ok: r.ok, status: r.status, webhooks: db.listWebhooks(req.params.id) });
+});
+app.use('/api/v1', require('./api-v1')({ db, requireAuth, notify, baseUrl: (req) => baseUrl(req), comment: (req, taskId, body) => {
+  const c = db.addComment(req.user.id, taskId, body);
+  commentNotices(taskId, c, req.user.id, baseUrl(req));
+  return c;
+} }));
+
+// ── Modelli di progetto ──────────────────────────────────────
+app.get('/api/templates', requireAuth, (req, res) => res.json({ templates: db.listTemplates(req.user.id) }));
+app.post('/api/templates', requireAuth, (req, res) => {
+  try { res.json({ template: db.saveTemplate(req.user.id, req.body?.data, req.body?.shared === true), templates: db.listTemplates(req.user.id) }); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/templates/:id', requireAuth, (req, res) => {
+  if (!db.deleteTemplate(req.user.id, req.params.id, !!req.user.is_admin)) return res.status(404).json({ error: 'Modello non trovato' });
+  res.json({ templates: db.listTemplates(req.user.id) });
+});
+// ── Commenti e storico dei task ──────────────────────────────
+app.get('/api/tasks/:id/comments', requireAuth, (req, res) => {
+  if (!canSeeTask(req.user, req.params.id)) return res.json({ comments: [] });
+  res.json({ comments: db.listComments(req.params.id) });
+});
+app.post('/api/tasks/:id/comments', requireAuth, (req, res) => {
+  if (!db.canEditTask(req.user.id, req.params.id)) return res.status(404).json({ error: 'Task non trovato sul server, o in sola lettura' });
+  let c;
+  try { c = db.addComment(req.user.id, req.params.id, req.body?.body); } catch (e) { return res.status(400).json({ error: e.message }); }
+  commentNotices(req.params.id, c, req.user.id, baseUrl(req));
+  res.json({ comment: c, comments: db.listComments(req.params.id) });
+});
+// Chi segue il task sa del commento; chi è citato con @nome lo sa anche se
+// non lo segue, con un avviso suo (preferenza mail «menzioni»).
+function commentNotices(taskId, c, by, base) {
+  const t = db.raw.prepare('SELECT title FROM tasks WHERE id = ?').get(taskId);
+  const title = t?.title || 'Task';
+  const tagged = new Set(db.mentioned(taskId, c.body));
+  for (const u of tagged) if (u !== by) notify(u, 'mention', { title: `${c.author} ti ha citato in «${title}»`, body: c.body.slice(0, 300), tag: `comment-${taskId}`, taskId }, base);
+  for (const u of db.taskFollowers(taskId)) if (u !== by && !tagged.has(u)) notify(u, 'comment', { title: `${c.author} ha commentato «${title}»`, body: c.body.slice(0, 300), tag: `comment-${taskId}`, taskId }, base);
+}
+// Un commento lo modifica chi l'ha scritto; lo cancella anche chi gestisce il progetto.
+function commentRight(req) {
+  const c = db.getComment(req.params.id);
+  if (!c || !canSeeTask(req.user, c.task_id)) return { c: null };
+  const t = db.raw.prepare('SELECT project_id, user_id FROM tasks WHERE id = ?').get(c.task_id);
+  const mine = c.user_id === req.user.id && db.canEditTask(req.user.id, c.task_id);
+  return { c, mine, manage: mine || (t && (t.project_id ? db.canManageProject(req.user.id, t.project_id) : t.user_id === req.user.id)) };
+}
+app.patch('/api/comments/:id', requireAuth, (req, res) => {
+  const { c, mine } = commentRight(req);
+  if (!c || !mine) return res.status(404).json({ error: 'Commento non trovato' });
+  try { db.editComment(c.id, req.body?.body); res.json({ comments: db.listComments(c.task_id) }); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/comments/:id', requireAuth, (req, res) => {
+  const { c, manage } = commentRight(req);
+  if (!c || !manage) return res.status(404).json({ error: 'Commento non trovato' });
+  db.deleteComment(c.id);
+  res.json({ comments: db.listComments(c.task_id) });
+});
+app.get('/api/tasks/:id/activity', requireAuth, (req, res) => {
+  if (!canSeeTask(req.user, req.params.id)) return res.json({ activity: [] });
+  res.json({ activity: db.taskActivity(req.params.id) });
+});
+
+// ── Notifiche via mail e calendario: preferenze dell'utente ──
+app.get('/api/me/notify', requireAuth, (req, res) => res.json({ ...db.notifyPrefs(req.user.id), smtp: mailer.enabled() }));
+app.put('/api/me/notify', requireAuth, (req, res) => {
+  const before = db.calShared(req.user.id);
+  const p = db.setNotifyPrefs(req.user.id, req.body || {});
+  if (p.calShared !== before) calendars.resetUser?.(req.user.id);
+  res.json({ ...p, smtp: mailer.enabled() });
+});
+const emailLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, keyGenerator: (req) => `e:${req.session?.userId || req.ip}`, message: { error: 'Troppe richieste, riprova tra un\'ora' } });
+app.post('/api/me/email', requireAuth, emailLimiter, async (req, res) => {
+  if (!mailer.enabled()) return res.status(400).json({ error: 'Mail non configurata sul server (SMTP_HOST e SMTP_FROM nel file .env)' });
+  let token;
+  try { token = db.requestEmail(req.user.id, req.body?.email); } catch (e) { return res.status(400).json({ error: e.message }); }
+  try {
+    await mailer.sendVerify(db.notifyPrefs(req.user.id).pending, { url: `${baseUrl(req)}/email/conferma/${token}`, org: process.env.ORG_NAME || '' });
+  } catch (e) { return res.status(502).json({ error: 'Mail non partita: ' + e.message }); }
+  res.json({ ...db.notifyPrefs(req.user.id), smtp: true });
+});
+app.delete('/api/me/email', requireAuth, (req, res) => { db.clearEmail(req.user.id); res.json({ ...db.notifyPrefs(req.user.id), smtp: mailer.enabled() }); });
+app.get('/email/conferma/:token', loginLimiterRef(), (req, res) => res.redirect(db.confirmEmail(req.params.token) ? '/?email=ok' : '/?email=scaduto'));
+
+// ── Link di condivisione (senza account) ─────────────────────
+app.get('/api/projects/:id/links', requireAuth, (req, res) => {
+  if (!db.canManageProject(req.user.id, pid(req))) return notFound(res);
+  res.json({ links: db.listLinks(pid(req)) });
+});
+app.post('/api/projects/:id/links', requireAuth, (req, res) => {
+  try {
+    const token = db.createLink(req.user.id, pid(req), req.body || {});
+    res.json({ url: `${baseUrl(req)}/condiviso.html#${token}`, links: db.listLinks(pid(req)) });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/projects/:id/links/:lid', requireAuth, (req, res) => {
+  if (!db.canManageProject(req.user.id, pid(req))) return notFound(res);
+  db.deleteLink(pid(req), req.params.lid);
+  res.json({ links: db.listLinks(pid(req)) });
+});
+// Chi apre il link: il codice nell'indirizzo, la password (se c'è) nell'intestazione.
+const linkLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 300, keyGenerator: (req) => `l:${req.ip}` });
+const linkFailLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, skipSuccessfulRequests: true, keyGenerator: (req) => `lf:${req.ip}`,
+  message: { error: 'Troppi tentativi, riprova tra 15 minuti' } });
+function withLink(write) {
+  return (req, res, next) => {
+    const l = db.linkByToken(String(req.headers['x-link'] || ''));
+    if (!l) return res.status(404).json({ error: 'Link non valido o scaduto' });
+    if (!db.linkPasswordOk(l, req.headers['x-link-password'])) return res.status(401).json({ error: 'Password richiesta', password: true });
+    if (write && l.role !== 'write') return res.status(403).json({ error: 'Link in sola lettura' });
+    req.link = l;
+    next();
+  };
+}
+const linkTask = (req) => db.raw.prepare('SELECT id FROM tasks WHERE id = ? AND project_id = ? AND deleted = 0').get(String(req.params.tid), req.link.project_id);
+app.use('/api/link', linkLimiter, linkFailLimiter, (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+app.get('/api/link', withLink(false), (req, res) => res.json(db.linkView(req.link)));
+app.post('/api/link/tasks', withLink(true), (req, res) => {
+  try { db.linkWrite(req.link, { title: req.body?.title }); res.json(db.linkView(req.link)); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.patch('/api/link/tasks/:tid', withLink(true), (req, res) => {
+  if (!linkTask(req)) return res.status(404).json({ error: 'Task non trovato' });
+  try { db.linkWrite(req.link, { id: req.params.tid, status: req.body?.status, title: req.body?.title }); res.json(db.linkView(req.link)); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.get('/api/link/tasks/:tid/comments', withLink(false), (req, res) => {
+  if (!linkTask(req)) return res.status(404).json({ error: 'Task non trovato' });
+  res.json({ comments: db.listComments(req.params.tid).map(({ user_id, ...c }) => c) });
+});
+app.post('/api/link/tasks/:tid/comments', withLink(true), (req, res) => {
+  if (!linkTask(req)) return res.status(404).json({ error: 'Task non trovato' });
+  try {
+    const c = db.addComment(null, req.params.tid, req.body?.body, `${req.link.name} (link)`);
+    commentNotices(req.params.tid, c, null, baseUrl(req));
+    res.json({ comments: db.listComments(req.params.tid).map(({ user_id, ...x }) => x) });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
 
 // ── Import da Todoist (API) ──────────────────────────────────
 // Il server legge progetti e task con il token personale (Todoist ›
@@ -440,6 +717,42 @@ app.post('/api/admin/users/:id/password', requireAuth, requireAdmin, (req, res) 
   try { db.setPassword(u.id, req.body.password); res.json({ ok: true }); } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
+// Eliminare un utente: i progetti che condivideva passano a un altro membro.
+app.delete('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
+  const u = db.getUser(Number(req.params.id));
+  if (!u) return res.status(404).json({ error: 'Utente non trovato' });
+  if (u.id === req.user.id) return res.status(400).json({ error: 'Non puoi eliminare te stesso' });
+  if (u.is_admin && db.listUsers().filter((x) => x.is_admin && x.is_active).length <= 1) return res.status(400).json({ error: "È l'unico amministratore" });
+  db.deleteUser(u.id);
+  res.json({ ok: true });
+});
+// Inviti: un link valido 7 giorni. Con SMTP configurato parte anche la mail.
+const inviteUrl = (req, token) => `${baseUrl(req)}/login.html?invito=${token}`;
+app.get('/api/admin/invites', requireAuth, requireAdmin, (req, res) => res.json({ invites: db.listInvites(), smtp: mailer.enabled() }));
+app.post('/api/admin/invites', requireAuth, requireAdmin, async (req, res) => {
+  let token;
+  try { token = db.createInvite(req.user.id, { email: req.body?.email, isAdmin: !!req.body?.isAdmin }); } catch (e) { return res.status(400).json({ error: e.message }); }
+  const url = inviteUrl(req, token);
+  let sent = false, error = null;
+  const email = String(req.body?.email || '').trim();
+  if (email && mailer.enabled()) {
+    try { await mailer.sendInvite(email, { url, by: req.user.display_name || req.user.username, org: process.env.ORG_NAME || '' }); sent = true; } catch (e) { error = e.message; }
+  }
+  res.json({ url, sent, error, invites: db.listInvites() });
+});
+app.delete('/api/admin/invites/:id', requireAuth, requireAdmin, (req, res) => { db.revokeInvite(req.params.id); res.json({ invites: db.listInvites() }); });
+app.get('/api/invite/:token', (req, res) => {
+  const inv = db.inviteByToken(req.params.token);
+  if (!inv) return res.status(404).json({ error: 'Invito scaduto o già usato' });
+  res.json({ email: inv.email, orgName: process.env.ORG_NAME || '' });
+});
+app.post('/api/invite/:token', (req, res) => {
+  try {
+    const u = db.acceptInvite(req.params.token, { username: req.body?.username, password: req.body?.password, displayName: req.body?.displayName });
+    loginSession(req, u, (err) => (err ? res.status(500).json({ error: 'Sessione non creata' }) : res.json({ user: publicUser(u) })));
+  } catch (e) { res.status(400).json({ error: e.message.includes('UNIQUE') ? 'Nome utente già usato' : e.message }); }
+});
+
 app.use('/api/', (req, res) => res.status(404).json({ error: 'Non trovato' }));
 
 // Il link del calendario non usa la sessione: il codice nell'indirizzo basta.
@@ -447,7 +760,7 @@ const calLimiter = rateLimit({ windowMs: 60 * 1000, max: 30 });
 app.get('/cal/:token.ics', calLimiter, (req, res) => {
   const u = db.userByCalendarToken(req.params.token);
   if (!u) return res.status(404).type('text/plain').send('Calendario non trovato');
-  const { tasks, projects, events } = db.liveRows(u.id);
+  const { tasks, projects, events } = db.calendarRows(u.id);
   res.set({ 'Content-Type': 'text/calendar; charset=utf-8', 'Cache-Control': 'no-cache' })
     .send(ics.build(tasks, projects, { name: 'Raptor · ' + (u.display_name || u.username), events }));
 });
@@ -474,6 +787,8 @@ app.use((err, req, res, next) => {
 function start() {
   push.init();
   push.startScheduler();
+  require('./digest').start(db, mailer, PUBLIC_URL);
+  webhooks.start(db, PUBLIC_URL);
   mail.start();
   calendars.start();
   setInterval(() => { db.purgeAttachments(); db.purgeTombstones(); }, 6 * 3600000).unref();
