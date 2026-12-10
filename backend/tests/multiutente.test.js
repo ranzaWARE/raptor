@@ -493,3 +493,47 @@ test('webhook: solo chi gestisce il progetto, eventi, firma, indirizzi interni v
   assert.equal((await W.post('http://localhost:9/x', 's', 'ping', {})).status, 'indirizzo non permesso');
   assert.equal(W.sign('k', '{}'), 'sha256=' + require('crypto').createHmac('sha256', 'k').update('{}').digest('hex'));
 });
+
+test('dati anagrafici: profilo personale e modifica da admin', async () => {
+  // Profilo: nome, cognome, nome visualizzato (vuoto = «Nome Cognome»).
+  let r = await B('/api/me/profile', { method: 'PUT', body: { firstName: ' Bruno ', lastName: 'Rossi', displayName: '' } });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.user.displayName, 'Bruno Rossi');
+  assert.equal(r.json.user.firstName, 'Bruno');
+  // dal profilo username ed email non cambiano
+  const prima = db.getUser(bruno).email;
+  r = await B('/api/me/profile', { method: 'PUT', body: { username: 'hack', email: 'x@y.it', displayName: 'Bru' } });
+  assert.equal(r.json.user.username, 'bruno');
+  assert.equal(r.json.user.email, prima);
+  assert.equal(r.json.user.displayName, 'Bru');
+  r = await B('/api/me/profile', { method: 'PUT', body: { lastName: '<script>' } });
+  assert.equal(r.status, 400);
+  // solo admin sulla modifica altrui
+  r = await B(`/api/admin/users/${carla}`, { method: 'PUT', body: { firstName: 'X' } });
+  assert.equal(r.status, 403);
+  // admin: username sbagliato corretto, email già confermata
+  r = await A(`/api/admin/users/${carla}`, { method: 'PUT', body: { username: 'carla.verdi', firstName: 'Carla', lastName: 'Verdi', displayName: '', email: 'Carla@Esempio.it' } });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.user.username, 'carla.verdi');
+  assert.equal(r.json.user.displayName, 'Carla Verdi');
+  assert.equal(r.json.user.email, 'carla@esempio.it');
+  const c2 = client();
+  assert.equal((await c2('/api/login', { body: { username: 'carla.verdi', password: 'password-lunga' } })).status, 200);
+  assert.equal((await C('/api/me')).json.user.username, 'carla.verdi');
+  // username già usato o non valido
+  assert.equal((await A(`/api/admin/users/${carla}`, { method: 'PUT', body: { username: 'Dario' } })).status, 400);
+  assert.equal((await A(`/api/admin/users/${carla}`, { method: 'PUT', body: { username: 'a b' } })).status, 400);
+  assert.equal((await A('/api/admin/users/99999', { method: 'PUT', body: { firstName: 'X' } })).status, 404);
+  // SSO: lo username non si tocca
+  const sso = db.createUser({ username: 'sso.user', source: 'oidc' });
+  assert.equal((await A(`/api/admin/users/${sso.id}`, { method: 'PUT', body: { username: 'altro' } })).status, 400);
+  assert.equal((await A(`/api/admin/users/${sso.id}`, { method: 'PUT', body: { username: 'sso.user', lastName: 'Bianchi' } })).status, 200);
+  // l'elenco admin mostra i nuovi campi
+  const list = (await A('/api/admin/users')).json.users;
+  assert.equal(list.find((u) => u.id === carla).last_name, 'Verdi');
+  // nuovo utente con anagrafica ed email
+  r = await A('/api/admin/users', { body: { username: 'elena', password: 'password-lunga', firstName: 'Elena', lastName: 'Neri', email: 'elena@esempio.it' } });
+  assert.equal(r.json.user.displayName, 'Elena Neri');
+  assert.equal(r.json.user.email, 'elena@esempio.it');
+  db.updateUser(carla, { username: 'carla' }, { admin: true });
+});
