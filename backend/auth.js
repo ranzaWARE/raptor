@@ -24,7 +24,9 @@ function oidcConfig() {
   };
 }
 
-const fetchOpts = (cfg) => (cfg.tlsReject ? {} : { dispatcher: new Agent({ connect: { rejectUnauthorized: false } }) });
+// Un solo Agent per tutta la vita del server, non uno nuovo a ogni richiesta.
+let insecureAgent = null;
+const fetchOpts = (cfg) => (cfg.tlsReject ? {} : { dispatcher: insecureAgent || (insecureAgent = new Agent({ connect: { rejectUnauthorized: false } })) });
 
 function rebase(url, from, to) {
   if (!url || !from || !to || from === to) return url;
@@ -95,10 +97,13 @@ async function finishLogin(cfg, pending, code) {
 // Utente da SSO: registrato al primo accesso. Uno username uguale a un
 // account locale non ne eredita l'accesso.
 function syncOidcUser(cfg, username, displayName) {
-  let u = db.getUserByUsername(username);
+  // Si cerca con lo stesso nome ripulito con cui l'account viene creato:
+  // altrimenti, con accenti o spazi, il secondo accesso non lo ritrova.
+  const clean = username.replace(/[^\w.@-]/g, '_');
+  let u = db.getUserByUsername(clean);
   if (!u) {
     if (!cfg.autoCreate) throw new Error('Utente non abilitato');
-    u = db.createUser({ username: username.replace(/[^\w.@-]/g, '_'), displayName, source: 'oidc', isAdmin: db.countUsers() === 0 });
+    u = db.createUser({ username: clean, displayName, source: 'oidc', isAdmin: db.countUsers() === 0 });
   }
   if (u.source !== 'oidc') throw new Error('Esiste già un account locale con questo nome');
   if (!u.is_active) throw new Error('Account disattivato');

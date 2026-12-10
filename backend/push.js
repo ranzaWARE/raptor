@@ -30,7 +30,7 @@ async function sendToUser(userId, payload) {
   for (const s of db.pushSubsFor(userId)) {
     try {
       await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
-        JSON.stringify(payload), { TTL: 6 * 60 * 60, urgency: payload.alarm ? 'high' : 'normal' });
+        JSON.stringify(payload), { TTL: 6 * 60 * 60, urgency: payload.alarm ? 'high' : 'normal', timeout: 15000 });
       sent++;
     } catch (e) {
       // 404/410: iscrizione scaduta o revocata dal browser
@@ -44,7 +44,7 @@ async function sendToUser(userId, payload) {
 function describe(t) {
   const parts = [];
   if (t.due_date) {
-    const [y, m, d] = t.due_date.split('-').map(Number);
+    const [, m, d] = t.due_date.split('-').map(Number);
     parts.push(`${d} ${MESI[m - 1]}${t.due_time ? ' alle ' + t.due_time : ''}`);
   }
   if (t.project_id) {
@@ -64,7 +64,7 @@ function dueOthers(from, now) {
   for (const e of db.liveEventsWithReminders()) {
     const r = M.eventReminders(e, from, 2, 1)[0];
     if (r && r.at <= now) {
-      const [y, m, d] = r.start.split('-').map(Number);
+      const [, m, d] = r.start.split('-').map(Number);
       const body = [`${d} ${MESI[m - 1]}${e.start_time ? ' alle ' + e.start_time : ''}`, e.location].filter(Boolean).join(' · ');
       out.push({ user: e.user_id, payload: { title: e.title || 'Evento', body, tag: `event-${e.id}`, eventId: e.id, alarm: e.remind === 'alarm' } });
     }

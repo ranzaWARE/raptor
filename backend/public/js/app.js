@@ -11,6 +11,15 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // Form che chiamano il server: un secondo invio (doppio clic, Invio ripetuto)
+  // viene ignorato finché il primo non è tornato.
+  const once = (fn) => async (e) => {
+    e.preventDefault();
+    const f = e.currentTarget;
+    if (f.dataset.busy) return;
+    f.dataset.busy = '1';
+    try { await fn(e); } finally { delete f.dataset.busy; }
+  };
 
   const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
   const MESI_B = MESI.map((m) => m.slice(0, 3));
@@ -25,7 +34,7 @@
     alarm: '<circle cx="12" cy="13" r="7"/><path d="M12 10v3l2 2M5 4 2.5 6.5M19 4l2.5 2.5"/>',
     repeat: '<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/>',
     left: '<path d="m15 6-6 6 6 6"/>', right: '<path d="m9 6 6 6-6 6"/>',
-    chev: '<path d="m6 9 6 6 6-6"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
     close: '<path d="M6 6l12 12M18 6 6 18"/>', notes: '<path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6"/>',
     sub: '<path d="M6 4v7a4 4 0 0 0 4 4h9"/><path d="m15 11 4 4-4 4"/>',
     people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/>',
@@ -49,7 +58,6 @@
     trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
     moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
-    term: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7 9 3 3-3 3M12.5 15H17"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     gantt: '<path d="M4 4v16h16"/><path d="M7 7h6M10 11h7M8 15h5"/>',
     hand: '<path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5a6.5 6.5 0 0 1-6.5 6.5h-.6a6 6 0 0 1-4.6-2.2L4 15.6a1.5 1.5 0 0 1 2.2-2L9 16"/>',
@@ -985,7 +993,7 @@
   function syncHtml() {
     if (!S.hasServer()) return '';
     const st = S.status();
-    if (!S.isApp) return !navigator.onLine || st.error ? `<p class="syncState off">Offline: le modifiche restano qui e si sincronizzano appena torna la rete.</p>` : '';
+    if (!S.isApp) return !navigator.onLine || st.error || !ui.user ? `<p class="syncState off">Offline: le modifiche restano qui e si sincronizzano appena torna la rete.</p>` : '';
     if (st.error) return `<p class="syncState err">Non sincronizzato: ${esc(st.error)}</p>`;
     return st.lastSync ? `<p class="syncState">Sincronizzato alle ${new Date(st.lastSync).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</p>` : '';
   }
@@ -1028,7 +1036,7 @@
     // Selezione multipla: con task selezionati (o Ctrl/⌘) un tocco seleziona.
     const pk = e.target.closest('#main [data-open], #main [data-toggle]');
     if (pk && (sel.size || ((e.ctrlKey || e.metaKey) && !S.isApp))) { e.preventDefault(); return pick(pk.dataset.open || pk.dataset.toggle); }
-    const t = e.target.closest('[data-open-ev],[data-new-ev],[data-open-alarm],[data-quick],[data-toggle],[data-open],[data-tab],[data-proj],[data-act],[data-day],[data-goday],[data-cal],[data-projview],[data-new-status],[data-new-date],[data-new-col],[data-coledit]');
+    const t = e.target.closest('[data-open-ev],[data-new-ev],[data-open-alarm],[data-quick],[data-toggle],[data-open],[data-tab],[data-proj],[data-act],[data-day],[data-goday],[data-cal],[data-projview],[data-new-date],[data-new-col],[data-coledit]');
     if (!t || t.closest('dialog') || t.closest('#intro')) return;
     if (t.dataset.openEv) return openEvent(S.event(t.dataset.openEv), {}, t.dataset.evDay);
     if (t.dataset.newEv) return openEvent(null, { start_date: t.dataset.newEv, end_date: t.dataset.newEv });
@@ -1042,7 +1050,6 @@
     if (t.dataset.goday) { const d = M.parseYmd(t.dataset.goday); return go('prossimi', { sel: t.dataset.goday, month: { y: d.getFullYear(), m: d.getMonth() } }); }
     if (t.dataset.cal) { ui.cal = t.dataset.cal; save('raptor.cal', ui.cal); if (ui.cal === 'week' && ui.sel && (ui.sel <= M.today() || ui.sel > M.addDays(M.today(), 7))) ui.sel = null; return render(); }
     if (t.dataset.projview) { ui.projView = t.dataset.projview; save('raptor.projView', ui.projView); return render(); }
-    if (t.dataset.newStatus) return openTask(null, { status: t.dataset.newStatus });
     if (t.dataset.newCol) {
       const c = B.cols(S.project(ui.project)).find((x) => x.id === t.dataset.newCol);
       const lane = Number(t.dataset.newLane);
@@ -1067,7 +1074,6 @@
     if (a === 'newTask') newItem();
     if (a === 'alarms') showAlarms();
     if (a === 'newAlarm') openAlarm(null);
-    if (a === 'newEvent') openEvent(null, { start_date: composeDefaults().due_date || M.today() });
     if (a === 'theme') setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
     if (a === 'paneToday' || a === 'panePrev' || a === 'paneNext') {
       const now = new Date(), cur = ui.pane || { y: now.getFullYear(), m: now.getMonth() };
@@ -1317,10 +1323,6 @@
       }
       return r;
     }
-    if (kind === 'status' && v !== t.status) {
-      if (v === 'done') maybeUndo(S.toggleDone(id));
-      else S.saveTask({ id, status: v });
-    }
     if (kind === 'date' && (v || null) !== (t.due_date || null)) {
       const prev = { id, due_date: t.due_date, due_time: t.due_time };
       S.saveTask({ id, due_date: v || null, due_time: v ? t.due_time : null });
@@ -1388,10 +1390,11 @@
   const schedulePull = () => { clearTimeout(pullTimer); pullTimer = setTimeout(autoPull, 400); };
   function autoPull() {
     const t0 = M.today();
+    let all = null; // letti una volta sola, e solo se serve
     for (const p of S.projects()) {
       const list = B.cols(p);
       if (!list.some((c) => c.pull)) continue;
-      for (const t of S.tasks()) {
+      for (const t of all || (all = S.tasks())) {
         if (t.project_id !== p.id || t.status === 'done' || isSub(t)) continue;
         const c = B.pullTarget(t, list, t0);
         if (c) moveToCol(t.id, c.id, { quiet: true });
@@ -2252,11 +2255,11 @@ POST   /tasks/:id/done
 DELETE /tasks/:id
 GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         <button class="btn" data-back="1">Indietro</button></div>`;
-      $('#keyForm', body).addEventListener('submit', async (e) => {
+      $('#keyForm', body).addEventListener('submit', once(async (e) => {
         e.preventDefault();
         const f = e.target;
         try { const r = await S.api('/api/keys', { body: { name: f.name.value.trim(), scope: f.scope.value, days: Number(f.days.value) } }); await draw(r.keys, r.token); $('#keyTok', body)?.select(); } catch (err) { toast(err.message); }
-      });
+      }));
     };
     body.onclick = async (e) => {
       if (e.target.closest('[data-back]')) return openSettings();
@@ -2386,7 +2389,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
             <div class="chips wrap">${Object.entries(HOOK_EV).map(([k, l]) => `<label class="chkRow inline"><input type="checkbox" name="ev" value="${k}" ${k === 'task.created' || k === 'task.done' ? 'checked' : ''}> ${l}</label>`).join('')}</div>
             <button class="btn sm" type="submit">Aggiungi webhook</button><div id="hookOut"></div></form>` : ''}
         <button class="btn" data-back="1">Indietro</button></div>`;
-      $('#hookForm', body)?.addEventListener('submit', async (e) => {
+      $('#hookForm', body)?.addEventListener('submit', once(async (e) => {
         e.preventDefault();
         const f = e.target;
         try {
@@ -2395,8 +2398,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           $('#hookOut', body).innerHTML = `<p class="hint">Segreto per verificare la firma. Copialo ora: non si potrà rivedere.</p><input class="inp" readonly id="hookSecret" value="${esc(r.secret)}">`;
           $('#hookSecret', body).select();
         } catch (err) { toast(err.message); }
-      });
-      $('#linkForm', body)?.addEventListener('submit', async (e) => {
+      }));
+      $('#linkForm', body)?.addEventListener('submit', once(async (e) => {
         e.preventDefault();
         const f = e.target;
         try {
@@ -2405,8 +2408,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           $('#linkOut', body).innerHTML = `<p class="hint">Link creato. Copialo ora: per sicurezza non si potrà rivedere.</p><input class="inp" readonly id="linkUrl" value="${esc(r.url)}"><button type="button" class="btn sm" data-copylink="1">Copia</button>`;
           $('#linkUrl', body).select();
         } catch (err) { toast(err.message); }
-      });
-      $('#shareForm', body)?.addEventListener('submit', async (e) => {
+      }));
+      $('#shareForm', body)?.addEventListener('submit', once(async (e) => {
         e.preventDefault();
         const v = $('#shareUser', body).value, role = $('#shareRole', body).value;
         if (!v) return;
@@ -2415,7 +2418,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           else await S.api(`/api/projects/${enc}/members`, { body: { username: v.slice(2), role } });
           toast('Progetto condiviso'); await draw();
         } catch (err) { toast(err.message); }
-      });
+      }));
     };
     body.onchange = async (e) => {
       const m = e.target.closest('[data-mrole]'), t = e.target.closest('[data-trole]');
@@ -2476,10 +2479,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         <h3 class="setGroup">Calendari</h3>
         <label class="chkRow"><input type="checkbox" data-pref="calShared" ${p.calShared ? 'checked' : ''}> <span><b>Mostra anche quelli degli altri</b><br><small>Nel link .ics e nei calendari collegati (Outlook, Google, CalDAV): i task assegnati a te e gli eventi dei progetti condivisi. Lì restano in sola lettura: si modificano in Raptor.</small></span></label>
         <button class="btn" data-back="1">Indietro</button></div>`;
-      $('#mailForm', body)?.addEventListener('submit', async (e) => {
+      $('#mailForm', body)?.addEventListener('submit', once(async (e) => {
         e.preventDefault();
         try { draw(await S.api('/api/me/email', { body: { email: $('#mailAddr', body).value.trim() } })); toast('Link di conferma inviato'); } catch (err) { toast(err.message); }
-      });
+      }));
     };
     body.onchange = async (e) => {
       const k = e.target.dataset?.pref;
@@ -2510,10 +2513,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           <button class="btn sm" data-team="${t.id}">Apri</button></div>`).join('') || '<p class="hint">Nessun team per ora.</p>'}
         <form class="projRow" id="newTeam"><label class="sr" for="nt">Nuovo team</label><input class="inp" id="nt" placeholder="Nome del nuovo team" maxlength="80" required><button class="btn primary sm" type="submit">Crea</button></form>
         <button class="btn" data-back="1">Indietro</button></div>`;
-      $('#newTeam', body).addEventListener('submit', async (e) => {
+      $('#newTeam', body).addEventListener('submit', once(async (e) => {
         e.preventDefault();
         try { const r = await S.api('/api/teams', { body: { name: $('#nt', body).value } }); openTeam(r.team.id); } catch (err) { toast(err.message); }
-      });
+      }));
     };
     body.onclick = (e) => {
       if (e.target.closest('[data-back]')) return openSettings();
@@ -2550,10 +2553,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           ${users.filter((u) => !inside.has(u.id)).map((u) => `<option value="${esc(u.username)}">${name(u)} (${esc(u.username)})</option>`).join('')}</select>
           <button class="btn primary sm" type="submit">Aggiungi</button></form>` : ''}
         <div class="btns"><button class="btn" data-back="1">Indietro</button>${adm ? '<button class="btn danger" data-tdel="1">Elimina team</button>' : ''}</div></div>`;
-      $('#teamAdd', body)?.addEventListener('submit', async (e) => {
+      $('#teamAdd', body)?.addEventListener('submit', once(async (e) => {
         e.preventDefault();
         try { await S.api(`/api/teams/${id}/members`, { body: { username: $('#tu', body).value } }); await draw(); } catch (err) { toast(err.message); }
-      });
+      }));
       $('#teamEdit', body)?.addEventListener('submit', async (e) => {
         e.preventDefault();
         try { await S.api(`/api/teams/${id}`, { method: 'PUT', body: { name: e.target.name.value, description: e.target.description.value } }); toast('Team salvato'); await draw(); } catch (err) { toast(err.message); }
@@ -2597,10 +2600,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         ${st.senders.map((a) => `<div class="setRow"><div class="txt"><b>${esc(a)}</b></div><button class="btn sm danger" data-unsend="${esc(a)}">Togli</button></div>`).join('') || '<p class="hint">Nessun indirizzo: le mail non verranno accettate.</p>'}
         <form class="projRow" id="mailForm"><label class="sr" for="mailAddr">Indirizzo</label><input class="inp" id="mailAddr" type="email" placeholder="nome@azienda.it" required><button class="btn primary sm" type="submit">Aggiungi</button></form>
       </div>`;
-      $('#mailForm', body).addEventListener('submit', async (e) => {
+      $('#mailForm', body).addEventListener('submit', once(async (e) => {
         e.preventDefault();
         try { await S.api('/api/mail/senders', { body: { address: $('#mailAddr', body).value } }); await draw(); } catch (err) { toast(err.message); }
-      });
+      }));
     };
     body.onclick = async (e) => {
       const u = e.target.closest('[data-unsend]');
@@ -2766,7 +2769,15 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (!b) return;
       const s = b.dataset.s;
       try {
-        if (s === 'logout') { await S.api('/api/logout', { body: {} }); S.resetLocal(); location.href = '/login.html'; }
+        if (s === 'logout') {
+          // Prima le ultime modifiche vanno al server: uscendo i dati locali spariscono.
+          await S.sync();
+          if (S.status().error && !confirm('Alcune modifiche non sono arrivate al server e andranno perse. Uscire lo stesso?')) return;
+          await S.api('/api/logout', { body: {} });
+          S.resetLocal();
+          for (const k of ['raptor.saved', 'raptor.places', 'raptor.pomo', 'raptor.owner']) localStorage.removeItem(k);
+          location.href = '/login.html';
+        }
         if (s === 'alarms') return showAlarms();
         if (s === 'syncNow') { await S.sync(); openSettings(); }
         if (s === 'tips') { side.close(); openTips(); }
@@ -2917,12 +2928,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           <label class="field"><span>Password (almeno 8 caratteri)</span><input class="inp" name="password" type="password" minlength="8" required autocomplete="new-password"></label>
           <label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" name="isAdmin"> Amministratore</label>
           <button class="btn primary" type="submit">Crea utente</button></form></div>`;
-      $('#newUser', body).addEventListener('submit', async (e) => {
+      $('#newUser', body).addEventListener('submit', once(async (e) => {
         e.preventDefault();
         const f = e.target;
         try { await S.api('/api/admin/users', { body: { username: f.username.value, displayName: f.displayName.value, password: f.password.value, isAdmin: f.isAdmin.checked } }); toast('Utente creato'); draw(); } catch (err) { toast(err.message); }
-      });
-      $('#newInvite', body).addEventListener('submit', async (e) => {
+      }));
+      $('#newInvite', body).addEventListener('submit', once(async (e) => {
         e.preventDefault();
         const f = e.target;
         try {
@@ -2931,7 +2942,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           $('#inviteOut', body).innerHTML = `<p class="hint">${r.sent ? 'Mail inviata. ' : r.error ? `Mail non partita (${esc(r.error)}). ` : ''}Link dell'invito:</p><input class="inp" readonly value="${esc(r.url)}" id="invUrl"><button type="button" class="btn sm" data-copyinv="1">Copia</button>`;
           $('#invUrl', body).select();
         } catch (err) { toast(err.message); }
-      });
+      }));
     };
     body.onclick = async (e) => {
       const pw = e.target.closest('[data-pw]');
@@ -2958,8 +2969,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // Lo stato sta nel dispositivo: sopravvive a una ricarica della pagina.
   const POMO_WORK = 25 * 60000, POMO_BREAK = 5 * 60000;
   const pomoGet = () => { try { return JSON.parse(localStorage.getItem('raptor.pomo') || 'null'); } catch { return null; } };
+  const pomoStore = (st) => { if (st) localStorage.setItem('raptor.pomo', JSON.stringify(st)); else localStorage.removeItem('raptor.pomo'); };
   function pomoSet(st) {
-    if (st) localStorage.setItem('raptor.pomo', JSON.stringify(st)); else localStorage.removeItem('raptor.pomo');
+    pomoStore(st);
     S.scheduleNative();
     pomoTick();
     if (sheet.open) paintPomoField();
@@ -3007,7 +3019,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         st = null;
         pomoNotify('Pausa finita', 'Pronto per un altro pomodoro?');
       }
-      if (st) localStorage.setItem('raptor.pomo', JSON.stringify(st)); else localStorage.removeItem('raptor.pomo');
+      pomoStore(st);
       S.scheduleNative();
       if (sheet.open) paintPomoField();
     }
@@ -3219,9 +3231,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     ta.selectionStart = ta.selectionEnd = at.from + ins.length;
     ta.focus(); paintMention();
   });
+  let sendingComment = false;
   async function sendComment() {
     const body = $('#fComment').value.trim();
-    if (!body || !editing) return;
+    if (!body || !editing || sendingComment) return;
+    sendingComment = true;
     try {
       await S.sync();
       await S.api(`/api/tasks/${encodeURIComponent(editing.id)}/comments`, { body: { body } });
@@ -3229,6 +3243,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       paintMention();
       paintTalk();
     } catch (err) { toast(err.message); }
+    sendingComment = false;
   }
   $('#fCommentSend').addEventListener('click', sendComment);
   $('#fComment').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendComment(); } });
@@ -3360,11 +3375,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       } catch (err) { out(err.message); }
       e.target.value = '';
     });
-    $('#impApi', body)?.addEventListener('submit', async (e) => {
+    $('#impApi', body)?.addEventListener('submit', once(async (e) => {
       e.preventDefault();
       out('Leggo i task da Todoist…');
       try { done(applyImport(RaptorImport.fromApi(await S.api('/api/import/todoist', { body: { token: $('#impTok', body).value } })))); } catch (err) { out(err.message); }
-    });
+    }));
     if (!side.open) side.showModal();
   }
 
@@ -4373,12 +4388,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     for (const { e, r } of evs) {
       const x = eventAlarm(e, r.start);
       if (e.remind === 'alarm') showAlarm(x);
-      else if ('Notification' in window && Notification.permission === 'granted') navigator.serviceWorker?.ready.then((reg) => reg.showNotification(x.title, { body: x.body, tag: 'event-' + e.id }));
+      else if ('Notification' in window && Notification.permission === 'granted') navigator.serviceWorker?.ready.then((reg) => reg.showNotification(x.title, { body: x.body, tag: 'event-' + e.id })).catch(() => toast(`${x.title}: ${x.body}`));
       else toast(`${x.title}: ${x.body}`);
     }
     for (const t of due) {
       if (t.remind === 'alarm') showAlarm(t);
-      else if ('Notification' in window && Notification.permission === 'granted') navigator.serviceWorker?.ready.then((r) => r.showNotification(t.title, { body: S.describe(t), tag: 'task-' + t.id, data: { taskId: t.id } }));
+      else if ('Notification' in window && Notification.permission === 'granted') navigator.serviceWorker?.ready.then((r) => r.showNotification(t.title, { body: S.describe(t), tag: 'task-' + t.id, data: { taskId: t.id } })).catch(() => toast(`Promemoria: ${t.title}`));
       else toast(`Promemoria: ${t.title}`);
     }
   }
@@ -4401,12 +4416,21 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   const eventAlarm = (e, start) => ({ kind: 'event', id: e.id, title: e.title || 'Evento', body: S.describeEvent(e, start), snooze: 10 });
   // Schermata della sveglia nel browser. Task: fatto, posticipa, spegni.
   // Evento (kind 'event'): niente «fatto», posticipa qui nella pagina o Ok.
+  // Un'altra sveglia mentre la prima è a schermo: aspetta il suo turno.
+  const alarmQueue = [];
+  const alarmKey = (t) => `${t.kind || 'task'}:${t.id}`;
   function showAlarm(t) {
-    if (!t || document.querySelector('.alarmOverlay')) return;
+    if (!t) return;
+    const shown = document.querySelector('.alarmOverlay');
+    if (shown) {
+      if (shown.dataset.key !== alarmKey(t) && !alarmQueue.some((x) => alarmKey(x) === alarmKey(t))) alarmQueue.push(t);
+      return;
+    }
     const ev = t.kind === 'event';
     const snooze = t.snooze || 10;
     const el = document.createElement('div');
     el.className = 'alarmOverlay';
+    el.dataset.key = alarmKey(t);
     el.setAttribute('role', 'alertdialog');
     el.setAttribute('aria-label', ev ? 'Evento' : 'Sveglia');
     el.innerHTML = `${ev ? '<div class="k">Evento</div>' : ''}<div class="t">${new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</div><h2>${esc(t.title)}</h2><p>${esc(ev ? t.body || '' : S.describe(t))}</p>
@@ -4415,7 +4439,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     beep();
     const iv = setInterval(beep, 1500);
     const stop = setTimeout(() => close(), 5 * 60 * 1000);
-    function close() { clearInterval(iv); clearTimeout(stop); el.remove(); }
+    function close() { clearInterval(iv); clearTimeout(stop); el.remove(); showAlarm(alarmQueue.shift()); }
     el.addEventListener('click', (e) => {
       const a = e.target.closest('[data-a]')?.dataset.a;
       if (!a) return;
@@ -4439,12 +4463,36 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // ── Avvio ───────────────────────────────────────────────────
   window.addEventListener('raptor-storage-full', () => toast('Spazio del browser pieno: le modifiche si salvano sul server ma non qui'));
   async function boot() {
+    let startSync = () => S.start();
     if (!S.isApp) {
-      try {
+      const whoami = async () => {
         const { user } = await S.api('/api/me');
         ui.user = user;
         if (localStorage.getItem('raptor.owner') !== String(user.id)) { S.resetLocal(); localStorage.setItem('raptor.owner', String(user.id)); }
-      } catch { return; }
+      };
+      try { await whoami(); } catch (e) {
+        // Server non raggiungibile ma su questo browser c'è già un accesso: si
+        // apre con i dati locali. La sincronizzazione parte solo quando il
+        // server conferma chi è l'utente.
+        if (!e.network || !localStorage.getItem('raptor.owner')) return;
+        startSync = () => {
+          let asking = false;
+          const retry = async () => {
+            if (asking) return;
+            asking = true;
+            try {
+              await whoami();
+              clearInterval(timer);
+              window.removeEventListener('online', retry);
+              S.start();
+              render();
+            } catch { /* ancora irraggiungibile */ }
+            asking = false;
+          };
+          const timer = setInterval(retry, 30000);
+          window.addEventListener('online', retry);
+        };
+      }
       if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(refreshPush).then(render).catch(() => {});
     }
     const em = new URLSearchParams(location.search).get('email');
@@ -4460,7 +4508,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     S.onChange(render);
     S.onChange(schedulePull);
     schedulePull();
-    S.start();
+    startSync();
     render();
     if (S.native?.takeCompose?.()) setTimeout(() => window.raptorCompose(), 50);
     else if (introOn()) playIntro();
@@ -4473,8 +4521,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     setInterval(pomoTick, 1000);
     pomoTick();
     // A mezzanotte "oggi" cambia
-    // e i conti alla rovescia vanno aggiornati
-    setInterval(() => { if (!document.querySelector('dialog[open]')) render(); }, 60000);
+    // e i conti alla rovescia vanno aggiornati. A scheda nascosta non si
+    // ridisegna: lo si fa appena torna visibile.
+    const minuteTick = () => { if (!document.hidden && !document.querySelector('dialog[open]')) render(); };
+    setInterval(minuteTick, 60000);
+    document.addEventListener('visibilitychange', minuteTick);
     window.raptorShowAlarm = (id) => showAlarm(S.task(id));
     window.raptorRender = render;
     // Tasto indietro di Android: chiude prima pannelli e ricerca
