@@ -699,7 +699,10 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
      card di AUROR sul fondo. */
   .app{ column-gap: 10px; padding: 0 10px 0 0; }
   .top{ grid-area: top; background: none; border: 0; padding: 0; }
-  .top .topRow, .top h1, #headMain > .seg{ display: none; }
+  .top .topRow, .top h1, #headMain .hRow2 > .seg{ display: none; }
+  /* Il selettore di vista è già nella barra: della riga resta solo «Corsie». */
+  #headMain .hRow2{ margin-top: 0; }
+  #headMain .hRow2 > .swimBtn{ margin-top: 10px; }
   .top .search{ margin: 10px 0 0; }
   .top .week{ margin: 10px 0 0; }
   .main{ grid-area: main; margin-top: 10px; padding: 14px 14px 24px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--auror-r); box-shadow: var(--shadow-sm); }
