@@ -9,7 +9,7 @@ const webpush = require('web-push');
 const db = require('./db');
 
 let keys = null;
-const MESI = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
+const I18N = require('./i18n');
 
 function init() {
   const stored = db.getSetting('vapid_keys');
@@ -41,17 +41,18 @@ async function sendToUser(userId, payload) {
   return sent;
 }
 
-function describe(t) {
+function describe(t, lang = 'it') {
   const parts = [];
   if (t.due_date) {
     const [, m, d] = t.due_date.split('-').map(Number);
-    parts.push(`${d} ${MESI[m - 1]}${t.due_time ? ' alle ' + t.due_time : ''}`);
+    const day = `${d} ${I18N.months(true, lang)[m - 1]}`;
+    parts.push(t.due_time ? I18N.t('{d} alle {t}', { d: day, t: t.due_time }, lang) : day);
   }
   if (t.project_id) {
     const p = db.raw.prepare('SELECT name FROM projects WHERE id = ? AND deleted = 0').get(t.project_id);
     if (p?.name) parts.push(p.name);
   }
-  return parts.join(' · ') || 'Promemoria';
+  return parts.join(' · ') || I18N.t('Promemoria', null, lang);
 }
 
 // Le sveglie suonano solo sul telefono: qui solo i promemoria degli eventi.
@@ -65,8 +66,10 @@ function dueOthers(from, now) {
     const r = M.eventReminders(e, from, 2, 1)[0];
     if (r && r.at <= now) {
       const [, m, d] = r.start.split('-').map(Number);
-      const body = [`${d} ${MESI[m - 1]}${e.start_time ? ' alle ' + e.start_time : ''}`, e.location].filter(Boolean).join(' · ');
-      out.push({ user: e.user_id, payload: { title: e.title || 'Evento', body, tag: `event-${e.id}`, eventId: e.id, alarm: e.remind === 'alarm' } });
+      const lang = db.userLang(e.user_id);
+      const day = `${d} ${I18N.months(true, lang)[m - 1]}`;
+      const body = [e.start_time ? I18N.t('{d} alle {t}', { d: day, t: e.start_time }, lang) : day, e.location].filter(Boolean).join(' · ');
+      out.push({ user: e.user_id, payload: { title: e.title || I18N.t('Evento', null, lang), body, tag: `event-${e.id}`, eventId: e.id, alarm: e.remind === 'alarm' } });
     }
   }
   return out;
@@ -88,7 +91,7 @@ async function tick() {
       let to = [t.user_id];
       try { to = [...new Set([t.user_id, ...JSON.parse(t.assignees || '[]')])].filter((u) => u === t.user_id || db.canAccessProject(u, t.project_id)); } catch {}
       for (const u of to) {
-        const payload = { title: t.title || 'Task', body: describe(t), tag: `task-${t.id}`, taskId: t.id, alarm: t.remind === 'alarm' };
+        const payload = { title: t.title || 'Task', body: describe(t, db.userLang(u)), tag: `task-${t.id}`, taskId: t.id, alarm: t.remind === 'alarm' };
         await sendToUser(u, payload);
         if (mailHook) try { mailHook(u, payload); } catch {}
       }

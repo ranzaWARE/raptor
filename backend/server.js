@@ -12,6 +12,7 @@ const auth = require('./auth');
 const push = require('./push');
 const calendars = require('./calsync');
 const mailer = require('./mailer');
+const I18N = require('./i18n');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -126,7 +127,7 @@ function requireAdmin(req, res, next) {
   if (!req.user?.is_admin) return res.status(403).json({ error: 'Solo amministratori' });
   next();
 }
-const publicUser = (u) => ({ id: u.id, username: u.username, displayName: u.display_name || u.username, firstName: u.first_name || '', lastName: u.last_name || '', email: u.email || null, source: u.source, isAdmin: !!u.is_admin });
+const publicUser = (u) => ({ id: u.id, username: u.username, displayName: u.display_name || u.username, firstName: u.first_name || '', lastName: u.last_name || '', lang: u.lang || null, email: u.email || null, source: u.source, isAdmin: !!u.is_admin });
 function loginSession(req, user, cb) {
   req.session.regenerate((err) => {
     if (err) return cb(err);
@@ -140,15 +141,19 @@ function baseUrl(req) {
 }
 
 // Notifica a un utente: push sempre, mail se l'ha attivata per quel tipo.
+// payload può essere una funzione della lingua dell'utente: (lang) => {…}.
 function notify(userId, kind, payload, base = PUBLIC_URL) {
+  const lang = db.userLang(userId);
+  if (typeof payload === 'function') payload = payload(lang);
   push.sendToUser(userId, payload).catch(() => {});
   const to = mailer.enabled() && db.mailFor(userId, kind);
-  if (to) mailer.sendNotice(to, { subject: payload.title, text: payload.body, url: base ? base + '/' : '', org: process.env.ORG_NAME || '' })
+  if (to) mailer.sendNotice(to, { subject: payload.title, text: payload.body, url: base ? base + '/' : '', org: process.env.ORG_NAME || '', lang })
     .catch((e) => console.warn('[mail] notifica non inviata:', e.message));
 }
 push.setMailer?.((userId, payload) => {
   const to = mailer.enabled() && db.mailFor(userId, 'reminder');
-  if (to) mailer.sendNotice(to, { subject: payload.title, text: `Promemoria: ${payload.body}`, url: PUBLIC_URL ? PUBLIC_URL + '/' : '', org: process.env.ORG_NAME || '' })
+  const lang = db.userLang(userId);
+  if (to) mailer.sendNotice(to, { subject: payload.title, text: I18N.t('Promemoria: {x}', { x: payload.body }, lang), url: PUBLIC_URL ? PUBLIC_URL + '/' : '', org: process.env.ORG_NAME || '', lang })
     .catch((e) => console.warn('[mail] promemoria non inviato:', e.message));
 });
 
@@ -186,7 +191,7 @@ app.get('/api/me', requireAuth, (req, res) => res.json({ user: publicUser(req.us
 // conferma via mail (Impostazioni › Notifiche via email).
 app.put('/api/me/profile', requireAuth, (req, res) => {
   const b = req.body || {};
-  const patch = Object.fromEntries(['displayName', 'firstName', 'lastName'].filter((k) => k in b).map((k) => [k, b[k]]));
+  const patch = Object.fromEntries(['displayName', 'firstName', 'lastName', 'lang'].filter((k) => k in b).map((k) => [k, b[k]]));
   try { res.json({ user: publicUser(db.updateUser(req.user.id, patch)) }); } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
@@ -255,7 +260,7 @@ app.post('/api/sync', requireAuth, (req, res) => {
   // Task assegnato a qualcuno: gli arriva una notifica (e la mail, se l'ha chiesta).
   const by = req.user.display_name || req.user.username;
   for (const n of notices.slice(0, 50)) {
-    notify(n.user, 'assign', { title: `${by} ti ha assegnato un task`, body: n.task.title || 'Task', tag: `assign-${n.task.id}`, taskId: n.task.id }, baseUrl(req));
+    notify(n.user, 'assign', (l) => ({ title: I18N.t('{x} ti ha assegnato un task', { x: by }, l), body: n.task.title || 'Task', tag: `assign-${n.task.id}`, taskId: n.task.id }), baseUrl(req));
   }
   res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since) });
 });
@@ -540,8 +545,8 @@ function commentNotices(taskId, c, by, base) {
   const t = db.raw.prepare('SELECT title FROM tasks WHERE id = ?').get(taskId);
   const title = t?.title || 'Task';
   const tagged = new Set(db.mentioned(taskId, c.body));
-  for (const u of tagged) if (u !== by) notify(u, 'mention', { title: `${c.author} ti ha citato in «${title}»`, body: c.body.slice(0, 300), tag: `comment-${taskId}`, taskId }, base);
-  for (const u of db.taskFollowers(taskId)) if (u !== by && !tagged.has(u)) notify(u, 'comment', { title: `${c.author} ha commentato «${title}»`, body: c.body.slice(0, 300), tag: `comment-${taskId}`, taskId }, base);
+  for (const u of tagged) if (u !== by) notify(u, 'mention', (l) => ({ title: I18N.t('{x} ti ha citato in «{t}»', { x: c.author, t: title }, l), body: c.body.slice(0, 300), tag: `comment-${taskId}`, taskId }), base);
+  for (const u of db.taskFollowers(taskId)) if (u !== by && !tagged.has(u)) notify(u, 'comment', (l) => ({ title: I18N.t('{x} ha commentato «{t}»', { x: c.author, t: title }, l), body: c.body.slice(0, 300), tag: `comment-${taskId}`, taskId }), base);
 }
 // Un commento lo modifica chi l'ha scritto; lo cancella anche chi gestisce il progetto.
 function commentRight(req) {
@@ -581,7 +586,7 @@ app.post('/api/me/email', requireAuth, emailLimiter, async (req, res) => {
   let token;
   try { token = db.requestEmail(req.user.id, req.body?.email); } catch (e) { return res.status(400).json({ error: e.message }); }
   try {
-    await mailer.sendVerify(db.notifyPrefs(req.user.id).pending, { url: `${baseUrl(req)}/email/conferma/${token}`, org: process.env.ORG_NAME || '' });
+    await mailer.sendVerify(db.notifyPrefs(req.user.id).pending, { url: `${baseUrl(req)}/email/conferma/${token}`, org: process.env.ORG_NAME || '', lang: db.userLang(req.user.id) });
   } catch (e) { return res.status(502).json({ error: 'Mail non partita: ' + e.message }); }
   res.json({ ...db.notifyPrefs(req.user.id), smtp: true });
 });
@@ -704,7 +709,7 @@ app.post('/api/push/unsubscribe', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 app.post('/api/push/test', requireAuth, async (req, res) => {
-  const n = await push.sendToUser(req.user.id, { title: 'Raptor', body: 'Le notifiche funzionano.', tag: 'test', alarm: !!req.body?.alarm });
+  const n = await push.sendToUser(req.user.id, { title: 'Raptor', body: I18N.t('Le notifiche funzionano.', null, db.userLang(req.user.id)), tag: 'test', alarm: !!req.body?.alarm });
   res.json({ sent: n });
 });
 
@@ -757,7 +762,7 @@ app.post('/api/admin/invites', requireAuth, requireAdmin, async (req, res) => {
   let sent = false, error = null;
   const email = String(req.body?.email || '').trim();
   if (email && mailer.enabled()) {
-    try { await mailer.sendInvite(email, { url, by: req.user.display_name || req.user.username, org: process.env.ORG_NAME || '' }); sent = true; } catch (e) { error = e.message; }
+    try { await mailer.sendInvite(email, { url, by: req.user.display_name || req.user.username, org: process.env.ORG_NAME || '', lang: db.userLang(req.user.id) }); sent = true; } catch (e) { error = e.message; }
   }
   res.json({ url, sent, error, invites: db.listInvites() });
 });

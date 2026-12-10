@@ -21,10 +21,20 @@
     try { await fn(e); } finally { delete f.dataset.busy; }
   };
 
-  const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
-  const MESI_B = MESI.map((m) => m.slice(0, 3));
-  const GIORNI = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
-  const GIORNI_B = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
+  // Lingua (i18n.js): nomi di mesi e giorni, locale per ore e date.
+  const I18N = window.RaptorI18n;
+  const LOC = I18N.locale();
+  const MESI = I18N.months();
+  const MESI_B = I18N.months(true);
+  const GIORNI = I18N.days();
+  const GIORNI_B = I18N.days(true);
+  // Frasi che fanno una sveglia o un evento invece di un task.
+  const EN = I18N.lang === 'en';
+  const KIND_RE = EN ? /^\s*(alarm|event|appointment)\b/i : /^\s*(sveglia|evento|appuntamento)\b/i;
+  const KIND_HEAD = EN ? /^\s*(alarm|event|appointment)\b[\s:,-]*/i : /^\s*(sveglia|evento|appuntamento)\b[\s:,-]*/i;
+  const ALARM_WORD = /^(sveglia|alarm)$/i;
+  const RANGE_RE = EN ? /\bfrom\s*(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?\s*(?:to|until|till|-)\s*(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?/i
+    : /\b(?:dalle|dall['’])\s*(\d{1,2})(?:[:.](\d{2}))?()\s*(?:alle|all['’]|a|-)\s*(\d{1,2})(?:[:.](\d{2}))?()/i;
   const STATUS = { todo: 'Da fare', doing: 'In corso', done: 'Fatto' };
   const NO_PROJECT = '#8a93a0';
 
@@ -995,7 +1005,7 @@
     const st = S.status();
     if (!S.isApp) return !navigator.onLine || st.error || !ui.user ? `<p class="syncState off">Offline: le modifiche restano qui e si sincronizzano appena torna la rete.</p>` : '';
     if (st.error) return `<p class="syncState err">Non sincronizzato: ${esc(st.error)}</p>`;
-    return st.lastSync ? `<p class="syncState">Sincronizzato alle ${new Date(st.lastSync).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</p>` : '';
+    return st.lastSync ? `<p class="syncState">Sincronizzato alle ${new Date(st.lastSync).toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' })}</p>` : '';
   }
   function needsAttention() {
     if (S.isApp) {
@@ -1121,11 +1131,11 @@
     const text = $('#quick').value;
     const box = $('#qParsed');
     const r = text.trim() ? qParse() : null;
-    const kind = /^\s*(sveglia|evento|appuntamento)\b/i.exec(text);
+    const kind = KIND_RE.exec(text);
     $('#qAdd').disabled = !!r && !r.title;
     box.hidden = !r || (!r.tokens.length && !kind);
     if (box.hidden) { box.innerHTML = ''; return; }
-    box.innerHTML = (kind ? `<span class="pchip k-kind">${ic(kind[1].toLowerCase() === 'sveglia' ? 'alarm' : 'cal')}${kind[1].toLowerCase() === 'sveglia' ? 'Nuova sveglia' : 'Nuovo evento'}</span>` : '') + r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}${t.past ? ' is-past' : ''}" data-qkeep="${esc(t.text)}" aria-label="${esc(t.label)}${t.past ? ', già passata' : ''}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('') +
+    box.innerHTML = (kind ? `<span class="pchip k-kind">${ic(ALARM_WORD.test(kind[1]) ? 'alarm' : 'cal')}${ALARM_WORD.test(kind[1]) ? 'Nuova sveglia' : 'Nuovo evento'}</span>` : '') + r.tokens.map((t) => `<button type="button" class="pchip k-${t.kind}${t.past ? ' is-past' : ''}" data-qkeep="${esc(t.text)}" aria-label="${esc(t.label)}${t.past ? ', già passata' : ''}: tocca per lasciare «${esc(t.text)}» nel titolo">${esc(t.label)}${ic('close')}</button>`).join('') +
       `<span class="ptitle">${esc(r.title)}</span>`;
   }
   function quickSave() {
@@ -1194,7 +1204,7 @@
     const n = d.late.length + d.todayAll.length;
     const h = new Date().getHours();
     const who = (ui.user?.displayName || S.server?.()?.user || '').split(/\s+/)[0];
-    const hello = (h < 13 ? 'Buongiorno' : h < 18 ? 'Buon pomeriggio' : 'Buonasera') + (who ? ', ' + who : '');
+    const hello = I18N.t(h < 13 ? 'Buongiorno' : h < 18 ? 'Buon pomeriggio' : 'Buonasera') + (who ? ', ' + who : '');
     const line = n ? `${n} task per oggi${d.next ? ' · il prossimo alle ' + d.next.due_time : ''}` : 'Oggi niente in programma';
     return `<span class="kicker"><i class="amber"></i>Raptor</span><b>${esc(hello)}</b><span>${esc(line)}</span>`;
   }
@@ -2175,7 +2185,7 @@
     // dal pannello del nuovo task come dalla vecchia barra veloce.
     if (!editing && otherKind($('#fTitle').value)) {
       const text = $('#fTitle').value.trim();
-      if (/^\s*sveglia\b/i.test(text) && !P.parse(text.replace(/^\s*sveglia\b[\s:,-]*/i, ''), { projects: [], ignore: [] }).due_time) { toast('Scrivi anche l\'ora: «sveglia alle 7»'); return $('#fTitle').focus(); }
+      if (otherKind(text) === 'alarm' && !P.parse(text.replace(KIND_HEAD, ''), { projects: [], ignore: [] }).due_time) { toast('Scrivi anche l\'ora: «sveglia alle 7»'); return $('#fTitle').focus(); }
       sheet.close();
       quickOther(text);
       return;
@@ -2718,7 +2728,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const srv = S.server();
       if (srv) {
         const st = S.status();
-        html += `<div class="setRow"><div class="txt"><b>Server collegato</b><small>${esc(srv.url)}${srv.user ? ' · ' + esc(srv.user) : ''}</small><small>${st.error ? 'Errore: ' + esc(st.error) : st.lastSync ? 'Ultima sincronizzazione ' + new Date(st.lastSync).toLocaleString('it-IT') : 'Mai sincronizzato'}</small></div>
+        html += `<div class="setRow"><div class="txt"><b>Server collegato</b><small>${esc(srv.url)}${srv.user ? ' · ' + esc(srv.user) : ''}</small><small>${st.error ? 'Errore: ' + esc(st.error) : st.lastSync ? 'Ultima sincronizzazione ' + new Date(st.lastSync).toLocaleString(LOC) : 'Mai sincronizzato'}</small></div>
           <div class="btns">${ui.user ? '<button class="btn sm" data-s="profile">Profilo</button>' : ''}<button class="btn sm" data-s="syncNow">Sincronizza ora</button><button class="btn sm danger" data-s="unlink">Scollega</button></div></div>`;
       } else {
         html += `<div class="setRow"><div class="txt"><b>Server (facoltativo)</b><small>Senza server i task restano solo su questo telefono. Collegalo per averli anche nel browser e sugli altri dispositivi.</small></div></div>
@@ -2757,7 +2767,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
 
     if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Notifiche via email e calendari</b><small>Task assegnati, commenti, promemoria per mail; task ed eventi degli altri nel calendario.</small></div><button class="btn sm" data-s="notifyMail">Imposta</button></div>`;
     html += grp('Aspetto');
-    // Aspetto
+    // Aspetto. La lingua: i nomi restano nella loro lingua (translate="no").
+    html += `<div class="setRow"><div class="txt"><b>Lingua</b><small>Interfaccia, mail e notifiche.</small></div><div class="seg" role="group" aria-label="Lingua" id="langSeg" translate="no">
+      ${I18N.LANGS.map((v) => `<button data-lang-v="${v}" aria-pressed="${I18N.lang === v}">${I18N.NAMES[v]}</button>`).join('')}</div></div>`;
     html += `<div class="setRow"><div class="txt"><b>Tema</b><small>Automatico segue il tema scuro del ${S.isApp ? 'telefono' : 'sistema'}.</small></div><div class="seg" role="group" aria-label="Tema" id="themeSeg">
       ${[['auto', 'Automatico'], ['light', 'Chiaro'], ['dark', 'Scuro']].map(([v, l]) => `<button data-theme-v="${v}" aria-pressed="${theme === v}">${l}</button>`).join('')}</div></div>`;
     html += `<div class="setRow"><div class="txt"><b>Raptor all'apertura</b><small>Entra correndo, ruggisce e ti saluta.</small></div><div class="seg" role="group" aria-label="Raptor all'apertura" id="introSeg">
@@ -2802,6 +2814,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const lf = $('#linkForm', body);
     if (lf) lf.addEventListener('submit', (e) => { e.preventDefault(); linkServer(lf); });
     body.onclick = async (e) => {
+      const lb = e.target.closest('[data-lang-v]');
+      if (lb) { changeLang(lb.dataset.langV); return; }
       const tb = e.target.closest('[data-theme-v]');
       if (tb) { setTheme(tb.dataset.themeV); setSeg2($('#themeSeg', body), tb.dataset.themeV); return; }
       const zb = e.target.closest('[data-zoom-v]');
@@ -2879,7 +2893,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const box = $('#calProviders', body);
     if (!box) return;
     box.innerHTML = (r.providers || []).map((p) => {
-      const when = p.lastSync ? new Date(p.lastSync).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : null;
+      const when = p.lastSync ? new Date(p.lastSync).toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' }) : null;
       const txt = p.connected ? `${esc(p.account || 'Collegato')}${when ? ' · aggiornato alle ' + when : ''}${p.error ? `<br><span class="warn">${esc(p.error)}</span>` : ''}` : esc(p.hint);
       const btns = p.connected
         ? `<button class="btn sm" data-s="cal:sync:${p.id}">Sincronizza</button><button class="btn sm danger" data-s="cal:off:${p.id}">Scollega</button>`
@@ -2923,7 +2937,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (!el) return;
     try {
       const { devices } = await S.api('/api/devices');
-      el.innerHTML = devices.map((d) => `<div class="setRow"><div class="txt"><b>${esc(d.name)}</b><small>Collegato il ${new Date(d.created_at).toLocaleDateString('it-IT')}${d.last_seen ? ' · visto ' + new Date(d.last_seen).toLocaleString('it-IT') : ''}</small></div><button class="btn sm danger" data-revoke="${d.id}">Revoca</button></div>`).join('');
+      el.innerHTML = devices.map((d) => `<div class="setRow"><div class="txt"><b>${esc(d.name)}</b><small>Collegato il ${new Date(d.created_at).toLocaleDateString(LOC)}${d.last_seen ? ' · visto ' + new Date(d.last_seen).toLocaleString(LOC) : ''}</small></div><button class="btn sm danger" data-revoke="${d.id}">Revoca</button></div>`).join('');
     } catch { el.innerHTML = ''; }
   }
 
@@ -3229,7 +3243,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (!SR) return;
     if (rec) { rec.stop(); return; }
     rec = new SR();
-    rec.lang = 'it-IT'; rec.interimResults = false; rec.maxAlternatives = 1;
+    rec.lang = LOC; rec.interimResults = false; rec.maxAlternatives = 1;
     rec.onresult = (e) => voiceText(e.results[0][0].transcript);
     rec.onerror = (e) => { if (e.error !== 'aborted' && e.error !== 'no-speech') toast('Dettatura: ' + (e.error === 'not-allowed' ? 'microfono non consentito' : e.error)); };
     rec.onend = () => { rec = null; btn.classList.remove('on'); };
@@ -3811,8 +3825,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
 
   // Guida (docs/make-guide.py → guida.html): nuova scheda nel browser, stessa vista nell'app.
   function openGuide() {
-    if (S.isApp) location.href = 'guida.html';
-    else window.open('guida.html', '_blank', 'noopener');
+    const page = EN ? 'guida-en.html' : 'guida.html';
+    if (S.isApp) location.href = page;
+    else window.open(page, '_blank', 'noopener');
   }
 
   // ── Scorciatoie da tastiera (web) ───────────────────────────
@@ -4379,7 +4394,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const f = $('#alForm', body);
     const draft = () => ({ ...v, time: f.time.value || '07:00', days, skip: skip.join(','), enabled: 1, date: days ? null : M.onceDate(f.time.value || '07:00') });
     const paint = () => {
-      $('#alDays', body).innerHTML = [1, 2, 3, 4, 5, 6, 7].map((n) => `<button type="button" data-al-day="${n}" aria-pressed="${days.includes(String(n))}" aria-label="${['', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica'][n]}">${M.DOW_SHORT[n]}</button>`).join('');
+      $('#alDays', body).innerHTML = [1, 2, 3, 4, 5, 6, 7].map((n) => `<button type="button" data-al-day="${n}" aria-pressed="${days.includes(String(n))}" aria-label="${GIORNI[n % 7]}">${M.DOW_SHORT[n]}</button>`).join('');
       for (const b of $$('[data-al-days]', body)) b.setAttribute('aria-pressed', String(b.dataset.alDays === days));
       if (!days) skip = [];
       const next = M.nextAlarm(draft());
@@ -4432,29 +4447,38 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (!side.open) side.showModal();
   }
 
-  // Un task nuovo che inizia con «sveglia», «evento» o «appuntamento» diventa quello.
+  // Un task nuovo che inizia con «sveglia», «evento» o «appuntamento» diventa quello
+  // (in inglese «alarm», «event», «appointment»).
   function otherKind(text) {
     if (editing) return null;
-    const m = /^\s*(sveglia|evento|appuntamento)\b/i.exec(text || '');
-    return m ? (m[1].toLowerCase() === 'sveglia' ? 'alarm' : 'event') : null;
+    const m = KIND_RE.exec(text || '');
+    return m ? (ALARM_WORD.test(m[1]) ? 'alarm' : 'event') : null;
   }
   // Il titolo che avrà la sveglia o l'evento (senza «sveglia»/«evento» e senza «dalle 10 alle 12»).
   function otherTitle(text) {
-    const rest = String(text || '').replace(/^\s*(sveglia|evento|appuntamento)\b[\s:,-]*/i, '')
-      .replace(/\b(?:dalle|dall['’])\s*\d{1,2}(?:[:.]\d{2})?\s*(?:alle|all['’]|a|-)\s*\d{1,2}(?:[:.]\d{2})?/i, ' ');
+    const rest = String(text || '').replace(KIND_HEAD, '').replace(RANGE_RE, ' ');
     return (P.parse(rest, { projects: [], ignore: [] }).title || '').trim();
+  }
+  // «dalle 10 alle 12», «from 10 to 12», «from 9am to 11:30am»: ore di inizio e fine.
+  function timeRange(rest) {
+    const r = RANGE_RE.exec(rest);
+    if (!r) return null;
+    const h = (x, ap) => { let n = +x; if (ap) { if (n < 1 || n > 12) return 99; n = n % 12 + (/^p/i.test(ap) ? 12 : 0); } return n; };
+    const h1 = h(r[1], r[3]), h2 = h(r[4], r[6] || r[3]);
+    if (h1 > 23 || h2 > 23) return null;
+    return { range: [pad(h1) + ':' + (r[2] || '00'), pad(h2) + ':' + (r[5] || '00')], rest: (rest.slice(0, r.index) + rest.slice(r.index + r[0].length)).replace(/\s{2,}/g, ' ') };
   }
   // Dalla barra veloce: «sveglia alle 7 giorni feriali», «evento venerdì
   // dalle 10 alle 12 riunione». Restituisce true se l'ha gestita.
   function quickOther(text) {
-    const m = /^\s*(sveglia|evento|appuntamento)\b[\s:,-]*/i.exec(text);
+    const m = KIND_HEAD.exec(text);
     if (!m) return false;
-    const kind = m[1].toLowerCase() === 'sveglia' ? 'alarm' : 'event';
+    const kind = ALARM_WORD.test(m[1]) ? 'alarm' : 'event';
     let rest = text.slice(m[0].length);
     let range = null;
     if (kind === 'event') {
-      const r = /\b(?:dalle|dall['’])\s*(\d{1,2})(?:[:.](\d{2}))?\s*(?:alle|all['’]|a|-)\s*(\d{1,2})(?:[:.](\d{2}))?/i.exec(rest);
-      if (r && +r[1] < 24 && +r[3] < 24) { range = [pad(+r[1]) + ':' + (r[2] || '00'), pad(+r[3]) + ':' + (r[4] || '00')]; rest = (rest.slice(0, r.index) + rest.slice(r.index + r[0].length)).replace(/\s{2,}/g, ' '); }
+      const r = timeRange(rest);
+      if (r) { range = r.range; rest = r.rest; }
     }
     const r = P.parse(rest, { projects: [], ignore: [] });
     const title = (r.title || '').trim();
@@ -4536,7 +4560,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     el.dataset.key = alarmKey(t);
     el.setAttribute('role', 'alertdialog');
     el.setAttribute('aria-label', ev ? 'Evento' : 'Sveglia');
-    el.innerHTML = `${ev ? '<div class="k">Evento</div>' : ''}<div class="t">${new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</div><h2>${esc(t.title)}</h2><p>${esc(ev ? t.body || '' : S.describe(t))}</p>
+    el.innerHTML = `${ev ? '<div class="k">Evento</div>' : ''}<div class="t">${new Date().toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' })}</div><h2>${esc(t.title)}</h2><p>${esc(ev ? t.body || '' : S.describe(t))}</p>
       <div class="btns">${ev ? '' : '<button class="btn primary" data-a="done">Segna come fatto</button>'}<button class="btn ${ev ? 'primary' : ''}" data-a="snooze">Posticipa ${snooze} min</button><button class="btn" data-a="off">${ev ? 'Ok' : 'Spegni'}</button></div>`;
     document.body.appendChild(el);
     beep();
@@ -4563,6 +4587,25 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (m.type === 'sync') S.sync();
   });
 
+  // ── Lingua ──────────────────────────────────────────────────
+  // Scelta nel profilo (vale su ogni dispositivo, per mail e notifiche); al
+  // primo accesso si salva quella del browser o del telefono.
+  async function changeLang(l) {
+    if (!I18N.LANGS.includes(l)) return;
+    I18N.setLang(l);
+    try { S.native?.setLang?.(l); } catch {}
+    if (ui.user && S.hasServer()) await S.api('/api/me/profile', { method: 'PUT', body: { lang: l } }).catch(() => {});
+    location.reload();
+  }
+  function syncLang(user) {
+    if (!user) return;
+    // Scelta appena fatta nella pagina di accesso: vince sul profilo.
+    if (localStorage.getItem('raptor.langPicked')) { localStorage.removeItem('raptor.langPicked'); if (user.lang !== I18N.lang) user = { ...user, lang: null }; }
+    if (I18N.LANGS.includes(user.lang) && user.lang !== I18N.lang) { I18N.setLang(user.lang); try { S.native?.setLang?.(user.lang); } catch {} location.reload(); return; }
+    if (!user.lang) S.api('/api/me/profile', { method: 'PUT', body: { lang: I18N.lang } }).then((r) => { if (r?.user) ui.user = r.user; }).catch(() => {});
+  }
+  try { S.native?.setLang?.(I18N.lang); } catch {}
+
   // ── Avvio ───────────────────────────────────────────────────
   window.addEventListener('raptor-storage-full', () => toast('Spazio del browser pieno: le modifiche si salvano sul server ma non qui'));
   async function boot() {
@@ -4571,6 +4614,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const whoami = async () => {
         const { user } = await S.api('/api/me');
         ui.user = user;
+        syncLang(user);
         if (localStorage.getItem('raptor.owner') !== String(user.id)) { S.resetLocal(); localStorage.setItem('raptor.owner', String(user.id)); }
       };
       try { await whoami(); } catch (e) {
@@ -4600,7 +4644,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     }
     // Nell'app: chi sono sul server collegato (per il saluto col nome e il
     // profilo). Senza rete resta lo username salvato al collegamento.
-    if (S.isApp && S.hasServer()) S.api('/api/me').then(({ user }) => { if (user) ui.user = user; }).catch(() => {});
+    if (S.isApp && S.hasServer()) S.api('/api/me').then(({ user }) => { if (user) { ui.user = user; syncLang(user); } }).catch(() => {});
     const em = new URLSearchParams(location.search).get('email');
     if (em) {
       history.replaceState(null, '', location.pathname);

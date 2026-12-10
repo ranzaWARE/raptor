@@ -76,7 +76,9 @@ module.exports = function apiV1({ db, requireAuth, notify, baseUrl, comment }) {
     if (typeof b.text === 'string' && b.text.trim()) {
       const { projects } = visible(req.user.id);
       const people = [...new Map(projects.flatMap((p) => p.people || []).map((x) => [x.id, x])).values()];
-      const p = Parse.parse(b.text.slice(0, 500), { projects, people, me: req.user.id, labels: [] });
+      // Lingua della frase: «lang» nella richiesta, altrimenti quella dell'utente.
+      const lang = ['it', 'en'].includes(b.lang) ? b.lang : db.userLang(req.user.id);
+      const p = Parse.parse(b.text.slice(0, 500), { projects, people, me: req.user.id, labels: [], lang });
       f = { title: p.title || b.text.trim().slice(0, 500), due_date: p.due_date, due_time: p.due_time, project_id: p.project_id, priority: p.priority, repeat: p.repeat,
         assignees: p.assignees, labels: p.labels, remind: p.remind, remind_offset: p.remind_offset, ...f };
     }

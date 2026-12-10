@@ -177,8 +177,8 @@ class MainActivity : ComponentActivity() {
     fun listen() {
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "it-IT")
-            .putExtra(RecognizerIntent.EXTRA_PROMPT, "Di' il task")
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Lang.speech(this))
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, Lang.t(this, "Di' il task", "Say the task"))
         try { speech.launch(i) } catch (e: ActivityNotFoundException) { js("window.raptorVoice && raptorVoice(null)") }
     }
 
@@ -290,16 +290,18 @@ class MainActivity : ComponentActivity() {
         pendingSsl[host]?.let { it.add(handler); return }
         pendingSsl[host] = mutableListOf(handler)
         if (isFinishing) { resolveSsl(host, false); return }
-        val title = if (known != null) "Il certificato del server è cambiato" else "Certificato non verificato"
-        val msg = (if (known != null) "Attenzione: il server $host presenta un certificato diverso da quello accettato in precedenza.\n\n" else "Il server $host usa un certificato che il telefono non conosce.\n\n") +
-            "Impronta SHA-256:\n${fp.chunked(2).joinToString(":")}\n\n" +
-            "Accetta solo se corrisponde a quella del tuo server:\ndocker exec raptor openssl x509 -in /app/certs/server.crt -noout -fingerprint -sha256"
+        val en = Lang.en(this)
+        val title = if (known != null) (if (en) "The server certificate has changed" else "Il certificato del server è cambiato") else (if (en) "Unverified certificate" else "Certificato non verificato")
+        val msg = (if (known != null) (if (en) "Warning: the server $host presents a certificate different from the one accepted before.\n\n" else "Attenzione: il server $host presenta un certificato diverso da quello accettato in precedenza.\n\n")
+            else (if (en) "The server $host uses a certificate the phone doesn't know.\n\n" else "Il server $host usa un certificato che il telefono non conosce.\n\n")) +
+            (if (en) "SHA-256 fingerprint:\n" else "Impronta SHA-256:\n") + "${fp.chunked(2).joinToString(":")}\n\n" +
+            (if (en) "Accept only if it matches your server's:\n" else "Accetta solo se corrisponde a quella del tuo server:\n") + "docker exec raptor openssl x509 -in /app/certs/server.crt -noout -fingerprint -sha256"
         AlertDialog.Builder(this)
             .setTitle(title)
             .setMessage(msg)
             .setCancelable(false)
-            .setPositiveButton("Accetta") { _, _ -> prefs.edit().putString(host, fp).apply(); resolveSsl(host, true) }
-            .setNegativeButton("Annulla") { _, _ -> resolveSsl(host, false) }
+            .setPositiveButton(if (en) "Accept" else "Accetta") { _, _ -> prefs.edit().putString(host, fp).apply(); resolveSsl(host, true) }
+            .setNegativeButton(if (en) "Cancel" else "Annulla") { _, _ -> resolveSsl(host, false) }
             .show()
     }
 
@@ -339,8 +341,12 @@ class Bridge(activity: MainActivity) {
     @JavascriptInterface
     fun test(alarm: Boolean) {
         Reminders.add(ctx, Reminders.Item("test-" + (if (alarm) "alarm" else "notify"), System.currentTimeMillis() + 10_000,
-            if (alarm) "Prova sveglia" else "Prova notifica", "Raptor funziona", alarm))
+            if (alarm) Lang.t(ctx, "Prova sveglia", "Test alarm") else Lang.t(ctx, "Prova notifica", "Test notification"), Lang.t(ctx, "Raptor funziona", "Raptor works"), alarm))
     }
+
+    /** Lingua scelta nell'app: per notifiche, sveglia e widget. */
+    @JavascriptInterface
+    fun setLang(lang: String) = Lang.set(ctx, lang)
 
     @JavascriptInterface
     fun appVersion(): String = BuildConfig.VERSION_NAME

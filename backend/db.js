@@ -335,6 +335,9 @@ const MIGRATIONS = [
   // resta quello mostrato nell'app (se vuoto: «Nome Cognome», poi lo username).
   `ALTER TABLE users ADD COLUMN first_name TEXT;
    ALTER TABLE users ADD COLUMN last_name TEXT;`,
+  // 3: lingua dell'interfaccia, delle mail e delle notifiche (it, en).
+  // Vuota: quella rilevata dal browser al primo accesso, poi salvata.
+  `ALTER TABLE users ADD COLUMN lang TEXT;`,
 ];
 function migrate() {
   const from = db.pragma('user_version', { simple: true });
@@ -381,6 +384,9 @@ const listUsers = () => db.prepare('SELECT id, username, display_name, first_nam
 // l'admin imposta già confermata.
 const USERNAME_RE = /^[\w.@-]{2,64}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const LANGS = ['it', 'en'];
+// Lingua di un utente (mail e notifiche): italiano se non l'ha mai scelta.
+const userLang = (id) => { const r = db.prepare('SELECT lang FROM users WHERE id = ?').get(id); return LANGS.includes(r?.lang) ? r.lang : 'it'; };
 function updateUser(id, patch, { admin = false } = {}) {
   const u = getUser(id);
   if (!u) throw new Error('Utente non trovato');
@@ -393,6 +399,10 @@ function updateUser(id, patch, { admin = false } = {}) {
   if ('firstName' in patch) set.first_name = name(patch.firstName, 'Nome');
   if ('lastName' in patch) set.last_name = name(patch.lastName, 'Cognome');
   if ('displayName' in patch) set.display_name = name(patch.displayName, 'Nome visualizzato');
+  if ('lang' in patch) {
+    if (!LANGS.includes(patch.lang)) throw new Error('Lingua non valida');
+    set.lang = patch.lang;
+  }
   const first = 'first_name' in set ? set.first_name : u.first_name;
   const last = 'last_name' in set ? set.last_name : u.last_name;
   if ('display_name' in set && !set.display_name) set.display_name = [first, last].filter(Boolean).join(' ') || null;
@@ -1438,7 +1448,7 @@ module.exports = {
   taskActivity, listComments, getComment, addComment, mentioned, editComment, deleteComment, taskFollowers,
   notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, createApiKey, apiKeyByToken, listApiKeys, deleteApiKey, WEBHOOK_EVENTS, listWebhooks, createWebhook, deleteWebhook, setWebhookActive, getWebhook, webhooksFor, webhookResult, onChange,
   cleanAssigneesNames: (v) => cleanAssignees(v).map(personOf).filter(Boolean).map((p) => ({ id: p.id, name: p.name })),
-  listTemplates, saveTemplate, deleteTemplate, digestUsers, markDigest, calendarRows, calEventsAfter, canSeeEvent, calShared,
+  userLang, listTemplates, saveTemplate, deleteTemplate, digestUsers, markDigest, calendarRows, calEventsAfter, canSeeEvent, calShared,
   listLinks, createLink, deleteLink, linkByToken, linkPasswordOk, linkView, linkWrite,
   deleteUser, createInvite, inviteByToken, listInvites, revokeInvite, acceptInvite, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, purgeTombstones, attachPath,
 };

@@ -355,21 +355,21 @@
     // Eventi: le prossime volte (30 giorni), ognuna con il suo id.
     for (const e of events()) {
       for (const r of M.eventReminders(e, now - 60000, 30, 10)) {
-        list.push({ id: `ev:${e.id}:${r.start}`, at: r.at, title: e.title || 'Evento', body: describeEvent(e, r.start), alarm: e.remind === 'alarm', kind: 'event' });
+        list.push({ id: `ev:${e.id}:${r.start}`, at: r.at, title: e.title || tx('Evento'), body: describeEvent(e, r.start), alarm: e.remind === 'alarm', kind: 'event' });
       }
     }
     // Sveglie: la prossima; dopo che ha suonato l'app calcola da sola la
     // successiva (days, time, skip), anche se l'interfaccia resta chiusa.
     for (const a of alarms()) {
       const at = M.nextAlarm(a, now);
-      if (at) list.push({ id: 'al:' + a.id, at, title: a.label || 'Sveglia', body: `Sveglia delle ${a.time} · ${M.daysLabel(a.days).toLowerCase()}`, alarm: true, kind: 'clock', time: a.time, days: a.days, skip: a.skip || '', snooze: a.snooze || 10 });
+      if (at) list.push({ id: 'al:' + a.id, at, title: a.label || tx('Sveglia'), body: tx('Sveglia delle {t} · {d}', { t: a.time, d: M.daysLabel(a.days).toLowerCase() }), alarm: true, kind: 'clock', time: a.time, days: a.days, skip: a.skip || '', snooze: a.snooze || 10 });
     }
     list.sort((x, y) => x.at - y.at);
     list.splice(450);
     // Pomodoro in corso: la fine arriva come notifica anche ad app chiusa.
     try {
       const p = JSON.parse(localStorage.getItem('raptor.pomo') || 'null');
-      if (p && p.paused == null && p.end > now) list.push({ id: 'pomodoro', at: p.end, title: p.phase === 'work' ? 'Pomodoro finito' : 'Pausa finita', body: p.phase === 'work' ? `25 min su «${p.title}». Pausa di 5 minuti.` : 'Pronto per un altro pomodoro?', alarm: false });
+      if (p && p.paused == null && p.end > now) list.push({ id: 'pomodoro', at: p.end, title: tx(p.phase === 'work' ? 'Pomodoro finito' : 'Pausa finita'), body: p.phase === 'work' ? tx('25 min su «{t}». Pausa di 5 minuti.', { t: p.title }) : tx('Pronto per un altro pomodoro?'), alarm: false });
     } catch {}
     try { native.setReminders(JSON.stringify(list)); } catch (e) { console.warn('setReminders', e); }
     // Promemoria per luogo: i task aperti con un luogo
@@ -385,14 +385,14 @@
       const late = (t) => t.due_date < t0 || (t.due_date === t0 && t.due_time && t.due_time < hm);
       const items = tasks().filter((t) => t.status !== 'done' && t.due_date && t.due_date <= t0 && (!t.parent_id || t.due_date))
         .sort((a, b) => (late(b) - late(a)) || (a.due_time || '99').localeCompare(b.due_time || '99') || (a.priority || 9) - (b.priority || 9));
-      const rows = items.map((t) => ({ title: t.title || 'Senza titolo', time: t.due_date < t0 ? '' : t.due_time || '', late: late(t) }));
+      const rows = items.map((t) => ({ title: t.title || tx('Senza titolo'), time: t.due_date < t0 ? '' : t.due_time || '', late: late(t) }));
       // Gli eventi di oggi non ancora finiti, al loro orario.
       for (const e of events()) {
         const o = M.occursOn(e, t0);
         if (!o || M.eventSpan(e, o.start).end < now) continue;
         const time = o.first && e.start_time ? e.start_time : '';
         const i = time ? rows.findIndex((r) => !r.late && (!r.time || r.time > time)) : rows.findIndex((r) => !r.late);
-        rows.splice(i < 0 ? rows.length : i, 0, { title: '◷ ' + (e.title || 'Evento'), time, late: false });
+        rows.splice(i < 0 ? rows.length : i, 0, { title: '◷ ' + (e.title || tx('Evento')), time, late: false });
       }
       try { native.setWidget(JSON.stringify({ date: t0, count: items.length, items: rows.slice(0, 5) })); } catch (e) { console.warn('setWidget', e); }
     }
@@ -412,23 +412,25 @@
     }
   }
 
-  const MESI = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
+  // Testi delle notifiche sul telefono: non passano dalla pagina, si traducono qui.
+  const tx = (s, v) => (window.RaptorI18n ? RaptorI18n.t(s, v) : s);
+  const MESI = window.RaptorI18n ? RaptorI18n.months(true) : ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
   function describe(t) {
     const parts = [];
     if (t.due_date) {
       const d = M.parseYmd(t.due_date);
-      const rel = t.due_date === M.today() ? 'Oggi' : t.due_date === M.addDays(M.today(), 1) ? 'Domani' : `${d.getDate()} ${MESI[d.getMonth()]}`;
-      parts.push(rel + (t.due_time ? ' alle ' + t.due_time : ''));
+      const rel = t.due_date === M.today() ? tx('Oggi') : t.due_date === M.addDays(M.today(), 1) ? tx('Domani') : `${d.getDate()} ${MESI[d.getMonth()]}`;
+      parts.push(t.due_time ? tx('{d} alle {t}', { d: rel, t: t.due_time }) : rel);
     }
     const p = project(t.project_id);
     if (p) parts.push(p.name);
-    return parts.join(' · ') || 'Promemoria';
+    return parts.join(' · ') || tx('Promemoria');
   }
 
   function describeEvent(e, start = e.start_date) {
     const d = M.parseYmd(start);
-    const rel = start === M.today() ? 'Oggi' : start === M.addDays(M.today(), 1) ? 'Domani' : `${d.getDate()} ${MESI[d.getMonth()]}`;
-    const when = e.start_time ? `${rel} alle ${e.start_time}${e.end_time ? '–' + e.end_time : ''}` : `${rel}, tutto il giorno`;
+    const rel = start === M.today() ? tx('Oggi') : start === M.addDays(M.today(), 1) ? tx('Domani') : `${d.getDate()} ${MESI[d.getMonth()]}`;
+    const when = e.start_time ? tx('{d} alle {t}', { d: rel, t: e.start_time + (e.end_time ? '–' + e.end_time : '') }) : tx('{d}, tutto il giorno', { d: rel });
     return [when, e.location].filter(Boolean).join(' · ');
   }
 

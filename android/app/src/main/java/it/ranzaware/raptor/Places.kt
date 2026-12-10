@@ -84,7 +84,7 @@ class PlaceReceiver : BroadcastReceiver() {
         if (entering != arrive) return
         val id = intent.getStringExtra("id") ?: return
         val name = intent.getStringExtra("name") ?: ""
-        val body = if (arrive) "Sei arrivato: $name" else "Sei uscito: $name"
+        val body = if (arrive) Lang.t(ctx, "Sei arrivato: $name", "You arrived: $name") else Lang.t(ctx, "Sei uscito: $name", "You left: $name")
         Reminders.show(ctx, Reminders.Item(id, System.currentTimeMillis(), intent.getStringExtra("title") ?: "Task", body.trim(), false))
     }
 }

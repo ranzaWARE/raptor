@@ -86,20 +86,28 @@ object AlarmSync {
         } finally { c.disconnect() }
         val arr = JSONObject(body).optJSONArray("alarms") ?: JSONArray()
         val now = System.currentTimeMillis()
-        val clocks = (0 until arr.length()).mapNotNull { i -> item(arr.getJSONObject(i), now) }
+        val clocks = (0 until arr.length()).mapNotNull { i -> item(ctx, arr.getJSONObject(i), now) }
         // Al posto delle sveglie già programmate; task ed eventi restano.
         Reminders.setAll(ctx, Reminders.load(ctx).filter { it.kind != "clock" } + clocks)
     }
 
-    private val DAYS = arrayOf("", "giorni feriali", "ogni giorno", "fine settimana")
-    private fun daysLabel(d: String) = when (d) { "" -> "una volta"; "12345" -> DAYS[1]; "1234567" -> DAYS[2]; "67" -> DAYS[3]; else -> d.map { "lmmgvsd"[it - '1'] }.joinToString(" ") }
+    private fun daysLabel(ctx: Context, d: String): String {
+        val en = Lang.en(ctx)
+        return when (d) {
+            "" -> if (en) "once" else "una volta"
+            "12345" -> if (en) "weekdays" else "giorni feriali"
+            "1234567" -> if (en) "every day" else "ogni giorno"
+            "67" -> if (en) "weekend" else "fine settimana"
+            else -> d.map { (if (en) "mtwtfss" else "lmmgvsd")[it - '1'] }.joinToString(" ")
+        }
+    }
 
     /** Come RaptorModel.nextAlarm: la prossima volta, o null se spenta. */
-    private fun item(a: JSONObject, now: Long): Reminders.Item? {
+    private fun item(ctx: Context, a: JSONObject, now: Long): Reminders.Item? {
         if (a.optInt("deleted") == 1 || a.optInt("enabled", 1) == 0) return null
         val time = a.optString("time")
         val days = a.optString("days")
-        val base = Reminders.Item("al:" + a.getString("id"), 0L, a.optString("label").ifEmpty { "Sveglia" }, "Sveglia delle $time · ${daysLabel(days)}", true,
+        val base = Reminders.Item("al:" + a.getString("id"), 0L, a.optString("label").ifEmpty { Lang.t(ctx, "Sveglia", "Alarm") }, Lang.t(ctx, "Sveglia delle $time", "$time alarm") + " · ${daysLabel(ctx, days)}", true,
             "clock", time, days, if (a.isNull("skip")) "" else a.optString("skip"), a.optInt("snooze", 10).coerceIn(1, 60))
         val at = if (days.isNotEmpty()) Reminders.nextAlarm(base, now) else {
             val date = if (a.isNull("date")) return null else a.optString("date")

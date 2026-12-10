@@ -4,14 +4,18 @@ le schermate incorporate. L'app la serve su /guida.html (Impostazioni › Guida,
 barra comandi, pagina di accesso) e la copia nell'APK, quindi si apre anche
 senza rete. Le schermate stanno in docs/img (rigenerabili con
 docs/screenshots/make.sh).
+In inglese: backend/public/guida-en.html, testi in docs/guida_en.py e
+schermate in docs/img/en (se mancano, quelle italiane).
 Uso: python3 docs/make-guide.py"""
-import base64, html, json, os
+import base64, html, json, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 IMG = os.path.join(HERE, "img")
 PUB = os.path.join(ROOT, "backend", "public")
 OUT = os.path.join(PUB, "guida.html")
+OUT_EN = os.path.join(PUB, "guida-en.html")
+LANG = "it"  # lingua della guida che si sta generando (fig cerca prima in docs/img/<lingua>)
 VERSION = json.load(open(os.path.join(ROOT, "backend", "package.json")))["version"]
 
 E = html.escape
@@ -28,17 +32,20 @@ RAP_D = data_uri(os.path.join(PUB, "img", "raptor", "raptor-aspetta-scuro.gif"),
 
 def fig(name, caption, width=None, alt=None):
     w = f' style="max-width:{width}px"' if width else ""
-    src = data_uri(os.path.join(IMG, name + ".webp"), "image/webp")
+    own = os.path.join(IMG, LANG, name + ".webp")
+    src = data_uri(own if LANG != "it" and os.path.exists(own) else os.path.join(IMG, name + ".webp"), "image/webp")
     return (f'<figure><img src="{src}" alt="{E(alt or caption)}"'
             f' loading="lazy"{w}><figcaption>{caption}</figcaption></figure>')
 
 
-def mockup():
-    l = data_uri(os.path.join(IMG, "mockup-chiaro.webp"), "image/webp")
-    d = data_uri(os.path.join(IMG, "mockup-scuro.webp"), "image/webp")
-    return (f'<figure class="mock"><img class="only-light" src="{l}" alt="Raptor sul PC e sul telefono, scheda Oggi">'
-            f'<img class="only-dark" src="{d}" alt="Raptor sul PC e sul telefono, tema scuro">'
-            '<figcaption>Raptor sul PC e sul telefono: la stessa scheda Oggi.</figcaption></figure>')
+def mockup(alt_l="Raptor sul PC e sul telefono, scheda Oggi", alt_d="Raptor sul PC e sul telefono, tema scuro",
+           caption="Raptor sul PC e sul telefono: la stessa scheda Oggi."):
+    img = lambda n: (os.path.join(IMG, LANG, n) if LANG != "it" and os.path.exists(os.path.join(IMG, LANG, n)) else os.path.join(IMG, n))
+    l = data_uri(img("mockup-chiaro.webp"), "image/webp")
+    d = data_uri(img("mockup-scuro.webp"), "image/webp")
+    return (f'<figure class="mock"><img class="only-light" src="{l}" alt="{E(alt_l)}">'
+            f'<img class="only-dark" src="{d}" alt="{E(alt_d)}">'
+            f'<figcaption>{caption}</figcaption></figure>')
 
 
 def kbd(*keys):
@@ -99,12 +106,13 @@ ENV = [
     ("WEBHOOK_ALLOW_PRIVATE", "true per chiamare webhook in LAN (es. n8n)."),
 ]
 
-page = f"""<!doctype html>
-<html lang="it">
+def head(lang, title):
+    return f"""<!doctype html>
+<html lang="{lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Guida Raptor</title>
+<title>{title}</title>
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <style>
 :root {{
@@ -188,7 +196,10 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
   (function () {{ try {{ var t = localStorage.getItem('raptor.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; }} catch (e) {{}} }})();
 </script>
 </head>
-<body>
+"""
+
+
+page = head("it", "Guida Raptor") + f"""<body>
 <header><div class="wrap">
   <a class="back" href="index.html">← Torna a Raptor</a>
   <div class="hero">
@@ -238,7 +249,8 @@ footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0
     </div>
     <div>{fig("accesso", "La pagina di accesso.", 420)}</div>
   </div>
-  <p>Raptor all’apertura entra correndo e ti saluta; si spegne da Impostazioni › Aspetto, dove ci sono anche tema chiaro o scuro e dimensione del testo.</p>
+  <p>Raptor all’apertura entra correndo e ti saluta; si spegne da Impostazioni › Aspetto, dove ci sono anche tema chiaro o scuro, dimensione del testo e
+  <strong>lingua</strong> (italiano o inglese). La lingua sta nel profilo: vale su ogni dispositivo e per mail e notifiche; al primo accesso Raptor usa quella del browser o del telefono.</p>
 </section>
 
 <section id="schede">
@@ -545,3 +557,12 @@ git pull
 with open(OUT, "w", encoding="utf-8") as f:
     f.write(page)
 print(f"{os.path.relpath(OUT, ROOT)}: {len(page) // 1024} KB")
+
+# ── Inglese ──
+LANG = "en"
+sys.path.insert(0, HERE)
+import guida_en  # noqa: E402
+page_en = head("en", "Raptor guide") + guida_en.body(fig=fig, mockup=mockup, rows=rows, kbd=kbd, E=E, RAP_L=RAP_L, RAP_D=RAP_D)
+with open(OUT_EN, "w", encoding="utf-8") as f:
+    f.write(page_en)
+print(f"{os.path.relpath(OUT_EN, ROOT)}: {len(page_en) // 1024} KB")
