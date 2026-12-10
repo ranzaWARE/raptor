@@ -110,7 +110,8 @@
     { kind: 'assign', re: /(?<![\p{L}\p{N}_.@-])@([\p{L}\p{N}_\-.]*[\p{L}\p{N}])/gu, get: (m) => ({ who: m[1] }) },
 
     // ── Progetto ──
-    { kind: 'project', re: /(?<![\p{L}\p{N}])#([\p{L}\p{N}_\-.]*[\p{L}\p{N}])/gu, get: (m) => ({ project: m[1] }) },
+    // «#madre#figlio»: sottoprogetto (anche più livelli).
+    { kind: 'project', re: /(?<![\p{L}\p{N}])#([\p{L}\p{N}_\-.]*[\p{L}\p{N}](?:#[\p{L}\p{N}_\-.]*[\p{L}\p{N}])*)/gu, get: (m) => ({ project: m[1] }) },
 
     // ── Date ──
     { kind: 'date', re: rx(`${CONN}(oggi|dopodomani|dopo\\s+domani|domani)(?:${PARTE}|\\s+(\\d{1,2})(?:[:.](\\d{2}))?(?![\\d/.:\\-]|\\s*${UNITA}(?![${W}])))?`), get: (m) => {
@@ -193,6 +194,21 @@
       if (h.length > 1) return null; // ambiguo: resta nel titolo
     }
     return null;
+  }
+  // Percorso «madre#figlio»: il primo nome fra tutti i progetti (prima quelli
+  // senza madre), gli altri fra i figli del precedente. found: il progetto
+  // intero, o la parte che esiste (parent) e i nomi che mancano (missing).
+  function resolvePath(path, projects) {
+    const names = String(path).split('#').filter(Boolean);
+    if (names.length === 1) { const p = findProject(names[0], projects); return p ? { found: p, missing: [] } : { found: null, parent: null, missing: names }; }
+    let cur = findProject(names[0], projects.filter((p) => !p.parent_id)) || findProject(names[0], projects);
+    if (!cur) return { found: null, parent: null, missing: names };
+    for (let i = 1; i < names.length; i++) {
+      const next = findProject(names[i], projects.filter((p) => p.parent_id === cur.id));
+      if (!next) return { found: null, parent: cur, missing: names.slice(i) };
+      cur = next;
+    }
+    return { found: cur, missing: [] };
   }
   function findProject(name, projects) {
     const key = fold(name).replace(/[_\-.]+/g, ' ').trim();
@@ -287,12 +303,12 @@
         continue;
       }
       if (first[k]) continue;
-      if (k === 'project' && !findProject(f.v.project, projects) && !opts.newProjects) continue;
+      if (k === 'project' && !resolvePath(f.v.project, projects).found && !opts.newProjects) continue;
       first[k] = f;
       taken.push(f);
     }
 
-    const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, repeat: 'none', priority: 0, place: null, remind: 'none', remind_offset: 0, assignees: assigned.map((a) => a.p.id), tokens: [] };
+    const out = { title: '', due_date: null, due_time: null, project_id: null, project_name: null, project_parent_id: null, project_missing: [], repeat: 'none', priority: 0, place: null, remind: 'none', remind_offset: 0, assignees: assigned.map((a) => a.p.id), tokens: [] };
     let date = null; let time = null; let part = null;
     const D = first.date?.v;
     if (D) {
@@ -362,9 +378,15 @@
     }
 
     if (first.project) {
-      const p = findProject(first.project.v.project, projects);
-      if (p) { out.project_id = p.id; out.project_name = p.name; }
-      else out.project_name = first.project.v.project.replace(/[_]+/g, ' ');
+      const r = resolvePath(first.project.v.project, projects);
+      const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
+      if (r.found) { out.project_id = r.found.id; out.project_name = r.found.name; }
+      else {
+        out.project_missing = r.missing.map((x) => cap(x.replace(/[_]+/g, ' ')));
+        out.project_parent_id = r.parent ? r.parent.id : null;
+        out.project_parent_name = r.parent ? r.parent.name : null;
+        out.project_name = r.missing[r.missing.length - 1].replace(/[_]+/g, ' ');
+      }
     }
 
     if (date) out.due_date = ymd(date);
@@ -385,7 +407,11 @@
       remind: () => (out.remind === 'alarm' ? 'Sveglia' : 'Notifica') + ' ' + OFFSET_LABEL(out.remind_offset),
       part: () => label.time(),
       offset: () => (first.remind ? OFFSET_LABEL(out.remind_offset) : 'Notifica ' + OFFSET_LABEL(out.remind_offset)),
-      project: () => (out.project_id ? out.project_name : `Nuovo progetto «${out.project_name.charAt(0).toUpperCase() + out.project_name.slice(1)}»`),
+      project: () => {
+        if (out.project_id) { const chain = []; let p = projects.find((x) => x.id === out.project_id); while (p && chain.length < 6) { chain.unshift(p.name); p = projects.find((x) => x.id === p.parent_id); } return chain.join(' › '); }
+        const where = out.project_parent_name ? ` in «${out.project_parent_name}»` : '';
+        return out.project_missing.length > 1 ? `Nuovi progetti «${out.project_missing.join(' › ')}»${where}` : `Nuovo progetto «${out.project_missing[0]}»${where}`;
+      },
     };
     // Già passata: la chip si colora come i task scaduti.
     const due = date && new Date(date.getFullYear(), date.getMonth(), date.getDate(), ...(time || [23, 59]));

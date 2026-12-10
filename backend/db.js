@@ -184,7 +184,8 @@ if (!db.prepare('PRAGMA table_info(events)').all().some((c) => c.name === 'skip'
 // finché non si apre il link di conferma); notify: cosa mandare per mail;
 // cal_shared: il link .ics e i calendari esterni mostrano anche i task
 // assegnati a me e gli eventi dei progetti condivisi.
-for (const [table, col, def] of [['project_members', 'role', "TEXT NOT NULL DEFAULT 'write'"], ['tasks', 'assignees', 'TEXT'], ['events', 'project_id', 'TEXT'],
+// projects.parent_id: sottoprogetto (come Vikunja eredita chi vede la madre).
+for (const [table, col, def] of [['project_members', 'role', "TEXT NOT NULL DEFAULT 'write'"], ['tasks', 'assignees', 'TEXT'], ['events', 'project_id', 'TEXT'], ['projects', 'parent_id', 'TEXT'],
   ['users', 'email', 'TEXT'], ['users', 'email_pending', 'TEXT'], ['users', 'email_token', 'TEXT'], ['users', 'email_token_exp', 'INTEGER'],
   ['users', 'notify', 'TEXT'], ['users', 'cal_shared', 'INTEGER NOT NULL DEFAULT 0']]) {
   if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
@@ -392,6 +393,7 @@ function cleanTask(t) {
 function cleanProject(p) {
   return {
     id: p.id,
+    parent_id: isId(p.parent_id) && p.parent_id !== p.id ? p.parent_id : null,
     name: str(p.name, 120),
     color: /^#[0-9a-fA-F]{6}$/.test(p.color || '') ? p.color : '#2f6f9f',
     position: Number.isFinite(Number(p.position)) ? Number(p.position) : 0,
@@ -461,7 +463,7 @@ const currentRev = () => lastRev;
 
 const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'start_date', 'deadline', 'deps', 'assignees', 'repeat', 'priority', 'time_spent', 'place', 'col', 'remind',
   'remind_offset', 'remind_at', 'reminded_at', 'completed_at', 'created_at', 'updated_at', 'deleted'];
-const PROJECT_COLS = ['name', 'color', 'position', 'board', 'updated_at', 'deleted'];
+const PROJECT_COLS = ['parent_id', 'name', 'color', 'position', 'board', 'updated_at', 'deleted'];
 const EVENT_COLS = ['project_id', 'title', 'notes', 'location', 'start_date', 'start_time', 'end_date', 'end_time', 'repeat', 'color', 'remind', 'remind_offset', 'skip', 'created_at', 'updated_at', 'deleted'];
 const ALARM_COLS = ['label', 'time', 'days', 'date', 'skip', 'enabled', 'snooze', 'created_at', 'updated_at', 'deleted'];
 
@@ -469,17 +471,43 @@ const ALARM_COLS = ['label', 'time', 'days', 'date', 'skip', 'enabled', 'snooze'
 // di quella salvata viene ignorata (e il client riceve quella del server al
 // prossimo pull). Un id che appartiene a un altro utente non si tocca.
 // ── Condivisione ─────────────────────────────────────────────
-const MINE_OR_SHARED = `(SELECT id FROM projects WHERE user_id = @u AND deleted = 0
+// I progetti visibili: propri, condivisi con me o con un mio team, e i loro
+// sottoprogetti a qualsiasi profondità.
+const MINE_OR_SHARED = `(WITH RECURSIVE vis(id) AS (SELECT id FROM projects WHERE user_id = @u AND deleted = 0
   UNION SELECT project_id FROM project_members WHERE user_id = @u
-  UNION SELECT pt.project_id FROM project_teams pt JOIN team_members tm ON tm.team_id = pt.team_id WHERE tm.user_id = @u)`;
+  UNION SELECT pt.project_id FROM project_teams pt JOIN team_members tm ON tm.team_id = pt.team_id WHERE tm.user_id = @u
+  UNION SELECT c.id FROM projects c JOIN vis ON c.parent_id = vis.id WHERE c.deleted = 0) SELECT id FROM vis)`;
+const MAX_DEPTH = 5;
+// La catena dal progetto alla radice (lui compreso), senza giri.
+function ancestors(pid, withDeleted = false) {
+  const out = [];
+  let cur = pid;
+  while (cur && out.length <= MAX_DEPTH && !out.includes(cur)) {
+    const p = db.prepare(`SELECT id, parent_id FROM projects WHERE id = ?${withDeleted ? '' : ' AND deleted = 0'}`).get(cur);
+    if (!p) break;
+    out.push(p.id);
+    cur = p.parent_id;
+  }
+  return out;
+}
+function descendants(pid) {
+  return db.prepare(`WITH RECURSIVE d(id, n) AS (SELECT id, 0 FROM projects WHERE parent_id = ? UNION SELECT c.id, d.n + 1 FROM projects c JOIN d ON c.parent_id = d.id WHERE d.n < 10)
+    SELECT DISTINCT id FROM d`).all(pid).map((r) => r.id);
+}
 const canAccessProject = (userId, pid) => !!pid && !!db.prepare(`SELECT 1 WHERE ? IN ${MINE_OR_SHARED}`).get(pid, { u: userId });
 // Permesso su un progetto: 0 nessuno, 1 lettura, 2 scrittura, 3 admin, 4 proprietario.
 const ROLES = ['read', 'write', 'admin'];
 const RANK = { read: 1, write: 2, admin: 3 };
 const roleName = (r) => ['', 'read', 'write', 'admin', 'owner'][r] || '';
 const cleanRole = (r, def = 'write') => (ROLES.includes(r) ? r : def);
+// Vale il permesso più alto sul progetto o su una delle sue madri.
 function projectRight(userId, pid) {
   if (!pid) return 0;
+  let r = 0;
+  for (const a of ancestors(pid)) r = Math.max(r, directRight(userId, a));
+  return r;
+}
+function directRight(userId, pid) {
   const p = db.prepare('SELECT user_id FROM projects WHERE id = ? AND deleted = 0').get(pid);
   if (!p) return 0;
   if (p.user_id === userId) return 4;
@@ -491,6 +519,11 @@ function projectRight(userId, pid) {
 // Chi vede i task di un progetto: il proprietario, i membri e i membri dei team.
 function projectAudience(pid, withDeleted = false) {
   if (!pid) return [];
+  const chain = ancestors(pid, withDeleted);
+  if (!chain.length) return [];
+  return [...new Set(chain.flatMap((a) => directAudience(a, true)))];
+}
+function directAudience(pid, withDeleted = false) {
   const p = db.prepare(`SELECT user_id FROM projects WHERE id = ?${withDeleted ? '' : ' AND deleted = 0'}`).get(pid);
   if (!p) return [];
   return [...new Set([p.user_id,
@@ -507,11 +540,19 @@ const bump = (table, id) => db.prepare(`UPDATE ${table} SET rev = ? WHERE id = ?
 // chi perde l'accesso riceve le righe come «non più visibili», chi lo
 // acquista le riceve tutte al prossimo sync, gli altri il nuovo permesso.
 function reshare(pids, fn) {
-  pids = [...new Set(pids.filter(Boolean))];
-  const before = new Map(pids.map((p) => [p, new Set(projectAudience(p, true))]));
+  const before = audiencesOf(pids);
   const out = fn();
+  applyReshare(before);
+  return out;
+}
+// Chi vede ognuno dei progetti (e dei loro sottoprogetti) adesso.
+function audiencesOf(pids) {
+  const all = [...new Set(pids.filter(Boolean).flatMap((p) => [p, ...descendants(p)]))];
+  return new Map(all.map((p) => [p, new Set(projectAudience(p, true))]));
+}
+function applyReshare(before) {
   const r = nextRev();
-  for (const pid of pids) {
+  for (const pid of before.keys()) {
     const after = new Set(projectAudience(pid, true));
     for (const u of before.get(pid)) {
       if (after.has(u) || !getUser(u)) continue;
@@ -526,7 +567,6 @@ function reshare(pids, fn) {
     }
     for (const t of ['projects', 'tasks', 'events']) db.prepare(`UPDATE ${t} SET rev = ? WHERE ${t === 'projects' ? 'id' : 'project_id'} = ?`).run(r, pid);
   }
-  return out;
 }
 
 // ── Conflitti ────────────────────────────────────────────────
@@ -568,14 +608,22 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
   // modifica i task e gli eventi del progetto, admin anche nome e colore.
   // Eliminare un progetto resta del proprietario. Le sveglie sono personali.
   const denied = () => { if (cur) bump(table, cur.id); return false; };
+  let reparent = null;
   if (table === 'alarms') {
     if (cur && cur.user_id !== userId) return false;
   } else if (table === 'projects') {
     if (cur && cur.user_id !== userId) {
       const r = projectRight(userId, cur.id);
       if (r < 2) return denied();
-      for (const c of cols) if (!(c === 'board' || c === 'updated_at' || (r >= 3 && (c === 'name' || c === 'color')))) row[c] = cur[c];
+      for (const c of cols) if (!(c === 'board' || c === 'updated_at' || (r >= 3 && (c === 'name' || c === 'color' || c === 'parent_id')))) row[c] = cur[c];
     }
+    // Madre: si mette dentro un progetto dove si scrive, senza giri e al massimo a 5 livelli.
+    if (row.parent_id && row.parent_id !== cur?.parent_id) {
+      const chain = ancestors(row.parent_id);
+      const depth = chain.length + 1 + Math.max(0, ...descendants(row.id).map((d) => ancestors(d).indexOf(row.id)));
+      if (projectRight(userId, row.parent_id) < 2 || chain.includes(row.id) || depth > MAX_DEPTH) row.parent_id = cur ? cur.parent_id : null;
+    }
+    if (cur && !same(cur.parent_id, row.parent_id)) reparent = audiencesOf([row.id]);
   } else if (cur) {
     const mine = cur.user_id === userId;
     const r = cur.project_id ? projectRight(userId, cur.project_id) : 0;
@@ -617,6 +665,7 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     const still = new Set([cur.user_id, ...projectAudience(row.project_id)]);
     for (const u of projectAudience(cur.project_id, true)) if (!still.has(u)) markGone(u, table, row.id, nextRev());
   }
+  if (reparent) applyReshare(reparent);
   if (table === 'tasks') logActivity(userId, cur, row);
   // Assegnato a qualcuno di nuovo: lo si avvisa (server.js manda la notifica).
   if (table === 'tasks' && notices && !row.deleted) {
@@ -1089,7 +1138,7 @@ module.exports = {
   createCalendarToken, hasCalendarToken, deleteCalendarToken, userByCalendarToken, liveRows,
   cleanTask, cleanEvent, cleanAlarm, applyChanges, liveEventsWithReminders, userAlarms, changesSince, currentRev, getTask, childrenOf, patchTask, dueReminders, markReminded,
   savePushSub, pushSubsFor, deletePushSub,
-  canAccessTask, canEditTask, canAccessProject, canManageProject, projectRight, projectAudience, shareProject, unshareProject, shareProjectTeam, unshareProjectTeam,
+  ancestors, descendants, canAccessTask, canEditTask, canAccessProject, canManageProject, projectRight, projectAudience, shareProject, unshareProject, shareProjectTeam, unshareProjectTeam,
   projectOwner, projectMembers, projectTeams, cleanRole,
   getTeam, listTeams, teamMembers, createTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, setTeamAdmin, isTeamAdmin, isTeamMember,
   taskActivity, listComments, getComment, addComment, editComment, deleteComment, taskFollowers,

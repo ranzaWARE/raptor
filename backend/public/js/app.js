@@ -172,6 +172,35 @@
   const people = (pid) => S.project(pid)?.people || [];
   const shared = () => S.projects().some((p) => p.people?.length > 1);
   const peopleNames = (pid) => Object.fromEntries(people(pid).map((x) => [x.id, x.name.split(/\s+/)[0]]));
+  // «#madre#figlio» con progetti che non ci sono: si creano, uno dentro l'altro.
+  function createProjectPath(r) {
+    let parent = r.project_parent_id || null;
+    const names = r.project_missing?.length ? r.project_missing : [r.project_name.charAt(0).toUpperCase() + r.project_name.slice(1)];
+    for (const name of names) {
+      const used = S.projects().map((p) => p.color);
+      const mom = parent && S.project(parent);
+      parent = S.saveProject({ name, parent_id: parent, color: mom ? mom.color : SWATCHES.find((c) => !used.includes(c)) || SWATCHES[0] }).id;
+    }
+    return parent;
+  }
+  // Progetti in ordine ad albero, con la profondità e il percorso «Madre › Figlio».
+  function projTree() {
+    const all = S.projects();
+    const ids = new Set(all.map((p) => p.id));
+    const kids = (id) => all.filter((p) => (p.parent_id && ids.has(p.parent_id) ? p.parent_id : null) === id);
+    const out = [];
+    const walk = (id, depth, path) => { for (const p of kids(id)) { if (out.some((x) => x.p.id === p.id) || depth > 5) continue; const pa = [...path, p.name]; out.push({ p, depth, path: pa.join(' › ') }); walk(p.id, depth + 1, pa); } };
+    walk(null, 0, []);
+    return out;
+  }
+  const projPath = (id) => projTree().find((x) => x.p.id === id)?.path || S.project(id)?.name || '';
+  // Il progetto e tutti i suoi sottoprogetti.
+  function projFamily(id) {
+    const out = new Set([id]);
+    let grew = true;
+    while (grew) { grew = false; for (const p of S.projects()) if (p.parent_id && out.has(p.parent_id) && !out.has(p.id)) { out.add(p.id); grew = true; } }
+    return out;
+  }
   // Tutte le persone dei progetti condivisi, per «@nome» nella barra.
   const allPeople = () => { const m = new Map(); for (const p of S.projects()) for (const x of p.people || []) m.set(x.id, x); return [...m.values()]; };
   const readOnly = (pid) => S.project(pid)?.role === 'read';
@@ -350,7 +379,7 @@
 
   // ── Progetti ────────────────────────────────────────────────
   function projectList() {
-    const list = S.projects().map((p) => ({ id: p.id, name: p.name, color: p.color }));
+    const list = projTree().map(({ p, depth, path }) => ({ id: p.id, name: p.name, color: p.color, depth, path }));
     if (open().some((t) => !S.project(t.project_id))) list.push({ id: 'none', name: 'Senza progetto', color: NO_PROJECT });
     return list;
   }
@@ -361,8 +390,9 @@
       const late = mine.filter(isLate).sort(byDue)[0];
       const nx = mine.filter((t) => t.due_date && !isLate(t)).sort(byDue)[0];
       const line = late ? `<span class="late">In ritardo: ${esc(late.title)}</span>` : nx ? `Prossimo: ${esc(relDate(nx.due_date).toLowerCase())}${nx.due_time ? ' ' + esc(nx.due_time) : ''}` : 'Niente in programma';
-      return `<button class="pcard" data-proj="${esc(p.id)}" style="--c:${esc(p.color)}">
-        <span class="txt"><b>${esc(p.name)}</b><small>${mine.length - doing} da fare${doing ? ' · ' + doing + ' in corso' : ''}${S.project(p.id)?.owner ? ' · di ' + esc(S.project(p.id).owner) : S.project(p.id)?.members ? ' · condiviso' : ''}</small><small>${line}</small></span>
+      const subs = S.projects().filter((x) => x.parent_id === p.id).length;
+      return `<button class="pcard ${p.depth ? 'sub' : ''}" data-proj="${esc(p.id)}" style="--c:${esc(p.color)};--d:${p.depth || 0}">
+        <span class="txt"><b>${p.depth ? '<span class="subMark" aria-hidden="true">↳</span>' : ''}${esc(p.name)}${p.depth ? `<span class="sr"> (dentro a ${esc(p.path.split(' › ').slice(0, -1).join(' › '))})</span>` : ''}</b><small>${mine.length - doing} da fare${doing ? ' · ' + doing + ' in corso' : ''}${S.project(p.id)?.owner ? ' · di ' + esc(S.project(p.id).owner) : S.project(p.id)?.members ? ' · condiviso' : ''}</small><small>${line}${subs ? ` · ${subs} ${subs === 1 ? 'sottoprogetto' : 'sottoprogetti'}` : ''}</small></span>
         <span class="num">${mine.length}</span>${ic('right')}</button>`;
     }).join('');
     return `<div class="list">${cards || emptyHtml('aspetta', 'Nessun progetto', 'I progetti raggruppano i task: lavoro, casa, un cliente.')}
@@ -701,7 +731,7 @@
     const projs = projectList().map((p) => {
       const n = open().filter((t) => inProject(t, p.id) && !isSub(t)).length;
       const on = ui.tab === 'progetto' && ui.project === p.id;
-      return `<button class="railItem proj" data-proj="${esc(p.id)}" data-drop="proj:${p.id === 'none' ? '' : esc(p.id)}" aria-current="${on ? 'page' : 'false'}"><i class="pdot" style="background:${esc(p.color)}"></i><span>${esc(p.name)}</span>${n ? `<span class="n">${n}</span>` : ''}</button>`;
+      return `<button class="railItem proj" data-proj="${esc(p.id)}" data-drop="proj:${p.id === 'none' ? '' : esc(p.id)}" aria-current="${on ? 'page' : 'false'}" style="--d:${p.depth || 0}"><i class="pdot" style="background:${esc(p.color)}"></i><span>${esc(p.name)}</span>${n ? `<span class="n">${n}</span>` : ''}</button>`;
     }).join('');
     $('#rail').innerHTML = `<div class="railSec"><span>Progetti</span><button class="railAdd" data-act="projects" aria-label="Gestisci progetti">${ic('plus')}</button></div>
       <div class="railProj">${projs || '<p class="railHint">Nessun progetto</p>'}</div>
@@ -778,7 +808,15 @@
     const words = [];
     let wantDone = null;
     for (const w of q.split(/\s+/).filter(Boolean)) {
-      if (w.startsWith('#') && w.length > 1) { const k = w.slice(1); tests.push((t) => fold(S.project(t.project_id)?.name).replace(/\s+/g, '').startsWith(k)); continue; }
+      if (w.startsWith('#') && w.length > 1) {
+        // «#madre» trova anche i task dei sottoprogetti; «#madre#figlio» solo quelli del figlio.
+        const parts = w.slice(1).split('#').filter(Boolean);
+        const k = parts[parts.length - 1];
+        const hit = (p) => { if (!p || !fold(p.name).replace(/\s+/g, '').startsWith(k)) return false; let m = p, i = parts.length - 2; while (i >= 0) { m = m.parent_id && S.project(m.parent_id); if (!m || !fold(m.name).replace(/\s+/g, '').startsWith(parts[i])) return false; i--; } return true; };
+        const ids = new Set(S.projects().filter(hit).flatMap((p) => [...projFamily(p.id)]));
+        tests.push((t) => ids.has(t.project_id));
+        continue;
+      }
       // @nome: assegnato a quella persona
       if (w.startsWith('@') && w.length > 1) { const k = w.slice(1); tests.push((t) => (t.assignees || []).some((id) => fold(people(t.project_id).find((x) => x.id === id)?.name).replace(/\s+/g, '').startsWith(k))); continue; }
       const pm = /^(?:!|p)([123])$/.exec(w);
@@ -839,7 +877,11 @@
     const seg = (act, items, cur) => `<div class="seg mini" role="group" aria-label="Vista">${items.map(([v, l]) => `<button data-${act}="${v}" aria-pressed="${cur === v}">${l}</button>`).join('')}</div>`;
     if (ui.tab === 'progetto') {
       const p = currentProject();
-      return `<div class="hRow"><h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1></div>
+      const mom = p.parent_id && S.project(p.parent_id);
+      const kids = S.projects().filter((x) => x.parent_id === p.id);
+      return `${mom ? `<button class="crumb" data-proj="${esc(mom.id)}">${ic('left')}${esc(projPath(mom.id))}</button>` : ''}
+        <div class="hRow"><h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1></div>
+        ${kids.length ? `<div class="subProjs" aria-label="Sottoprogetti">${kids.map((k) => `<button class="chip" data-proj="${esc(k.id)}"><i class="sw" style="background:${esc(k.color)}"></i>${esc(k.name)}</button>`).join('')}</div>` : ''}
         ${seg('projview', [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt']], ui.projView)}`;
     }
     const heading = { oggi: 'Oggi', prossimi: 'Prossimi', sveglie: 'Sveglie', progetti: 'Progetti' }[ui.tab];
@@ -1051,10 +1093,7 @@
     if (!r.title) { paintQuick(); return $('#quick').focus(); }
     const d = composeDefaults();
     let project_id = r.project_id || d.project_id || null;
-    if (!r.project_id && r.project_name) {
-      const used = S.projects().map((p) => p.color);
-      project_id = S.saveProject({ name: r.project_name.charAt(0).toUpperCase() + r.project_name.slice(1), color: SWATCHES.find((c) => !used.includes(c)) || SWATCHES[0] }).id;
-    }
+    if (!r.project_id && r.project_name) project_id = createProjectPath(r);
     let due = r.due_date || d.due_date || null;
     if (r.remind !== 'none' && !due) due = M.today();
     // @nome vale solo per le persone del progetto del task.
@@ -1600,8 +1639,8 @@
     $('#fDeadline').value = v.deadline || '';
     $('#fDepFind').value = '';
     $('#fDepRes').hidden = true;
-    $('#fProject').innerHTML = '<option value="">Nessun progetto</option>' + S.projects().filter((p) => !readOnly(p.id) || p.id === v.project_id)
-      .map((p) => `<option value="${esc(p.id)}">${esc(p.name)}${p.role === 'read' ? ' (sola lettura)' : ''}</option>`).join('');
+    $('#fProject').innerHTML = '<option value="">Nessun progetto</option>' + projTree().filter(({ p }) => !readOnly(p.id) || p.id === v.project_id)
+      .map(({ p, path }) => `<option value="${esc(p.id)}">${esc(path)}${p.role === 'read' ? ' (sola lettura)' : ''}</option>`).join('');
     $('#fProject').value = v.project_id || '';
     fWho = new Set(v.assignees || []);
     paintWho();
@@ -1971,9 +2010,7 @@
   // «#spesa» senza un progetto con quel nome: lo crea.
   function newProjectFromText() {
     if (editing || !parsed || parsed.project_id || !parsed.project_name || byHand.has('project')) return null;
-    const name = parsed.project_name.charAt(0).toUpperCase() + parsed.project_name.slice(1);
-    const used = S.projects().map((p) => p.color);
-    return S.saveProject({ name, color: SWATCHES.find((c) => !used.includes(c)) || SWATCHES[0] }).id;
+    return createProjectPath(parsed);
   }
   // Assegnato a: le persone del progetto scelto (solo se condiviso).
   let fWho = new Set();
@@ -2038,12 +2075,13 @@
       body.innerHTML = head('Progetti') + `<div class="setList">
         <form class="projRow" id="newProj"><label class="sr" for="np">Nuovo progetto</label><input class="inp" id="np" placeholder="Nome del nuovo progetto" maxlength="120" required><button class="btn primary sm" type="submit">Aggiungi</button></form>
         ${S.projects().length ? '<p class="hint">I tuoi progetti: tocca un nome per rinominarlo.</p>' : ''}
-        ${S.projects().map((p) => p.owner ? `<div class="projRow">
+        ${projTree().map(({ p, depth }) => p.owner ? `<div class="projRow" style="--d:${depth}">
           <i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt grow"><b>${esc(p.name)}</b><small>Condiviso da ${esc(p.owner)} · ${esc(ROLE_LABEL[p.role] || 'Lettura e scrittura')}</small></div>
           <button class="btn sm" data-pshare="${p.id}">Persone</button>
         </div>` : `<div class="projRow">
           <label class="sr" for="pc-${p.id}">Colore di ${esc(p.name)}</label><input type="color" id="pc-${p.id}" value="${esc(p.color)}" data-pcolor="${p.id}">
           <label class="sr" for="pn-${p.id}">Nome</label><input class="inp" id="pn-${p.id}" value="${esc(p.name)}" data-pname="${p.id}" maxlength="120">
+          <label class="sr" for="pp-${p.id}">Dentro a</label><select class="inp sm pParent" id="pp-${p.id}" data-pparent="${p.id}" title="Dentro a"><option value="">In cima</option>${projTree().filter((x) => !projFamily(p.id).has(x.p.id) && x.depth < 4 && !readOnly(x.p.id)).map((x) => `<option value="${esc(x.p.id)}" ${x.p.id === p.parent_id ? 'selected' : ''}>${esc(x.path)}</option>`).join('')}</select>
           ${S.hasServer() ? `<button class="iconBtn" data-pshare="${p.id}" aria-label="Condividi ${esc(p.name)}">${ic('people')}${p.members ? `<span class="badge">${p.members}</span>` : ''}</button>` : ''}
           <button class="iconBtn" data-pdel="${p.id}" aria-label="Elimina ${esc(p.name)}">${ic('close')}</button>
         </div>`).join('') || '<p class="hint">Nessun progetto. I progetti raggruppano i task e li colorano nelle viste.</p>'}
@@ -2062,6 +2100,7 @@
       const el = e.target;
       if (el.dataset.pname) S.saveProject({ id: el.dataset.pname, name: el.value.trim() || 'Senza nome' });
       if (el.dataset.pcolor) S.saveProject({ id: el.dataset.pcolor, color: el.value });
+      if (el.dataset.pparent !== undefined) { S.saveProject({ id: el.dataset.pparent, parent_id: el.value || null }); draw(); }
     };
     body.onclick = (e) => {
       const sh = e.target.closest('[data-pshare]');

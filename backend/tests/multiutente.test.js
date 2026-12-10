@@ -304,3 +304,48 @@ test('inviti: link valido una volta sola', async () => {
   assert.equal((await n('/api/me')).json.user.username, 'nuovo');
   assert.equal((await client()(`/api/invite/${token}`, { body: { username: 'altro', password: 'password-lunga' } })).status, 400);
 });
+
+test('sottoprogetti: chi vede il padre vede i figli, regole su genitore e cicli', async () => {
+  const t = now + 1000;
+  let r = await A('/api/sync', { body: { since: 0, projects: [
+    { id: 'sp-madre', name: 'Casa', updated_at: t },
+    { id: 'sp-figlio', name: 'Bagno', parent_id: 'sp-madre', updated_at: t },
+    { id: 'sp-nipote', name: 'Doccia', parent_id: 'sp-figlio', updated_at: t }],
+  tasks: [{ id: 'sp-task-1', title: 'Silicone', project_id: 'sp-nipote', updated_at: t }] } });
+  assert.equal(r.json.projects.find((p) => p.id === 'sp-nipote').parent_id, 'sp-figlio');
+  // nessun ciclo: la madre non può finire dentro alla nipote
+  r = await A('/api/sync', { body: { since: 0, projects: [{ id: 'sp-madre', name: 'Casa', parent_id: 'sp-nipote', updated_at: t + 1 }] } });
+  assert.equal(r.json.projects.find((p) => p.id === 'sp-madre').parent_id, null);
+  // condivido solo la madre: Dario vede tutta la famiglia, con lo stesso ruolo
+  await A('/api/projects/sp-madre/members', { body: { username: 'dario', role: 'write' } });
+  let s = await pull(D);
+  for (const id of ['sp-madre', 'sp-figlio', 'sp-nipote']) assert.ok(s.projects.some((p) => p.id === id && !p.deleted), id);
+  assert.ok(s.tasks.some((x) => x.id === 'sp-task-1'));
+  await D('/api/sync', { body: { since: s.rev, tasks: [{ id: 'sp-task-1', title: 'Silicone nuovo', project_id: 'sp-nipote', updated_at: t + 5 }] } });
+  assert.equal((await pull(A)).tasks.find((x) => x.id === 'sp-task-1').title, 'Silicone nuovo');
+  // chi non vede un progetto non ci appende figli
+  r = await C('/api/sync', { body: { since: 0, projects: [{ id: 'sp-intruso', name: 'X', parent_id: 'sp-madre', updated_at: t }] } });
+  assert.equal(r.json.projects.find((p) => p.id === 'sp-intruso').parent_id, null);
+  // il figlio esce dalla madre: Dario lo perde
+  s = await pull(D);
+  await A('/api/sync', { body: { since: 0, projects: [{ id: 'sp-figlio', name: 'Bagno', parent_id: null, updated_at: t + 10 }] } });
+  const s2 = await pull(D, s.rev);
+  assert.ok(s2.projects.some((p) => p.id === 'sp-figlio' && p.deleted));
+  assert.ok(s2.projects.some((p) => p.id === 'sp-nipote' && p.deleted));
+  assert.ok(!(await pull(D)).tasks.some((x) => x.id === 'sp-task-1' && !x.deleted));
+});
+
+test('sottoprogetti: #madre#figlio nella barra', () => {
+  const P = require('../public/js/parse.js');
+  const projects = [{ id: 'p1', name: 'Casa', parent_id: null }, { id: 'p2', name: 'Bagno', parent_id: 'p1' }, { id: 'p3', name: 'Bagno', parent_id: null }];
+  let r = P.parse('pulire #casa#bagno', { projects });
+  assert.equal(r.project_id, 'p2');
+  assert.equal(r.title, 'Pulire');
+  r = P.parse('pulire #casa#cucina#forno', { projects, newProjects: true });
+  assert.equal(r.project_id, null);
+  assert.equal(r.project_parent_id, 'p1');
+  assert.deepEqual(r.project_missing, ['Cucina', 'Forno']);
+  r = P.parse('pulire #orto#serra', { projects, newProjects: true });
+  assert.equal(r.project_parent_id, null);
+  assert.deepEqual(r.project_missing, ['Orto', 'Serra']);
+});

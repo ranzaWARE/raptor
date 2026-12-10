@@ -891,3 +891,11 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .act small{ color: var(--text-muted); flex: none; }
 .commentAdd{ display: flex; gap: 8px; align-items: flex-end; margin-top: 8px; }
 .commentAdd textarea{ flex: 1; min-height: 44px; }
+/* Sottoprogetti */
+.pcard.sub{ margin-left: calc(var(--d) * 18px); }
+.subMark{ color: var(--text-muted); margin-right: 6px; font-weight: 400; }
+.railItem.proj{ padding-left: calc(10px + var(--d, 0) * 14px); }
+.projRow[style*="--d"]{ padding-left: calc(var(--d) * 18px); }
+.pParent{ max-width: 150px; }
+.crumb{ display: inline-flex; align-items: center; gap: 4px; background: none; border: 0; color: var(--text-muted); font: inherit; font-size: 13px; padding: 4px 0; cursor: pointer; min-height: 32px; }
+.subProjs{ display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }

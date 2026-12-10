@@ -192,6 +192,8 @@
     const p = data.projects[id];
     if (!p) return;
     for (const t of tasks()) if (t.project_id === id) touch('tasks', { ...t, project_id: null });
+    // I sottoprogetti salgono al posto della madre eliminata.
+    for (const c of projects()) if (c.parent_id === id) touch('projects', { ...c, parent_id: p.parent_id || null });
     touch('projects', { ...p, deleted: 1 });
   }
 
