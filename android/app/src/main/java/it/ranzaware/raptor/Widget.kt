@@ -61,7 +61,8 @@ object Widget {
             } else v.setViewVisibility(rid, View.GONE)
         }
         v.setViewVisibility(R.id.w_empty, if (n == 0) View.VISIBLE else View.GONE)
-        v.setTextViewText(R.id.w_empty, if (fresh) "Niente per oggi. Raptor dorme." else "Apri Raptor per aggiornare")
+        v.setTextViewText(R.id.w_empty, if (fresh) Lang.t(ctx, "Niente per oggi. Raptor dorme.", "Nothing for today. Raptor is asleep.") else Lang.t(ctx, "Apri Raptor per aggiornare", "Open Raptor to refresh"))
+        v.setTextViewText(R.id.w_title, Lang.t(ctx, "Oggi", "Today"))
         val open = PendingIntent.getActivity(ctx, 1, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val compose = PendingIntent.getActivity(ctx, 2, Intent(ctx, MainActivity::class.java).setAction(ACTION_COMPOSE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),

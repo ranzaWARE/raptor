@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const db = require('./db');
 const M = require('./public/js/model.js');
 const P = require('./public/js/parse.js');
+const I18N = require('./i18n');
 
 const cfg = () => ({
   host: process.env.MAIL_IMAP_HOST || '',
@@ -67,8 +68,9 @@ function taskFromMail(mail, { now = new Date() } = {}) {
     if (!/\b(dmarc|spf|dkim)=pass\b/i.test(ar)) return { skipped: 'mittente non verificato (SPF/DKIM/DMARC): ' + from };
   }
   const projects = db.liveRows(user.id).projects;
-  const subject = String(mail.subject || '').replace(/^\s*((re|r|fw|fwd|i|inoltra)\s*:\s*)+/i, '').trim() || 'Task da email';
-  const r = P.parse(subject, { now, projects, newProjects: false });
+  const lang = db.userLang(user.id);
+  const subject = String(mail.subject || '').replace(/^\s*((re|r|fw|fwd|i|inoltra)\s*:\s*)+/i, '').trim() || I18N.t('Task da email', null, lang);
+  const r = P.parse(subject, { now, projects, newProjects: false, lang });
   const t = {
     id: crypto.randomUUID(), title: r.title || subject, notes: cleanBody(mail.text), status: 'todo', project_id: r.project_id,
     due_date: r.due_date, due_time: r.due_time, repeat: r.repeat, priority: r.priority || 0, remind: r.remind,

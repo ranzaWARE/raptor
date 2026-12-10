@@ -179,18 +179,19 @@ object Reminders {
 
     fun notificationId(id: String) = id.hashCode()
 
-    fun ensureChannels(ctx: Context) {
+    /** rename: la lingua è cambiata, i canali che ci sono prendono i nomi nuovi. */
+    fun ensureChannels(ctx: Context, rename: Boolean = false) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        if (nm.getNotificationChannel(CH_NOTIFY) == null) {
-            nm.createNotificationChannel(NotificationChannel(CH_NOTIFY, "Promemoria", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Promemoria dei task"
+        if (nm.getNotificationChannel(CH_NOTIFY) == null || rename) {
+            nm.createNotificationChannel(NotificationChannel(CH_NOTIFY, Lang.t(ctx, "Promemoria", "Reminders"), NotificationManager.IMPORTANCE_HIGH).apply {
+                description = Lang.t(ctx, "Promemoria dei task", "Task reminders")
                 enableVibration(true)
             })
         }
-        if (nm.getNotificationChannel(CH_ALARM) == null) {
+        if (nm.getNotificationChannel(CH_ALARM) == null || rename) {
             val sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: Settings.System.DEFAULT_ALARM_ALERT_URI
-            nm.createNotificationChannel(NotificationChannel(CH_ALARM, "Sveglie", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Sveglie e promemoria a sveglia: suonano anche in silenzioso"
+            nm.createNotificationChannel(NotificationChannel(CH_ALARM, Lang.t(ctx, "Sveglie", "Alarms"), NotificationManager.IMPORTANCE_HIGH).apply {
+                description = Lang.t(ctx, "Sveglie e promemoria a sveglia: suonano anche in silenzioso", "Alarms and alarm reminders: they ring even in silent mode")
                 setSound(sound, AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ALARM)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -224,8 +225,8 @@ object Reminders {
         // La fine di un pomodoro non è un task: niente Fatto / Posticipa.
         // Eventi e sveglie non si spuntano: solo Posticipa.
         if (item.id != "pomodoro") {
-            if (item.isTask) b.addAction(0, "Fatto", actionIntent(ctx, ACTION_DONE, item))
-            b.addAction(0, "Tra ${item.snooze} min", actionIntent(ctx, ACTION_SNOOZE, item))
+            if (item.isTask) b.addAction(0, Lang.t(ctx, "Fatto", "Done"), actionIntent(ctx, ACTION_DONE, item))
+            b.addAction(0, Lang.t(ctx, "Tra ${item.snooze} min", "In ${item.snooze} min"), actionIntent(ctx, ACTION_SNOOZE, item))
         }
         if (item.alarm) {
             val full = PendingIntent.getActivity(ctx, nid,
@@ -238,7 +239,7 @@ object Reminders {
                 .setOngoing(true)
                 .setAutoCancel(false)
                 .setTimeoutAfter(10 * 60 * 1000L)
-                .addAction(0, "Spegni", actionIntent(ctx, ACTION_DISMISS, item))
+                .addAction(0, Lang.t(ctx, "Spegni", "Turn off"), actionIntent(ctx, ACTION_DISMISS, item))
         } else {
             b.setCategory(NotificationCompat.CATEGORY_REMINDER)
         }

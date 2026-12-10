@@ -57,16 +57,16 @@ object Updater {
                     p.edit().putLong("checkedAt", now).apply()
                     val rel = latest()
                     if (rel == null || newer(rel.version, BuildConfig.VERSION_NAME) <= 0) {
-                        if (force) toast(activity, "Raptor è aggiornato")
+                        if (force) toast(activity, Lang.t(ctx, "Raptor è aggiornato", "Raptor is up to date"))
                         return@Thread
                     }
-                    toast(activity, "Scarico Raptor ${rel.version}…")
+                    toast(activity, Lang.t(ctx, "Scarico Raptor ${rel.version}…", "Downloading Raptor ${rel.version}…"))
                     apk = download(ctx, rel)
                 }
                 install(ctx, apk)
             } catch (e: Exception) {
                 Log.w("Raptor", "aggiornamento", e)
-                if (force) toast(activity, "Aggiornamento non riuscito: ${e.message}")
+                if (force) toast(activity, Lang.t(ctx, "Aggiornamento non riuscito: ${e.message}", "Update failed: ${e.message}"))
             } finally {
                 running = false
             }

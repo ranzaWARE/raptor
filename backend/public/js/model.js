@@ -2,10 +2,10 @@
 // Le date sono stringhe locali YYYY-MM-DD e HH:MM: il promemoria si calcola
 // nel fuso del dispositivo (sul server: TZ del container).
 (function (root, factory) {
-  const m = factory();
+  const m = factory(root);
   if (typeof module === 'object' && module.exports) module.exports = m;
   else root.RaptorModel = m;
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (root) {
   const DEFAULT_TIME = '09:00'; // promemoria di un task senza orario
 
   const pad = (n) => String(n).padStart(2, '0');
@@ -177,8 +177,10 @@
     if (d <= now) d.setDate(d.getDate() + 1);
     return ymd(d);
   }
-  const DOW_SHORT = ['', 'L', 'M', 'M', 'G', 'V', 'S', 'D'];
-  const DOW_NAME = ['', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'];
+  // Iniziali e nomi brevi dei giorni (1 = lunedì) nella lingua dell'interfaccia.
+  const EN = !!(root && root.RaptorI18n && root.RaptorI18n.lang === 'en');
+  const DOW_SHORT = EN ? ['', 'M', 'T', 'W', 'T', 'F', 'S', 'S'] : ['', 'L', 'M', 'M', 'G', 'V', 'S', 'D'];
+  const DOW_NAME = EN ? ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] : ['', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'];
   function daysLabel(days) {
     const s = [...new Set(String(days || ''))].filter((c) => c >= '1' && c <= '7').sort().join('');
     if (!s) return 'Una volta';

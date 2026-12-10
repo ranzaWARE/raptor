@@ -4,10 +4,12 @@
 // Lavoro, notifica 30 minuti prima. Il testo tra virgolette resta com'è.
 // Condiviso da browser, app Android e test (Node).
 (function (root, factory) {
-  const m = factory();
+  const m = factory(root);
   if (typeof module === 'object' && module.exports) module.exports = m;
   else root.RaptorParse = m;
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (root) {
+  // Lingua delle frasi: opts.lang, altrimenti quella dell'interfaccia (i18n.js), altrimenti italiano.
+  const langOf = (opts) => (opts && opts.lang) || (root && root.RaptorI18n && root.RaptorI18n.lang) || 'it';
   const pad = (n) => String(n).padStart(2, '0');
   const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const hm = (h, m) => `${pad(h)}:${pad(m)}`;
@@ -175,6 +177,152 @@
     { kind: 'time', re: rx('(?:(?:a|verso|per)\\s+)?(mezzogiorno|mezzanotte)'), get: (m) => (fold(m[1]) === 'mezzogiorno' ? { h: 12, min: 0 } : { h: 23, min: 59 }) },
   ];
 
+  // ── Inglese ──────────────────────────────────────────────
+  // Stesse regole, stesse uscite (i valori interni restano quelli italiani:
+  // parti del giorno «mattina/pomeriggio/sera/notte», unità «mese/anno»).
+  const EN_DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  const EN_DAYS_AB = '(?:sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)\\.?';
+  const EN_DAY = `(${EN_DAYS.join('|')}|${EN_DAYS_AB})`;
+  const enDayIndex = (w) => ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].findIndex((p) => fold(w).startsWith(p));
+  const EN_MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+  const EN_MONTH = `(${EN_MONTHS.join('|')}|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\\.?`;
+  const enMonthIndex = (w) => EN_MONTHS.findIndex((m) => m.startsWith(fold(w).replace('.', '').slice(0, 3)));
+  const EN_ORD = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
+  const EN_NUMBERS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, thirty: 30, forty: 40, 'forty-five': 45, ninety: 90 };
+  const EN_NUM = `(\\d{1,3}|${Object.keys(EN_NUMBERS).filter((k) => k.length > 2).sort((a, b) => b.length - a.length).join('|')})`;
+  const EN_HOUR_WORDS = Object.keys(EN_NUMBERS).filter((k) => EN_NUMBERS[k] <= 12 && k.length > 2).sort((a, b) => b.length - a.length).join('|');
+  const enNum = (s) => (/^\d+$/.test(s) ? Number(s) : EN_NUMBERS[fold(s)]);
+  const EN_UNIT = '(minutes|minute|mins|min|m|hours|hour|hrs|hr|h|days|day|d|weeks|week|wks|wk|months|month|years|year)';
+  const enUnitMinutes = (u) => {
+    const f = fold(u);
+    if (/^m(in|ins|inutes?)?$/.test(f)) return 1;
+    if (/^(hours?|hrs?|h)$/.test(f)) return 60;
+    if (/^(days?|d)$/.test(f)) return 1440;
+    if (/^(weeks?|wks?)$/.test(f)) return 10080;
+    if (/^months?$/.test(f)) return 'mese';
+    return 'anno';
+  };
+  // «an hour», «half an hour», «2 hours», «three days»
+  const EN_HOW_LONG = `(?:(half\\s+an|an|a)\\s+(hour)|${EN_NUM}\\s*${EN_UNIT}|(a|an|one)\\s+${EN_UNIT})`;
+  const enHowLong = (m, i) => {
+    if (m[i]) return { n: /^half/i.test(m[i]) ? 30 : 60, unit: 1 };
+    if (m[i + 2]) return { n: enNum(m[i + 2]), unit: enUnitMinutes(m[i + 3]) };
+    return { n: 1, unit: enUnitMinutes(m[i + 5]) };
+  };
+  const EN_PARTS = 'morning|afternoon|evening|night|tonight';
+  const EN_PARTE = '(\\s+(?:(?:in|at|this|the)\\s+){0,2}(?:morning|afternoon|evening|night))';
+  const enPartOf = (s) => { if (!s) return null; const f = fold(s).trim().split(/\s+/).pop(); return { morning: 'mattina', afternoon: 'pomeriggio', evening: 'sera', night: 'notte', tonight: 'sera' }[f] || null; };
+  const EN_CONN = '(?:(?:by|on|for|until|till|due|from|the)\\s+){0,2}';
+  const EN_OFFSET = `(?:${EN_NUM}\\s*(minutes|minute|mins|min|m|hours|hour|hrs|hr|h|days|day)|(half\\s+an|an|one)\\s+hour|(the|a|one)\\s+day)\\s+(?:before|earlier|ahead)`;
+  const enOffsetMin = (m, i) => {
+    if (m[i]) return enNum(m[i]) * enUnitMinutes(m[i + 1]);
+    if (m[i + 2]) return /^half/i.test(m[i + 2]) ? 30 : 60;
+    return 1440;
+  };
+  const EN_TITLE_HEAD = /^(?:[,;:\-–]\s*|(?:and|to|that)\s+)+/i;
+  const EN_TITLE_TAIL = /(?:\s*[,;:\-–]|\s+(?:and|to|at|on|by|in|for|the|with|from|of|until))+$/i;
+
+  const RULES_EN = [
+    // ── Ripetizioni ──
+    { kind: 'repeat', re: rx(`every\\s+(other|${EN_NUM})\\s+(days?|weeks?|months?|years?)`), get: (m) => {
+      const n = /^other$/i.test(m[1]) ? 2 : enNum(m[1]);
+      const unit = { d: 'day', w: 'week', m: 'month', y: 'year' }[fold(m[3])[0]];
+      if (!n || n > 999) return null;
+      return { repeat: n === 1 ? { day: 'daily', week: 'weekly', month: 'monthly', year: 'yearly' }[unit] : `every:${n}:${unit}` };
+    } },
+    { kind: 'repeat', re: rx(`(?:every\\s+(?:weekday|work\\s*day|business\\s+day)|(?:on\\s+)?weekdays|(?:from\\s+)?(?:monday|mon\\.?)\\s+(?:to|through|-)\\s+(?:friday|fri\\.?)|mon\\s*-\\s*fri)`), get: () => ({ repeat: 'weekdays' }) },
+    { kind: 'repeat', re: rx(`(?:every|each)\\s+${EN_DAY}${EN_PARTE}?|(?:on\\s+)(${EN_DAYS.map((d) => d + 's').join('|')})${EN_PARTE}?`), get: (m) => ({ repeat: 'weekly', weekday: enDayIndex(m[1] || m[3]), allowToday: true, part: enPartOf(m[2] || m[4]), partLen: (m[2] || m[4])?.length }) },
+    { kind: 'repeat', re: rx('every\\s+day|everyday|daily|each\\s+day|every\\s+(?:morning|evening|night)'), get: (m) => ({ repeat: 'daily', part: /morning/i.test(m[0]) ? 'mattina' : /evening|night/i.test(m[0]) ? 'sera' : null }) },
+    { kind: 'repeat', re: rx('every\\s+week|weekly|each\\s+week'), get: () => ({ repeat: 'weekly' }) },
+    { kind: 'repeat', re: rx('every\\s+month|monthly|each\\s+month'), get: () => ({ repeat: 'monthly' }) },
+    { kind: 'repeat', re: rx('every\\s+year|yearly|annually|each\\s+year'), get: () => ({ repeat: 'yearly' }) },
+
+    // ── Promemoria ──
+    { kind: 'remind', re: rx(`(?:remind|notify|alert|ping)\\s+me(?:\\s+(?:to|that|about))?(?:\\s+${EN_OFFSET})?`), get: (m) => ({ remind: 'notify', offset: m[1] || m[3] || m[4] ? enOffsetMin(m, 1) : null }) },
+    { kind: 'remind', re: rx(`wake\\s+me(?:\\s+up)?(?:\\s+${EN_OFFSET})?`), get: (m) => ({ remind: 'alarm', offset: m[1] || m[3] || m[4] ? enOffsetMin(m, 1) : null }) },
+    { kind: 'remind', re: rx(`(?:(?:with|set)\\s+(?:an\\s+|the\\s+)?)?(alarm)\\s+${EN_OFFSET}|(?:with|set)\\s+(?:an\\s+|the\\s+)?alarm`), get: (m) => ({ remind: 'alarm', offset: m[1] ? enOffsetMin(m, 2) : null }) },
+    { kind: 'remind', re: rx(`(?:(?:with|send(?:\\s+me)?)\\s+(?:a\\s+|the\\s+)?)?(notification|reminder|alert)\\s+${EN_OFFSET}|(?:with|send(?:\\s+me)?)\\s+(?:a\\s+|the\\s+)?(?:notification|reminder|alert)`), get: (m) => ({ remind: 'notify', offset: m[1] ? enOffsetMin(m, 2) : null }) },
+    { kind: 'remind', re: new RegExp(`(?<![^\\s])(!!?)(?:\\s*${EN_OFFSET})?(?![^\\s])`, 'giu'), get: (m) => ({ remind: m[1] === '!!' ? 'alarm' : 'notify', offset: m[2] || m[4] || m[5] ? enOffsetMin(m, 2) : null }) },
+    { kind: 'offset', re: rx(EN_OFFSET), get: (m) => ({ offset: enOffsetMin(m, 1) }) },
+
+    // ── Luogo: «when I get home», «when I leave the office» ──
+    { kind: 'place', re: rx(`(?:remind\\s+me\\s+)?when\\s+i\\s+(get|arrive|am|come|go|return|reach|leave|exit)(?:\\s+(?:back|in))?\\s+(?:(?:to|at|in|from|the|my)\\s+){0,2}([\\p{L}\\p{N}]+)`), get: (m) => ({ on: /^(leave|exit)$/i.test(m[1]) ? 'leave' : 'arrive', name: m[2] }) },
+
+    // ── Priorità ──
+    { kind: 'priority', re: new RegExp('(?<![^\\s])(?:!([123])|[pP]([123]))(?![^\\s])', 'gu'), get: (m) => ({ priority: Number(m[1] || m[2]) }) },
+    { kind: 'priority', re: rx('(?:with\\s+)?(high|medium|low)\\s+priority|priority\\s+(high|medium|low)|urgent'), get: (m) => ({ priority: m[1] || m[2] ? { high: 1, medium: 2, low: 3 }[fold(m[1] || m[2])] : 1 }) },
+
+    // ── Assegnato, etichette, progetto: come in italiano ──
+    { kind: 'assign', re: /(?<![\p{L}\p{N}_.@-])@([\p{L}\p{N}_\-.]*[\p{L}\p{N}])/gu, get: (m) => ({ who: m[1] }) },
+    { kind: 'label', re: /(?<![\p{L}\p{N}_*])\*([\p{L}\p{N}][\p{L}\p{N}_\-]{0,39})(?![\p{L}\p{N}_\-*])/gu, get: (m) => ({ label: m[1] }) },
+    { kind: 'project', re: /(?<![\p{L}\p{N}])#([\p{L}\p{N}_\-.]*[\p{L}\p{N}](?:#[\p{L}\p{N}_\-.]*[\p{L}\p{N}])*)/gu, get: (m) => ({ project: m[1] }) },
+
+    // ── Date ──
+    { kind: 'date', re: rx(`${EN_CONN}(today|tonight|tomorrow|tmrw|tmr|the\\s+day\\s+after\\s+tomorrow)(?:${EN_PARTE}|\\s+(\\d{1,2})(?:[:.](\\d{2}))?\\s*(am|pm|a\\.m\\.|p\\.m\\.)?(?![\\d/.:\\-]|\\s*${EN_UNIT}(?![${W}])))?`), get: (m) => {
+      const w = fold(m[1]).replace(/\s+/g, ' ');
+      const days = /after/.test(w) ? 2 : /^tom|^tm/.test(w) ? 1 : 0;
+      const part = w === 'tonight' ? 'sera' : enPartOf(m[2]);
+      let hour = null;
+      if (m[3] !== undefined) { const h = ampm(Number(m[3]), m[5]); if (h !== null && (!m[4] || Number(m[4]) < 60)) hour = { h, min: Number(m[4] || 0) }; }
+      return { days, part, partLen: w === 'tonight' ? undefined : m[2]?.length, hour };
+    } },
+    { kind: 'date', re: rx(`${EN_CONN}(?:(next|this|coming)\\s+)?${EN_DAY}(?:\\s+(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?(?![:.]\\d)(?:\\s+(?:of\\s+)?${EN_MONTH}(?:\\s+(\\d{4}))?)?)?${EN_PARTE}?`), get: (m) => {
+      if (m[3]) return { day: Number(m[3]), month: m[4] ? enMonthIndex(m[4]) : null, year: m[5] ? Number(m[5]) : null, part: enPartOf(m[6]), partLen: m[6]?.length, wd: enDayIndex(m[2]), cut: m.index + m[0].search(/\d/) };
+      return { weekday: enDayIndex(m[2]), allowToday: /^this/i.test(m[1] || ''), nextWeek: /^next/i.test(m[1] || ''), part: enPartOf(m[6]), partLen: m[6]?.length, abbr: !m[1] && !m[6] && m[2].length <= 5 };
+    } },
+    // «5 December», «5th of Dec 2027»
+    { kind: 'date', re: rx(`${EN_CONN}(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${EN_MONTH}(?:,?\\s+(\\d{4}))?${EN_PARTE}?`), get: (m) => ({ day: Number(m[1]), month: enMonthIndex(m[2]), year: m[3] ? Number(m[3]) : null, part: enPartOf(m[4]), partLen: m[4]?.length }) },
+    // «December 5», «Dec 5th, 2027»
+    { kind: 'date', re: rx(`${EN_CONN}${EN_MONTH}\\s+(\\d{1,2})(?:st|nd|rd|th)?(?![:.]\\d|\\s*(?:am|pm)(?![${W}]))(?:,?\\s+(\\d{4}))?${EN_PARTE}?`), get: (m) => ({ day: Number(m[2]), month: enMonthIndex(m[1]), year: m[3] ? Number(m[3]) : null, part: enPartOf(m[4]), partLen: m[4]?.length }) },
+    // «the first of December», «the third of next month»
+    { kind: 'date', re: rx(`(?<!every\\s+)${EN_CONN}(${EN_ORD.join('|')})\\s+(?:of\\s+)?(?:(${EN_MONTHS.join('|')})(?:\\s+(\\d{4}))?|(?:the\\s+)?(?:(next)\\s+month|month(\\s+after)?))${EN_PARTE}?`), get: (m) => ({ day: EN_ORD.indexOf(fold(m[1])) + 1, month: m[2] ? enMonthIndex(m[2]) : null, year: m[3] ? Number(m[3]) : null, nextMonth: !!m[4], part: enPartOf(m[6]), partLen: m[6]?.length }) },
+    { kind: 'date', re: rx(`${EN_CONN}(?<![.\\-])(\\d{4})-(\\d{1,2})-(\\d{1,2})(?![-\\d])`), get: (m) => ({ day: Number(m[3]), month: Number(m[2]) - 1, year: Number(m[1]) }) },
+    { kind: 'date', re: rx(`${EN_CONN}(\\d{1,2})[/-](\\d{1,2})(?:[/-](\\d{2,4}))?|${EN_CONN}(\\d{1,2})\\.(\\d{1,2})\\.(\\d{2,4})`), get: (m, o) => {
+      const y = m[3] || m[6];
+      let a = Number(m[1] || m[4]), b = Number(m[2] || m[5]);
+      // Mese/giorno all'americana se lo chiede la lingua (en-US) o se l'altro ordine è impossibile («12/20»).
+      const mdy = o.mdy ?? !!(root && root.RaptorI18n && /^en-US$/i.test(root.RaptorI18n.locale()));
+      if (mdy || (b > 12 && a <= 12)) [a, b] = [b, a];
+      return { day: a, month: b - 1, year: y ? (y.length === 2 ? 2000 + Number(y) : Number(y)) : null };
+    } },
+    { kind: 'date', re: rx(`(?:by\\s+|on\\s+)?the\\s+(\\d{1,2})(?:st|nd|rd|th)(?!\\s*(?:[:.]\\d|${EN_UNIT}(?![${W}])))`), get: (m) => ({ day: Number(m[1]), month: null, year: null }) },
+    { kind: 'date', re: rx(`(?:in|within)\\s+${EN_HOW_LONG}`), get: (m) => ({ rel: enHowLong(m, 1) }) },
+    { kind: 'date', re: rx('(?:(?:by|for)\\s+)?next\\s+(week|month|year)'), get: (m) => ({ next: { week: 'settimana', month: 'mese', year: 'anno' }[fold(m[1])] }) },
+    { kind: 'date', re: rx('(?:(?:this|on\\s+the|by\\s+the|at\\s+the|over\\s+the|on|for\\s+the)\\s+)?(?:weekend|week-end)'), get: () => ({ weekend: true }) },
+    { kind: 'date', re: rx('(?:(?:by|at|for)\\s+)?(?:the\\s+)?end\\s+of\\s+(?:the\\s+)?month'), get: () => ({ endOfMonth: true }) },
+    { kind: 'date', re: rx(`(?:(?:on|by|for)\\s+)?(christmas\\s+eve|christmas(?:\\s+day)?|boxing\\s+day|new\\s+year${AP}?s\\s+eve|new\\s+year${AP}?s(?:\\s+day)?|valentine${AP}?s(?:\\s+day)?|halloween)`), get: (m) => {
+      const f = fold(m[1]).replace(/['’]/g, '').replace(/\s+/g, ' ').replace(/ day$/, '');
+      const [day, month] = { 'christmas eve': [24, 11], christmas: [25, 11], boxing: [26, 11], 'new years eve': [31, 11], 'new years': [1, 0], valentines: [14, 1], halloween: [31, 9] }[f];
+      return { day, month, year: null };
+    } },
+
+    // ── Ore ──
+    // «at 7», «at 7pm», «at 7:30 am», «7pm», «from 10 to 12» (conta l'inizio), «at seven»
+    { kind: 'time', re: (() => {
+      const H = `(?:\\d{1,2}|${EN_HOUR_WORDS})`;
+      const AMPM = '\\s*(?<ap>am|pm|a\\.m\\.|p\\.m\\.)';
+      return rx(`(?:(?<intro>at|@|from|by|around)\\s*(?<h>${H})(?:\\s*[:.]\\s*(?<m>\\d{2}))?(?:${AMPM})?(?:\\s*o${AP}?clock)?(?!\\s*${EN_UNIT}(?![${W}]))(?:\\s+(?:to|until|till|-)\\s+${H}(?:\\s*[:.]\\s*\\d{2})?(?:\\s*(?:am|pm))?)?|(?<h3>\\d{1,2})(?:[:.](?<m3>\\d{2}))?${AMPM.replace('ap', 'ap3')})`);
+    })(), get: (m) => {
+      const g = m.groups;
+      const hs = g.h || g.h3;
+      if (!/^\d+$/.test(hs) && /^(by|around)$/i.test(g.intro || '')) return null;
+      const h = ampm(enNum(hs), g.ap || g.ap3);
+      if (h === null) return null;
+      return { h, min: Number(g.m || g.m3 || 0) };
+    } },
+    { kind: 'part', re: rx(`(?:in\\s+the|this|at)\\s+(${EN_PARTS})|tonight`), get: (m) => ({ part: m[1] ? enPartOf(m[1]) : 'sera' }) },
+    { kind: 'time', re: rx('(\\d{1,2}):(\\d{2})'), get: (m) => ({ h: Number(m[1]), min: Number(m[2]) }) },
+    { kind: 'time', re: rx('(?:(?:at|around|by)\\s+)?(noon|midday|midnight)'), get: (m) => (/^mid(day)?$|noon/i.test(m[1]) && !/night/i.test(m[1]) ? { h: 12, min: 0 } : { h: 23, min: 59 }) },
+  ];
+  // 12 ore: «7pm» = 19, «12am» = 0. Senza am/pm l'ora resta com'è (24 ore).
+  function ampm(h, ap) {
+    if (h === undefined || h === null || Number.isNaN(h)) return null;
+    if (!ap) return h;
+    if (h < 1 || h > 12) return null;
+    const pm = /^p/i.test(ap);
+    return h === 12 ? (pm ? 12 : 0) : pm ? h + 12 : h;
+  }
+
   // Parti tra virgolette: non si toccano.
   function quoted(text) {
     const out = [];
@@ -221,9 +369,24 @@
       (key.length >= 3 ? projects.find((p) => norm(p).startsWith(key)) : null) || null;
   }
 
-  const OFFSET_LABEL = (min) => (min === 0 ? "all'ora" : min % 1440 === 0 ? `${min / 1440 === 1 ? '1 giorno' : min / 1440 + ' giorni'} prima` : min % 60 === 0 ? `${min / 60 === 1 ? '1 ora' : min / 60 + ' ore'} prima` : `${min} min prima`);
+  const OFFSET_LABEL = (min, lang = langOf()) => (lang === 'en'
+    ? (min === 0 ? 'at the time' : min % 1440 === 0 ? `${min / 1440 === 1 ? '1 day' : min / 1440 + ' days'} before` : min % 60 === 0 ? `${min / 60 === 1 ? '1 hour' : min / 60 + ' hours'} before` : `${min} min before`)
+    : (min === 0 ? "all'ora" : min % 1440 === 0 ? `${min / 1440 === 1 ? '1 giorno' : min / 1440 + ' giorni'} prima` : min % 60 === 0 ? `${min / 60 === 1 ? '1 ora' : min / 60 + ' ore'} prima` : `${min} min prima`));
   const GG = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
   const MM = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
+  const GG_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const MM_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  // Etichette dei pezzi riconosciuti, nelle due lingue.
+  const LBL = {
+    it: { today: 'Oggi', tomorrow: 'Domani', rep: { daily: 'Ogni giorno', weekdays: 'Giorni feriali', weekly: 'Ogni settimana', monthly: 'Ogni mese', yearly: 'Ogni anno' },
+      every: (n, u) => `Ogni ${n} ${{ day: 'giorni', week: 'settimane', month: 'mesi', year: 'anni' }[u]}`, prio: ['', 'Priorità alta', 'Priorità media', 'Priorità bassa'],
+      leave: 'Uscendo da ', arrive: 'Arrivando a ', unset: ' (da impostare)', alarm: 'Sveglia', notify: 'Notifica', assigned: 'Assegnato a ', me: 'me', label: 'Etichetta ',
+      newProjects: (a, w) => `Nuovi progetti «${a}»${w ? ` in «${w}»` : ''}`, newProject: (a, w) => `Nuovo progetto «${a}»${w ? ` in «${w}»` : ''}`, reminder: 'Promemoria' },
+    en: { today: 'Today', tomorrow: 'Tomorrow', rep: { daily: 'Every day', weekdays: 'Weekdays', weekly: 'Every week', monthly: 'Every month', yearly: 'Every year' },
+      every: (n, u) => `Every ${n} ${u}s`, prio: ['', 'High priority', 'Medium priority', 'Low priority'],
+      leave: 'Leaving ', arrive: 'Arriving at ', unset: ' (to be set)', alarm: 'Alarm', notify: 'Notification', assigned: 'Assigned to ', me: 'me', label: 'Label ',
+      newProjects: (a, w) => `New projects “${a}”${w ? ` in “${w}”` : ''}`, newProject: (a, w) => `New project “${a}”${w ? ` in “${w}”` : ''}`, reminder: 'Reminder' },
+  };
 
   /**
    * text: quello che ha scritto la persona.
@@ -233,6 +396,9 @@
    */
   function parse(text, opts = {}) {
     const now = opts.now ? new Date(opts.now) : new Date();
+    const L = langOf(opts) === 'en' ? 'en' : 'it';
+    const TX = LBL[L];
+    const rules = L === 'en' ? RULES_EN : RULES;
     const projects = opts.projects || [];
     const people = opts.people || [];
     const assigned = [];
@@ -265,7 +431,7 @@
 
     // Tutte le corrispondenze; poi vince la più lunga che parte prima.
     let found = [];
-    RULES.forEach((r, order) => {
+    rules.forEach((r, order) => {
       r.re.lastIndex = 0;
       let m;
       while ((m = r.re.exec(text))) {
@@ -275,7 +441,7 @@
         const start = m.index + lead;
         const end = m.index + m[0].trimEnd().length;
         if (inShield(start, end)) continue;
-        const v = r.get(m);
+        const v = r.get(m, opts);
         if (v) found.push({ kind: r.kind, start, end, v, order });
       }
     });
@@ -406,22 +572,22 @@
     // Pezzi riconosciuti, per mostrarli e per poterli tenere come testo.
     const relDay = (d) => {
       const diff = Math.round((at(d, 0) - today) / 86400000);
-      return diff === 0 ? 'Oggi' : diff === 1 ? 'Domani' : `${GG[d.getDay()]} ${d.getDate()} ${MM[d.getMonth()]}${d.getFullYear() !== now.getFullYear() ? ' ' + d.getFullYear() : ''}`;
+      const [gg, mm] = L === 'en' ? [GG_EN, MM_EN] : [GG, MM];
+      return diff === 0 ? TX.today : diff === 1 ? TX.tomorrow : `${gg[d.getDay()]} ${d.getDate()} ${mm[d.getMonth()]}${d.getFullYear() !== now.getFullYear() ? ' ' + d.getFullYear() : ''}`;
     };
     const label = {
       date: () => relDay(date) + ((first.date.v.rel || (first.date.v.hour && !first.time)) && out.due_time ? ' ' + out.due_time : ''),
       time: () => (first.date ? '' : relDay(date) + ' ') + out.due_time,
-      repeat: () => ({ daily: 'Ogni giorno', weekdays: 'Giorni feriali', weekly: 'Ogni settimana', monthly: 'Ogni mese', yearly: 'Ogni anno' })[out.repeat] ||
-        out.repeat.replace(/^every:(\d+):(\w+)$/, (x, n, u) => `Ogni ${n} ${{ day: 'giorni', week: 'settimane', month: 'mesi', year: 'anni' }[u]}`),
-      priority: () => 'Priorità ' + ['', 'alta', 'media', 'bassa'][out.priority],
-      place: () => (out.place.on === 'leave' ? 'Uscendo da ' : 'Arrivando a ') + out.place.name + (out.place.lat == null ? ' (da impostare)' : ''),
-      remind: () => (out.remind === 'alarm' ? 'Sveglia' : 'Notifica') + ' ' + OFFSET_LABEL(out.remind_offset),
+      repeat: () => TX.rep[out.repeat] || out.repeat.replace(/^every:(\d+):(\w+)$/, (x, n, u) => TX.every(n, u)),
+      priority: () => TX.prio[out.priority],
+      place: () => (out.place.on === 'leave' ? TX.leave : TX.arrive) + out.place.name + (out.place.lat == null ? TX.unset : ''),
+      remind: () => (out.remind === 'alarm' ? TX.alarm : TX.notify) + ' ' + OFFSET_LABEL(out.remind_offset, L),
       part: () => label.time(),
-      offset: () => (first.remind ? OFFSET_LABEL(out.remind_offset) : 'Notifica ' + OFFSET_LABEL(out.remind_offset)),
+      offset: () => (first.remind ? OFFSET_LABEL(out.remind_offset, L) : TX.notify + ' ' + OFFSET_LABEL(out.remind_offset, L)),
       project: () => {
         if (out.project_id) { const chain = []; let p = projects.find((x) => x.id === out.project_id); while (p && chain.length < 6) { chain.unshift(p.name); p = projects.find((x) => x.id === p.parent_id); } return chain.join(' › '); }
-        const where = out.project_parent_name ? ` in «${out.project_parent_name}»` : '';
-        return out.project_missing.length > 1 ? `Nuovi progetti «${out.project_missing.join(' › ')}»${where}` : `Nuovo progetto «${out.project_missing[0]}»${where}`;
+        const where = out.project_parent_name || '';
+        return out.project_missing.length > 1 ? TX.newProjects(out.project_missing.join(' › '), where) : TX.newProject(out.project_missing[0], where);
       },
     };
     // Già passata: la chip si colora come i task scaduti.
@@ -434,8 +600,8 @@
       if (past && (k === 'date' || k === 'time' || k === 'part')) tok.past = true;
       out.tokens.push(tok);
     }
-    for (const a of assigned) out.tokens.push({ kind: 'assign', start: a.f.start, end: a.f.end, text: text.slice(a.f.start, a.f.end), label: 'Assegnato a ' + (a.p.id === opts.me ? 'me' : a.p.name), id: a.p.id });
-    for (const l of labels) out.tokens.push({ kind: 'label', start: l.f.start, end: l.f.end, text: text.slice(l.f.start, l.f.end), label: 'Etichetta ' + l.name });
+    for (const a of assigned) out.tokens.push({ kind: 'assign', start: a.f.start, end: a.f.end, text: text.slice(a.f.start, a.f.end), label: TX.assigned + (a.p.id === opts.me ? TX.me : a.p.name), id: a.p.id });
+    for (const l of labels) out.tokens.push({ kind: 'label', start: l.f.start, end: l.f.end, text: text.slice(l.f.start, l.f.end), label: TX.label + l.name });
     out.tokens.sort((a, b) => a.start - b.start);
 
     // Titolo: il testo senza i pezzi riconosciuti, ripulito.
@@ -446,14 +612,15 @@
     t = t.replace(/\s+/g, ' ').trim();
     if (out.tokens.length) {
       t = t.replace(/\s+([,.;:!?])/g, '$1').replace(/([,;:])(?=[,;:])/g, '');
-      t = t.replace(TITLE_HEAD, '').replace(/(?:\s*[,;:\-–]|\s+(?:e|ed|di|da|a|il|la|per|entro|alle|con|che))+$/i, '').trim();
+      t = L === 'en' ? t.replace(EN_TITLE_HEAD, '').replace(EN_TITLE_TAIL, '').trim()
+        : t.replace(TITLE_HEAD, '').replace(/(?:\s*[,;:\-–]|\s+(?:e|ed|di|da|a|il|la|per|entro|alle|con|che))+$/i, '').trim();
       if (t) t = t.charAt(0).toUpperCase() + t.slice(1);
     }
     // Solo istruzioni: sveglie e promemoria hanno un titolo, il resto resta vuoto (non si crea).
-    if (!t) t = out.remind === 'alarm' ? 'Sveglia' : out.remind === 'notify' ? 'Promemoria' : '';
+    if (!t) t = out.remind === 'alarm' ? TX.alarm : out.remind === 'notify' ? TX.reminder : '';
     out.title = t;
     return out;
   }
 
-  return { parse, findPerson, OFFSET_LABEL, PARTE_ORA };
+  return { parse, findPerson, OFFSET_LABEL, PARTE_ORA, langOf };
 });

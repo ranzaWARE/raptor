@@ -8,6 +8,8 @@
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="css/tokens.css">
 <link rel="stylesheet" href="css/app.css">
+<script src="js/i18n.js"></script>
+<script src="js/i18n-en.js"></script>
 <script>
   document.documentElement.dataset.theme = (function () {
     var t = localStorage.getItem('raptor.theme') || 'auto';
@@ -27,12 +29,23 @@
     <label class="field"><span>Password</span><input class="inp" name="password" type="password" autocomplete="current-password" required></label>
     <p class="err" id="err" role="alert"></p>
     <button class="btn primary" type="submit" id="go">Accedi</button>
-    <a href="guida.html" target="_blank" rel="noopener" style="text-align:center;font-size:14px;color:var(--text-muted)">Guida</a>
+    <a href="guida.html" id="guideLink" target="_blank" rel="noopener" style="text-align:center;font-size:14px;color:var(--text-muted)">Guida</a>
+    <a href="#" id="langLink" translate="no" style="text-align:center;font-size:13px;color:var(--text-muted)"></a>
   </form>
 </div>
 <script>
 (function () {
   const f = document.getElementById('f');
+  // Lingua prima di entrare (dopo, la sceglie il profilo): il link passa all'altra.
+  const I = window.RaptorI18n;
+  if (I && I.lang === 'en') document.getElementById('guideLink').href = 'guida-en.html';
+  const ll = document.getElementById('langLink');
+  if (I) {
+    const other = I.lang === 'en' ? 'it' : 'en';
+    ll.textContent = I.NAMES[other];
+    ll.lang = other;
+    ll.addEventListener('click', (e) => { e.preventDefault(); I.setLang(other); localStorage.setItem('raptor.langPicked', '1'); location.reload(); });
+  } else ll.hidden = true;
   const err = document.getElementById('err');
   const q = new URLSearchParams(location.search);
   if (q.get('error') === 'sso') err.textContent = 'Accesso SSO non riuscito. Riprova o contatta l\'amministratore.';
