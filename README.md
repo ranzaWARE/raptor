@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/raptor-dark.gif">
+    <img src="docs/img/raptor-light.gif" width="295" alt="Raptor, il velociraptor in pixel art, corre, frena e ruggisce">
+  </picture>
+</p>
+
 <h1 align="center">Raptor</h1>
 
 <p align="center"><b>I tuoi task sul tuo server.<br>Oggi, Prossimi e Progetti: cosa fare adesso, cosa arriva, a che punto sei. Promemoria con notifica o sveglia.</b></p>
