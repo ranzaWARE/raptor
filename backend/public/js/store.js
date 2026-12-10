@@ -74,7 +74,8 @@
         credentials: s.token ? 'omit' : 'same-origin', signal: ctrl.signal,
       });
     } catch (e) {
-      throw e.name === 'AbortError' ? new Error('Il server non risponde') : e;
+      // network: il server non è stato raggiunto (diverso da un suo rifiuto).
+      throw Object.assign(e.name === 'AbortError' ? new Error('Il server non risponde') : e, { network: true });
     } finally { clearTimeout(timer); }
     const json = await res.json().catch(() => ({}));
     if (res.status === 401 && !isApp && !path.startsWith('/api/login')) { location.href = '/login.html'; throw new Error('Sessione scaduta'); }

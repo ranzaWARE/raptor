@@ -985,7 +985,7 @@
   function syncHtml() {
     if (!S.hasServer()) return '';
     const st = S.status();
-    if (!S.isApp) return !navigator.onLine || st.error ? `<p class="syncState off">Offline: le modifiche restano qui e si sincronizzano appena torna la rete.</p>` : '';
+    if (!S.isApp) return !navigator.onLine || st.error || !ui.user ? `<p class="syncState off">Offline: le modifiche restano qui e si sincronizzano appena torna la rete.</p>` : '';
     if (st.error) return `<p class="syncState err">Non sincronizzato: ${esc(st.error)}</p>`;
     return st.lastSync ? `<p class="syncState">Sincronizzato alle ${new Date(st.lastSync).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</p>` : '';
   }
@@ -4439,12 +4439,36 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // ── Avvio ───────────────────────────────────────────────────
   window.addEventListener('raptor-storage-full', () => toast('Spazio del browser pieno: le modifiche si salvano sul server ma non qui'));
   async function boot() {
+    let startSync = () => S.start();
     if (!S.isApp) {
-      try {
+      const whoami = async () => {
         const { user } = await S.api('/api/me');
         ui.user = user;
         if (localStorage.getItem('raptor.owner') !== String(user.id)) { S.resetLocal(); localStorage.setItem('raptor.owner', String(user.id)); }
-      } catch { return; }
+      };
+      try { await whoami(); } catch (e) {
+        // Server non raggiungibile ma su questo browser c'è già un accesso: si
+        // apre con i dati locali. La sincronizzazione parte solo quando il
+        // server conferma chi è l'utente.
+        if (!e.network || !localStorage.getItem('raptor.owner')) return;
+        startSync = () => {
+          let asking = false;
+          const retry = async () => {
+            if (asking) return;
+            asking = true;
+            try {
+              await whoami();
+              clearInterval(timer);
+              window.removeEventListener('online', retry);
+              S.start();
+              render();
+            } catch { /* ancora irraggiungibile */ }
+            asking = false;
+          };
+          const timer = setInterval(retry, 30000);
+          window.addEventListener('online', retry);
+        };
+      }
       if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(refreshPush).then(render).catch(() => {});
     }
     const em = new URLSearchParams(location.search).get('email');
@@ -4460,7 +4484,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     S.onChange(render);
     S.onChange(schedulePull);
     schedulePull();
-    S.start();
+    startSync();
     render();
     if (S.native?.takeCompose?.()) setTimeout(() => window.raptorCompose(), 50);
     else if (introOn()) playIntro();
