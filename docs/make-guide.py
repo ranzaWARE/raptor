@@ -1,0 +1,547 @@
+#!/usr/bin/env python3
+"""Genera backend/public/guida.html: la guida di Raptor in un file unico, con
+le schermate incorporate. L'app la serve su /guida.html (Impostazioni › Guida,
+barra comandi, pagina di accesso) e la copia nell'APK, quindi si apre anche
+senza rete. Le schermate stanno in docs/img (rigenerabili con
+docs/screenshots/make.sh).
+Uso: python3 docs/make-guide.py"""
+import base64, html, json, os
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+IMG = os.path.join(HERE, "img")
+PUB = os.path.join(ROOT, "backend", "public")
+OUT = os.path.join(PUB, "guida.html")
+VERSION = json.load(open(os.path.join(ROOT, "backend", "package.json")))["version"]
+
+E = html.escape
+
+
+def data_uri(path, mime):
+    with open(path, "rb") as f:
+        return f"data:{mime};base64," + base64.b64encode(f.read()).decode()
+
+
+RAP_L = data_uri(os.path.join(PUB, "img", "raptor", "raptor-aspetta-chiaro.gif"), "image/gif")
+RAP_D = data_uri(os.path.join(PUB, "img", "raptor", "raptor-aspetta-scuro.gif"), "image/gif")
+
+
+def fig(name, caption, width=None, alt=None):
+    w = f' style="max-width:{width}px"' if width else ""
+    src = data_uri(os.path.join(IMG, name + ".webp"), "image/webp")
+    return (f'<figure><img src="{src}" alt="{E(alt or caption)}"'
+            f' loading="lazy"{w}><figcaption>{caption}</figcaption></figure>')
+
+
+def mockup():
+    l = data_uri(os.path.join(IMG, "mockup-chiaro.webp"), "image/webp")
+    d = data_uri(os.path.join(IMG, "mockup-scuro.webp"), "image/webp")
+    return (f'<figure class="mock"><img class="only-light" src="{l}" alt="Raptor sul PC e sul telefono, scheda Oggi">'
+            f'<img class="only-dark" src="{d}" alt="Raptor sul PC e sul telefono, tema scuro">'
+            '<figcaption>Raptor sul PC e sul telefono: la stessa scheda Oggi.</figcaption></figure>')
+
+
+def kbd(*keys):
+    return " ".join(f"<kbd>{E(k)}</kbd>" for k in keys)
+
+
+def rows(items, code=False):
+    a = (lambda x: f"<code>{E(x)}</code>") if code else (lambda x: f"<strong>{E(x)}</strong>")
+    return "".join(f"<tr><td>{a(x)}</td><td>{y}</td></tr>" for x, y in items)
+
+
+SHORTCUTS = [
+    (("Ctrl", "K"), "Barra comandi: cerca, crea, sposta"), (("N",), "Nuovo task"), (("E",), "Nuovo evento"),
+    (("A",), "Sveglie"), (("/",), "Cerca"), (("1", "2", "3"), "Oggi, Prossimi, Progetti"),
+    (("T",), "Modifica come testo i task della vista (Scrivi in blocco)"), (("S",), "La tua settimana"),
+    (("P",), "Ferma o riprendi il pomodoro"), (("G",), "Vai a oggi nel calendario"),
+    (("Ctrl", "clic"), "Seleziona più task"), (("Ctrl", "Invio"), "Salva il task"),
+    (("Esc",), "Chiudi pannello o ricerca"), (("?",), "Elenco delle scorciatoie"),
+]
+shortcut_rows = "".join(f"<tr><td>{kbd(*k)}</td><td>{E(v)}</td></tr>" for k, v in SHORTCUTS)
+
+SYNTAX = [
+    ("domani, dopodomani, venerdì, 15/12, 3 gennaio, 2026-12-15", "Il giorno. Anche «settimana prossima», «tra 2 ore», «domani sera», «nel pomeriggio»."),
+    ("alle 9, alle 18:30, dalle 10 alle 12", "L'ora, sempre a 24 ore: per la sera si scrive «alle 21»."),
+    ("#casa", "Il progetto. Se non c'è, Raptor lo crea."),
+    ("#casa#bagno", "Il sottoprogetto «Bagno» dentro «Casa» (fino a 5 livelli). Li trova o li crea."),
+    ("@luca, @io", "Assegna il task a una persona del progetto (nome utente, nome o nome completo). <code>@io</code> sei tu. Un indirizzo email resta nel titolo."),
+    ("*urgente", "Un'etichetta. Se ne possono mettere più di una."),
+    ("!1 !2 !3, !, !!", "Priorità alta, media, bassa (anche «p1», «urgente», «priorità bassa»)."),
+    ("ogni lunedì, ogni 2 settimane, giorni feriali", "La ripetizione."),
+    ("avvisami, avvisami 30 min prima, sveglia", "Il promemoria: notifica o sveglia a schermo intero sul telefono."),
+    ("quando arrivo a casa", "Promemoria per luogo, sull'app Android."),
+    ("\"tra virgolette\"", "Il testo tra virgolette resta nel titolo così com'è."),
+]
+syntax_rows = "".join(f"<tr><td><code>{E(a)}</code></td><td>{b}</td></tr>" for a, b in SYNTAX)
+
+ROLES = [
+    ("Sola lettura", "Vede task ed eventi del progetto, commenta."),
+    ("Lettura e scrittura", "Aggiunge, modifica, completa e sposta i task; cambia le colonne del Kanban."),
+    ("Admin", "In più gestisce chi è nel progetto, rinomina il progetto, crea link senza account e webhook."),
+]
+
+ENV = [
+    ("SESSION_SECRET", "Obbligatorio. Segreto delle sessioni (lo genera <code>installa.sh</code>). Cambiarlo disconnette tutti."),
+    ("SERVER_IP, SERVER_NAME", "IP e nome DNS del server: entrano nel certificato self-signed."),
+    ("RAPTOR_HTTPS_PORT, RAPTOR_HTTP_PORT", "Porte sul server (8443 e 8080)."),
+    ("PUBLIC_URL", "Indirizzo completo con cui si apre Raptor, se diverso da https://host:porta (link nelle mail, calendari, webhook)."),
+    ("TZ", "Fuso orario dei promemoria inviati dal server (Europe/Rome)."),
+    ("ORG_NAME", "Nome mostrato nella pagina di accesso."),
+    ("TRUST_PROXY", "1 se davanti c'è un reverse proxy che fa HTTPS, altrimenti 0."),
+    ("AGGIORNAMENTI_AUTOMATICI", "true: ogni ora controlla le release e si aggiorna da solo. false: a mano."),
+    ("BACKUP_PATH, BACKUP_CRON, BACKUP_KEEP", "Dove, quando e quante copie tenere (./backups, alle 02:00, 30)."),
+    ("SMTP_*", "Mail in uscita: inviti, notifiche via email, riepilogo del mattino (<code>DIGEST_HOUR</code>)."),
+    ("MAIL_IMAP_*", "Casella da cui leggere i task via email."),
+    ("OIDC_*", "Accesso SSO con un provider OIDC esistente."),
+    ("MS_*, GOOGLE_*, CALDAV_*", "Calendari esterni in tutte e due le direzioni (facoltativi)."),
+    ("MAX_ATTACHMENT_MB", "Dimensione massima di un allegato (25)."),
+    ("WEBHOOK_ALLOW_PRIVATE", "true per chiamare webhook in LAN (es. n8n)."),
+]
+
+page = f"""<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guida Raptor</title>
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<style>
+:root {{
+  --bg: #f4f5f7; --paper: #ffffff; --ink: #111827; --muted: #5f6673; --line: #dde0e5;
+  --accent: #f5a000; --on-accent: #111827; --link: #a35f00; --soft: #fff5e0; --chip: #fdeccc;
+  --warn: #fff4e5; --warn-ink: #7a4300; --code: #f1f2f4;
+}}
+@media (prefers-color-scheme: dark) {{
+  :root:not([data-theme="light"]) {{
+    --bg: #0f1115; --paper: #181b21; --ink: #e8eaee; --muted: #a0a6b0; --line: #2c313a;
+    --link: #ffbf47; --soft: #2a2216; --chip: #3a2c12; --warn: #33260f; --warn-ink: #ffd58a; --code: #222630;
+  }}
+}}
+:root[data-theme="dark"] {{
+  --bg: #0f1115; --paper: #181b21; --ink: #e8eaee; --muted: #a0a6b0; --line: #2c313a;
+  --link: #ffbf47; --soft: #2a2216; --chip: #3a2c12; --warn: #33260f; --warn-ink: #ffd58a; --code: #222630;
+}}
+.only-dark {{ display: none !important; }}
+:root[data-theme="dark"] .only-dark {{ display: block !important; }}
+:root[data-theme="dark"] .only-light {{ display: none !important; }}
+@media (prefers-color-scheme: dark) {{
+  :root:not([data-theme="light"]) .only-dark {{ display: block !important; }}
+  :root:not([data-theme="light"]) .only-light {{ display: none !important; }}
+}}
+* {{ box-sizing: border-box; }}
+body {{ margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.6 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }}
+header {{ background: var(--paper); border-bottom: 1px solid var(--line); }}
+.wrap {{ max-width: 920px; margin: 0 auto; padding: 0 20px; }}
+.back {{ display: inline-block; margin-top: 14px; font-size: 14px; text-decoration: none; }}
+.hero {{ display: flex; gap: 22px; align-items: center; padding: 18px 0 22px; }}
+.hero img {{ width: 120px; height: auto; flex: none; image-rendering: pixelated; }}
+h1 {{ font-size: 34px; line-height: 1.15; margin: 0 0 6px; letter-spacing: -.02em; }}
+.lead {{ margin: 0; color: var(--muted); font-size: 17px; }}
+nav {{ display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 18px; }}
+nav a {{ font-size: 14px; color: var(--ink); text-decoration: none; background: var(--chip); padding: 5px 12px; border-radius: 999px; }}
+nav a:hover {{ background: var(--accent); color: var(--on-accent); }}
+nav .sep {{ flex-basis: 100%; height: 0; }}
+main {{ padding: 10px 0 60px; }}
+section {{ background: var(--paper); border: 1px solid var(--line); border-radius: 16px; padding: 26px 28px; margin: 22px 0; }}
+section.it {{ border-top: 4px solid var(--accent); }}
+h2 {{ font-size: 24px; margin: 0 0 12px; letter-spacing: -.01em; }}
+h3 {{ font-size: 18px; margin: 26px 0 8px; }}
+p {{ margin: 0 0 12px; }}
+ul {{ margin: 0 0 12px; padding-left: 22px; }}
+ol.steps {{ counter-reset: s; list-style: none; padding: 0; margin: 0; }}
+ol.steps > li {{ counter-increment: s; position: relative; padding-left: 44px; margin: 0 0 18px; }}
+ol.steps > li::before {{ content: counter(s); position: absolute; left: 0; top: 0; width: 30px; height: 30px; border-radius: 50%;
+  background: var(--accent); color: var(--on-accent); font-weight: 700; display: grid; place-items: center; font-size: 15px; }}
+figure {{ margin: 14px 0 6px; }}
+figure img {{ width: 100%; height: auto; display: block; border-radius: 10px; border: 1px solid var(--line); box-shadow: 0 8px 22px rgba(0,0,0,.10); }}
+figure.mock img {{ border: none; box-shadow: none; border-radius: 12px; }}
+figcaption {{ font-size: 13.5px; color: var(--muted); margin-top: 8px; }}
+.note {{ background: var(--soft); border-radius: 10px; padding: 12px 16px; margin: 12px 0; font-size: 15px; }}
+.warn {{ background: var(--warn); color: var(--warn-ink); border-radius: 10px; padding: 12px 16px; margin: 12px 0; font-size: 15px; }}
+.cols {{ display: grid; grid-template-columns: 1fr 1fr; gap: 22px; align-items: start; }}
+.phones {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }}
+table {{ width: 100%; border-collapse: collapse; font-size: 15px; margin: 8px 0 4px; }}
+td, th {{ text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }}
+th {{ font-size: 13px; color: var(--muted); font-weight: 600; }}
+code {{ font: 13.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--code); padding: 2px 6px; border-radius: 5px; overflow-wrap: anywhere; }}
+pre {{ background: var(--code); border-radius: 10px; padding: 12px 14px; overflow-x: auto; font-size: 13.5px; margin: 8px 0 14px; }}
+pre code {{ background: none; padding: 0; }}
+kbd {{ font: 12.5px ui-monospace, Menlo, Consolas, monospace; background: var(--paper); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; padding: 1px 7px; }}
+details {{ border-bottom: 1px solid var(--line); padding: 10px 0; }}
+summary {{ cursor: pointer; font-weight: 600; }}
+details p, details pre {{ margin: 8px 0 4px; }}
+a {{ color: var(--link); }}
+footer {{ color: var(--muted); font-size: 13px; text-align: center; padding: 0 0 40px; }}
+@media (max-width: 680px) {{
+  .hero {{ flex-direction: column; align-items: flex-start; }} h1 {{ font-size: 28px; }}
+  section {{ padding: 20px 16px; }} ol.steps > li {{ padding-left: 40px; }}
+  .cols {{ grid-template-columns: 1fr; }} .phones {{ grid-template-columns: 1fr 1fr; }}
+}}
+@media print {{ nav, .back {{ display: none; }} section {{ break-inside: avoid; border: none; }} }}
+</style>
+<script>
+  // Nell'app Android il tasto Indietro torna a Raptor invece di chiuderla.
+  window.raptorBack = function () {{ location.href = 'index.html'; return true; }};
+  // Stesso tema dell'app (Impostazioni › Aspetto).
+  (function () {{ try {{ var t = localStorage.getItem('raptor.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; }} catch (e) {{}} }})();
+</script>
+</head>
+<body>
+<header><div class="wrap">
+  <a class="back" href="index.html">← Torna a Raptor</a>
+  <div class="hero">
+    <img class="only-light" src="{RAP_L}" alt="">
+    <img class="only-dark" src="{RAP_D}" alt="">
+    <div>
+      <h1>Raptor</h1>
+      <p class="lead">I tuoi task sul tuo server: oggi, prossimi e progetti, da soli o in squadra. Guida per la versione {E(VERSION)}.</p>
+    </div>
+  </div>
+  <nav>
+    <a href="#inbreve">In breve</a><a href="#accesso">Accedere</a><a href="#schede">Oggi, Prossimi, Progetti</a>
+    <a href="#scrivere">Scrivere come parli</a><a href="#task">Il task</a><a href="#progetti">Progetti e Kanban</a>
+    <a href="#gantt">Dipendenze e Gantt</a><a href="#calendario">Eventi e sveglie</a><a href="#insieme">Lavorare insieme</a>
+    <a href="#blocco">Scrivi in blocco</a><a href="#registro">Registro attività</a><a href="#cerca">Cercare</a>
+    <a href="#android">App Android</a><a href="#tasti">Scorciatoie</a><a href="#schermate">Schermate</a><a href="#problemi">Problemi</a>
+    <span class="sep"></span>
+    <a href="#installare">Installare</a><a href="#configurare">Configurare</a><a href="#utenti">Utenti e accessi</a>
+    <a href="#backup">Backup</a><a href="#ripristino">Ripristino</a><a href="#aggiornare">Aggiornare</a><a href="#it">Per l’IT</a>
+  </nav>
+</div></header>
+
+<main class="wrap">
+
+<section id="inbreve">
+  <h2>In breve</h2>
+  <p>Raptor è un gestore di task che gira sul tuo server: i dati restano lì, non in un cloud.
+  Si usa dal browser del PC e dal telefono (app Android, che funziona anche senza rete).
+  Tre schede rispondono a tre domande: <strong>Oggi</strong> (cosa faccio adesso), <strong>Prossimi</strong> (cosa arriva)
+  e <strong>Progetti</strong> (a che punto sono).</p>
+  <p>Si scrive tutto come si parla: «domani alle 9 chiama Mario #lavoro avvisami» diventa un task con data, ora, progetto e promemoria.
+  Da soli funziona subito; con un server si condividono i progetti con altre persone, si assegnano i task e si commenta.</p>
+  {mockup()}
+</section>
+
+<section id="accesso">
+  <h2>Accedere</h2>
+  <div class="cols">
+    <div>
+      <ol class="steps">
+        <li><strong>Apri l’indirizzo</strong> che ti hanno dato, ad esempio <code>https://raptor.esempio.local:8443</code>.
+          Se il browser avvisa che la connessione non è privata, vedi <a href="#problemi">Problemi</a>.</li>
+        <li><strong>Entra</strong> con utente e password, oppure con il pulsante SSO se c’è.</li>
+        <li><strong>Al primissimo avvio</strong> del server la pagina chiede di creare l’account amministratore.</li>
+        <li><strong>Hai ricevuto un invito?</strong> Apri il link: scegli nome utente e password (vale 7 giorni).</li>
+      </ol>
+    </div>
+    <div>{fig("accesso", "La pagina di accesso.", 420)}</div>
+  </div>
+  <p>Raptor all’apertura entra correndo e ti saluta; si spegne da Impostazioni › Aspetto, dove ci sono anche tema chiaro o scuro e dimensione del testo.</p>
+</section>
+
+<section id="schede">
+  <h2>Oggi, Prossimi, Progetti</h2>
+  <h3>Oggi</h3>
+  <p>In cima la prossima sveglia e l’agenda del giorno (gli eventi). Poi i task <strong>in ritardo</strong>, con «Sposta a oggi» per portarli tutti a oggi,
+  il task <strong>Adesso</strong> con l’ora e quanto manca, il resto della giornata e quelli già fatti.
+  Sul PC a destra c’è il calendario del mese: si trascinano i task da un giorno all’altro e quelli senza data dalla riga «Senza data».</p>
+  {fig("oggi", "Oggi sul PC: progetti e sveglie a sinistra, la giornata al centro, il mese a destra.")}
+  <h3>Prossimi</h3>
+  <p>La settimana (o il mese) con un puntino per ogni task; un tocco su un giorno mostra solo quel giorno. Ci sono anche gli eventi.</p>
+  {fig("prossimi", "Prossimi: i giorni in arrivo, uno sotto l’altro.")}
+  <h3>Progetti</h3>
+  <p>Quanti task restano in ogni progetto, cosa è in ritardo e cosa viene dopo. I sottoprogetti stanno rientrati sotto la madre.
+  Dentro un progetto si sceglie la vista: <strong>Kanban</strong>, <strong>Elenco</strong> o <strong>Gantt</strong>.</p>
+  <h3>Sul telefono</h3>
+  <p>Le schede sono in basso (Oggi, Prossimi, Sveglie, Progetti) e il <strong>+</strong> scrive un task.
+  <strong>Swipe a destra</strong> segna fatto, <strong>swipe a sinistra</strong> rimanda; con la <strong>pressione lunga</strong> si trascina o si selezionano più task.</p>
+  <div class="phones">
+    {fig("telefono-oggi", "Oggi")}
+    {fig("telefono-progetti", "Progetti e sottoprogetti")}
+    {fig("telefono-sveglie", "Sveglie, tema scuro")}
+  </div>
+</section>
+
+<section id="scrivere">
+  <h2>Scrivere come parli</h2>
+  <p>Dalla barra in basso (telefono), con <kbd>N</kbd> o il <strong>+</strong> arancione (PC) si scrive il task in una riga.
+  Mentre scrivi, Raptor mostra sotto cosa ha capito: tocca un pezzo per lasciarlo nel titolo. <strong>Invio</strong> e il task c’è.</p>
+  {fig("barra", "«domani alle 9 verificare il preventivo #casa#bagno @luca *urgente !1 avvisami 30 min prima»: data, ora, sottoprogetto, persona, etichetta, priorità e notifica.", 640)}
+  <table><tr><th>Scrivi</th><th>Cosa fa</th></tr>{syntax_rows}</table>
+  <p>Funzionano anche la <strong>dettatura</strong> (il microfono: parli e Raptor capisce come se avessi scritto) e il pannello Nuovo,
+  che crea anche <strong>eventi</strong> e <strong>sveglie</strong>: «evento venerdì dalle 10 alle 12 riunione», «sveglia alle 6:45 giorni feriali».</p>
+</section>
+
+<section id="task">
+  <h2>Il task</h2>
+  <div class="cols">
+    <div>
+      <p>Un clic (o un tocco) apre il task: sul PC a destra, accanto all’elenco.</p>
+      <ul>
+        <li><strong>Rimanda</strong>: +1 ora, Sera, Domani, Lunedì con un tocco.</li>
+        <li><strong>Sottotask</strong>, anche con la data («domani alle 10 provare la demo»). Nelle liste il task mostra quanti sono fatti (1/3).
+          «Rendi i sottotask task singoli» li trasforma in task veri.</li>
+        <li><strong>Dipende da</strong>: i task da fare prima (vedi <a href="#gantt">Gantt</a>).</li>
+        <li><strong>Quando</strong>: data, ora, inizio (se dura più giorni), scadenza, ripetizione.</li>
+        <li><strong>Promemoria</strong>: notifica o sveglia, all’ora o prima (10, 30 minuti, un’ora, un giorno). Dalla notifica: Fatto o Tra 10 minuti.</li>
+        <li><strong>Progetto, etichette, assegnati, priorità, luogo</strong>, note, allegati (foto e file), pomodoro.</li>
+        <li><strong>Commenti e storico</strong> nei progetti condivisi.</li>
+      </ul>
+      <p>Segnando fatto un task ricorrente passa alla data successiva e i suoi sottotask ripartono da fare.</p>
+    </div>
+    <div>{fig("task", "Un task con tre sottotask, uno già fatto.", 420)}</div>
+  </div>
+</section>
+
+<section id="progetti">
+  <h2>Progetti, sottoprogetti e Kanban</h2>
+  <p>I progetti raggruppano e colorano i task. Si creano da Progetti › Nuovo progetto, dalla barra (<code>#nome</code>) o da un <strong>modello</strong>
+  (evento, trasloco, sprint, inserimento di una persona, lancio di un prodotto; un progetto qualsiasi si salva come modello).</p>
+  <h3>Sottoprogetti</h3>
+  <p>Un progetto può stare dentro un altro, fino a 5 livelli. Nella barra <code>#casa#bagno</code> trova o crea «Bagno» dentro «Casa».
+  Chi vede il progetto madre vede anche i figli; nella ricerca <code>#casa</code> trova anche i task dei sottoprogetti.
+  Per spostare un progetto sotto un altro: Impostazioni › Progetti.</p>
+  <h3>Kanban</h3>
+  <p>Colonne Da fare / In corso / Fatto, che si rinominano, si aggiungono (fino a 12), si spostano e si eliminano. Ogni colonna può avere un limite di task
+  e delle <strong>regole</strong> che scattano quando un task ci entra: scadenza, priorità, avviso, sottotask, etichette, assegnati.
+  Una colonna può anche raccogliere da sola i task in ritardo o di oggi. Nei progetti condivisi <strong>Corsie</strong> mostra una riga per persona:
+  trascinando un task nella corsia di un altro glielo passi.</p>
+  {fig("kanban", "Kanban del progetto «Sito web»: il lucchetto indica un task che aspetta un altro.")}
+</section>
+
+<section id="gantt">
+  <h2>Dipendenze e Gantt</h2>
+  <p>Nel task, <strong>Dipende da</strong> elenca i task da fare prima. Finché sono aperti il task resta bloccato (lucchetto e «Dopo …»);
+  chiudendo l’ultimo, Raptor dice chi può partire.</p>
+  <p>La vista <strong>Gantt</strong> di un progetto mostra le barre dall’inizio alla scadenza e le frecce tra i task collegati (rosse se uno comincia prima che l’altro finisca).
+  Si trascina una barra per spostarla, un bordo per cambiare la durata, il pallino su un altro task per collegarli; un clic su un giorno pianifica un task senza data.
+  Spostando un task più avanti, quelli che ne dipendono lo seguono (con Annulla).</p>
+  {fig("gantt", "Gantt: la bozza, poi i testi, poi la revisione, collegati dalle frecce.")}
+</section>
+
+<section id="calendario">
+  <h2>Eventi, sveglie e calendari</h2>
+  <ul>
+    <li><strong>Eventi</strong>: appuntamenti che non si spuntano, con inizio e fine, luogo, colore, ripetizione e promemoria. Stanno in Oggi, Prossimi e nel mese.
+      Si creano con <kbd>E</kbd>, dal pannello Nuovo o scrivendo «evento …».</li>
+    <li><strong>Sveglie</strong>: ora, nome, giorni, «salta la prossima», posticipa. Suonano sull’app Android a schermo intero, anche ad app chiusa,
+      senza rete e in silenzioso. Dal browser si preparano e si cambiano (<kbd>A</kbd>).</li>
+    <li><strong>Link calendario</strong> (Impostazioni › Integrazioni): un indirizzo <code>.ics</code> segreto da aggiungere a Outlook o Google come calendario da Internet.</li>
+    <li><strong>Outlook, Google, CalDAV</strong> in tutte e due le direzioni, se l’amministratore li ha attivati.</li>
+  </ul>
+</section>
+
+<section id="insieme">
+  <h2>Lavorare insieme</h2>
+  <p>Con il server Raptor è multiutente: ognuno ha i suoi task e i progetti si condividono.</p>
+  <h3>Condividere un progetto</h3>
+  <p>Impostazioni › Progetti › icona persone. Aggiungi una persona o un <strong>team</strong> e scegli il permesso:</p>
+  <table><tr><th>Permesso</th><th>Cosa può fare</th></tr>{rows(ROLES)}</table>
+  <p>Vale il permesso più alto. Chi è stato aggiunto può lasciare il progetto. I <strong>team</strong> (Impostazioni › Team) si creano da soli:
+  chi entra dopo nel team vede subito i progetti condivisi col team, chi esce li perde.</p>
+  {fig("condividi", "Condividi: due persone con lettura e scrittura, e il link senza account.", 560)}
+  <h3>Assegnare</h3>
+  <p>Nel task, o scrivendo <code>@nome</code> nella barra. Chi riceve il task ha una notifica e i suoi promemoria.
+  Nella ricerca: <code>miei</code> (assegnati a me), <code>@nome</code>, <code>assegnati</code>.</p>
+  <h3>Commenti, menzioni e storico</h3>
+  <p>Sotto gli allegati: i commenti arrivano a chi ha creato il task e a chi ci è assegnato; con <code>@nome</code> si cita un’altra persona del progetto.
+  Lo storico dice chi ha cambiato cosa.</p>
+  <h3>Carico di lavoro</h3>
+  <p>Dalle iniziali in testa a un progetto condiviso o da Impostazioni: quanti task aperti ha ognuno, divisi in ritardo, oggi, entro 7 giorni e più avanti.</p>
+  <h3>Link senza account e notifiche via email</h3>
+  <p><strong>Link senza account</strong> (Condividi): per chi non ha un utente, in sola lettura o con scrittura, con password e scadenza facoltative; si revoca quando vuoi.
+  <strong>Notifiche via email</strong> (Impostazioni): task assegnati, commenti, menzioni, promemoria e riepilogo del mattino.</p>
+</section>
+
+<section id="blocco">
+  <h2>Scrivi in blocco</h2>
+  <p>Tanti task in una volta, uno per riga, scritti come nella barra; le righe rientrate sono sottotask.
+  Si apre da Impostazioni › Organizza, dalla barra comandi, incollando più righe nella barra, oppure con <kbd>T</kbd>
+  (o «Testo» nella selezione multipla): allora i task <strong>esistenti</strong> diventano righe da modificare a mano, tutti insieme.</p>
+  <pre><code>[ ] Testi delle pagine prodotto | 2026-12-14 #Sito_web {{t-…}}
+  [x] Raccogliere le foto       ← sottotask fatto
+[~] Bozza della home page        ← in corso</code></pre>
+  <p>A sinistra di «|» il titolo, a destra data, ripetizione, promemoria, priorità e progetto: quello che togli si toglie dal task.
+  <code>[x]</code> fatto, <code>[~]</code> in corso, <code>{{id}}</code> lega la riga al task esistente (senza, è un task nuovo).
+  Prima di applicare Raptor mostra cosa cambia, e c’è Annulla.</p>
+  {fig("blocco", "I task del progetto «Sito web» come testo: si cambiano date, priorità e titoli in un colpo.")}
+</section>
+
+<section id="registro">
+  <h2>Registro attività</h2>
+  <p>Impostazioni › Organizza › Registro attività: ogni task, progetto, evento e sveglia creato, modificato (con il prima e il dopo), completato o eliminato,
+  con l’ora e da dove (browser, telefono, email, notifica, calendario). Filtri per tipo; si scarica in CSV (Excel) o in testo.
+  Il server lo tiene un anno; l’app senza server lo tiene sul telefono.</p>
+  {fig("registro", "Registro attività: cosa è successo e quando.", 560)}
+</section>
+
+<section id="cerca">
+  <h2>Cercare e filtrare</h2>
+  <p>Dalla lente (o <kbd>/</kbd>): parole, <code>#progetto</code>, <code>*etichetta</code> (<code>-*etichetta</code> per escluderla), <code>@nome</code>, <code>!1</code>,
+  «ritardo», «oggi», «settimana», «senza data», «in corso», «ricorrenti», «fatti», anche insieme. Filtri rapidi con un tocco e ricerche salvate.
+  <kbd>Ctrl</kbd> <kbd>K</kbd> apre la barra comandi: cerca task e progetti ed esegue le azioni (vai a, crea, tema, guida…).</p>
+</section>
+
+<section id="android">
+  <h2>App Android</h2>
+  <p>Scarica <code>raptor.apk</code> dalle release <code>android-v*</code> del progetto e installalo; poi si aggiorna da solo.
+  L’app parte subito, <strong>senza server</strong>: i task stanno sul telefono e i promemoria partono dal telefono.</p>
+  <p>Per sincronizzare: Impostazioni › Server, indirizzo e utente/password. Con l’SSO: dal browser Impostazioni › Collega l’app Android › Crea codice, e incolla il codice nell’app.</p>
+  <p>Al primo promemoria l’app chiede il permesso per le notifiche; da Impostazioni si controllano sveglie esatte, sveglia a schermo intero e posizione
+  (per i promemoria per luogo). C’è anche il widget «Raptor · Oggi».</p>
+  <div class="warn">Senza server i task esistono solo sul telefono: niente backup. Collega un server appena puoi.</div>
+</section>
+
+<section id="tasti">
+  <h2>Scorciatoie da tastiera</h2>
+  <table><tr><th>Tasti</th><th>Azione</th></tr>{shortcut_rows}</table>
+</section>
+
+<section id="schermate">
+  <h2>Schermate</h2>
+  <p>Le schermate di questa guida sono fatte sull’app vera, con dati di esempio.</p>
+  {fig("oggi-scuro", "Oggi nel tema scuro.")}
+  {fig("impostazioni", "Impostazioni: account, sveglie, notifiche, aspetto, Organizza, integrazioni, guida.", 560)}
+</section>
+
+<section id="problemi">
+  <h2>Problemi frequenti</h2>
+  <details><summary>Il browser dice «La connessione non è privata»</summary>
+    <p>Il server usa un certificato creato da sé (self-signed). Si può proseguire con <em>Avanzate › Procedi</em>, ma le notifiche push del browser restano spente:
+    serve un certificato valido (vedi <a href="#configurare">Configurare</a>).</p></details>
+  <details><summary>Le notifiche nel browser non arrivano</summary>
+    <p>Impostazioni › Notifiche › Attiva, e il permesso del sito deve essere «Consenti». Servono HTTPS e un certificato valido per il browser.
+    L’app Android non ne ha bisogno.</p></details>
+  <details><summary>La sveglia sul telefono non suona</summary>
+    <p>Nell’app, Impostazioni › Notifiche: «Sveglie e promemoria esatti» e «Sveglia a schermo intero» devono essere attivi. Il pulsante Prova la fa suonare tra 10 secondi.
+    Le sveglie suonano solo sul telefono, non nel browser.</p></details>
+  <details><summary>Non vedo un progetto che un collega dice di avermi condiviso</summary>
+    <p>Sincronizza (barra comandi › Sincronizza ora, o riapri la pagina). Se manca ancora, chiedi a chi l’ha condiviso di controllare il tuo nome utente nel progetto.</p></details>
+  <details><summary>«@nome» resta nel titolo invece di assegnare</summary>
+    <p>La persona deve vedere il progetto del task. Senza progetto condiviso, o con un nome che non corrisponde a nessuno, il testo resta nel titolo.</p></details>
+  <details><summary>Ho sbagliato una modifica in blocco</summary>
+    <p>Subito dopo c’è Annulla. Altrimenti il Registro attività mostra il prima e il dopo di ogni modifica.</p></details>
+  <details><summary>Ho dimenticato la password</summary>
+    <p>Con SSO vale la password aziendale. Per un account locale chiedi all’amministratore (Impostazioni › Utenti).</p></details>
+</section>
+
+<section id="installare" class="it">
+  <h2>Installare</h2>
+  <p>Serve un server Linux con Docker e il plugin Compose, raggiungibile da chi usa Raptor.</p>
+  <ol class="steps">
+    <li><strong>Scarica il progetto</strong> sul server:
+      <pre><code>git clone https://github.com/ranzaWARE/raptor.git
+cd raptor</code></pre></li>
+    <li><strong>Avvia l’installazione</strong>. Lo script crea <code>.env</code> con un segreto casuale, chiede IP e nome del server, avvia il container
+      e attiva gli aggiornamenti automatici:
+      <pre><code>./installa.sh</code></pre></li>
+    <li><strong>Apri l’indirizzo</strong> che lo script stampa alla fine (es. <code>https://192.168.1.20:8443</code>) e crea l’account amministratore.</li>
+    <li><strong>Aggiungi le persone</strong> da Impostazioni › Utenti (account o invito con link) oppure attiva l’SSO.</li>
+  </ol>
+  <p><strong>Con l’immagine pronta</strong> (Portainer, Unraid…): <code>image: ghcr.io/ranzaware/raptor:latest</code> al posto di <code>build</code>,
+  le variabili di <code>.env.example</code> (almeno <code>SESSION_SECRET</code>) e un volume su <code>/app/data</code>.
+  Dietro un reverse proxy che fa già HTTPS, puntalo alla porta <code>3000</code> e imposta <code>TRUST_PROXY=1</code>.</p>
+</section>
+
+<section id="configurare" class="it">
+  <h2>Configurare</h2>
+  <p>Tutto sta nel file <code>.env</code>, commentato riga per riga. Dopo una modifica: <code>docker compose up -d</code>.</p>
+  <table><tr><th>Variabile</th><th>Cosa fa</th></tr>{"".join(f"<tr><td><code>{E(a)}</code></td><td>{b}</td></tr>" for a, b in ENV)}</table>
+  <h3>Cartelle accanto a docker-compose.yml</h3>
+  <table>
+    <tr><td><code>certs/</code></td><td><code>server.crt</code> e <code>server.key</code>: certificato HTTPS (es. della CA interna, già fidata sui PC).
+      Se mancano, al primo avvio se ne genera uno self-signed. Dopo averlo cambiato: <code>docker compose restart raptor</code>.</td></tr>
+    <tr><td><code>backups/</code></td><td>Backup notturni del database e degli allegati (cambia posto con <code>BACKUP_PATH</code>).</td></tr>
+    <tr><td><code>ca/</code></td><td>CA aggiuntive (<code>*.crt</code>, <code>*.pem</code>) di cui fidarsi, ad esempio quella del provider SSO.</td></tr>
+  </table>
+</section>
+
+<section id="utenti" class="it">
+  <h2>Utenti e accessi</h2>
+  <ul>
+    <li><strong>Utenti</strong> (Impostazioni › Utenti, solo amministratori): crea un account, manda un invito (link valido 7 giorni, anche via mail con <code>SMTP_*</code>),
+      disattiva o elimina. Un utente eliminato perde i dati personali; i progetti che condivideva passano a un altro membro.</li>
+    <li><strong>SSO</strong>: compila <code>OIDC_ISSUER</code>, <code>OIDC_CLIENT_ID</code>, <code>OIDC_CLIENT_SECRET</code> e registra sul provider il redirect
+      <code>https://&lt;server&gt;:8443/auth/oidc/callback</code>. Il pulsante compare da solo nella pagina di accesso.
+      <code>OIDC_AUTO_CREATE=false</code> fa entrare solo chi ha già un account.</li>
+    <li><strong>Chiavi API</strong> e <strong>webhook</strong>: ogni utente crea le sue chiavi per <code>/api/v1</code>; i webhook li gestisce chi è admin del progetto.</li>
+  </ul>
+</section>
+
+<section id="backup" class="it">
+  <h2>Backup</h2>
+  <p>Ogni notte (<code>BACKUP_CRON</code>, di default alle 02:00) Raptor copia il database in <code>backups/raptor-AAAA-MM-GG-HH-MM-SS.db</code>
+  e gli allegati in <code>backups/attachments/</code>. La copia è coerente anche mentre l’app lavora e viene verificata
+  (controllo di integrità di SQLite) prima di cancellare le più vecchie: se ne tengono <code>BACKUP_KEEP</code> (30).
+  Il database contiene task, progetti, eventi, sveglie, utenti, condivisioni, commenti, registro attività e impostazioni.</p>
+  <pre><code>docker exec raptor node /app/backup.js     # backup subito
+cat backups/backup.log                     # esito dei backup notturni</code></pre>
+  <div class="warn"><strong>Tieni una copia fuori dal server</strong>: un backup sullo stesso disco non protegge da un guasto del disco.
+  Metti <code>BACKUP_PATH</code> su una cartella del NAS montata sul server, oppure copia <code>backups/</code> altrove ogni giorno (rsync, il backup del server).</div>
+  <p>Conviene tenere da parte anche <code>.env</code> (senza <code>SESSION_SECRET</code> tutti devono rientrare, nient’altro si perde) e <code>certs/</code>.</p>
+</section>
+
+<section id="ripristino" class="it">
+  <h2>Ripristino</h2>
+  <p>Dalla cartella di Raptor, con il nome del backup scelto (<code>ls backups</code>). Il database attuale non viene buttato:
+  finisce in <code>prima-del-ripristino/</code> dentro il volume, così si può tornare indietro.</p>
+  <pre><code>docker compose stop raptor
+docker compose run --rm --no-deps --entrypoint sh raptor -c '
+  set -e
+  mkdir -p /app/data/prima-del-ripristino
+  cp /app/data/raptor.db* /app/data/prima-del-ripristino/ 2&gt;/dev/null || true
+  rm -f /app/data/raptor.db-wal /app/data/raptor.db-shm
+  cp /app/backups/raptor-AAAA-MM-GG-HH-MM-SS.db /app/data/raptor.db
+  mkdir -p /app/data/attachments
+  for f in /app/backups/attachments/*; do
+    [ -e "$f" ] || continue
+    n=$(basename "$f" .gone)
+    [ -e "/app/data/attachments/$n" ] || cp "$f" "/app/data/attachments/$n"
+  done'
+docker compose start raptor</code></pre>
+  <p>Gli allegati tolti dopo il backup sono in <code>backups/attachments</code> con l’estensione <code>.gone</code>: il ciclo li rimette al loro posto.
+  Dopo il ripristino browser e app scaricano di nuovo i dati; le modifiche fatte sul telefono senza rete dopo il backup vengono rimandate al server alla prossima sincronizzazione.</p>
+  <h3>Su un server nuovo</h3>
+  <ol class="steps">
+    <li>Installa Raptor come sopra, copiando prima il vecchio <code>.env</code> e <code>certs/</code> nella cartella.</li>
+    <li>Copia il backup in <code>backups/</code> (database e cartella <code>attachments</code>) e lancia i comandi di ripristino.</li>
+    <li>Se cambia l’indirizzo, aggiorna <code>PUBLIC_URL</code> e, nell’app Android, Impostazioni › Server.</li>
+  </ol>
+</section>
+
+<section id="aggiornare" class="it">
+  <h2>Aggiornare</h2>
+  <p>Con <code>AGGIORNAMENTI_AUTOMATICI=true</code> (default) ogni ora <code>aggiorna.sh</code> controlla le release e, se ne è uscita una nuova,
+  la scarica e riavvia Raptor (timer systemd se installato da root, altrimenti cron). A mano:</p>
+  <pre><code>cd raptor
+docker exec raptor node /app/backup.js   # un backup al volo, per sicurezza
+git pull
+./installa.sh                            # tiene il .env, ricostruisce e riavvia</code></pre>
+  <p>Per spegnere gli aggiornamenti automatici: <code>AGGIORNAMENTI_AUTOMATICI=false</code> in <code>.env</code> e di nuovo <code>./installa.sh</code>.
+  L’app Android si aggiorna da sola dalle release <code>android-v*</code>.</p>
+</section>
+
+<section id="it" class="it">
+  <h2>Per l’IT</h2>
+  <table>
+    <tr><th>Cosa</th><th>Dove</th></tr>
+    <tr><td>Container</td><td><code>raptor</code> (Node.js): 3000 → HTTP (porta <code>RAPTOR_HTTP_PORT</code>), 3443 → HTTPS (<code>RAPTOR_HTTPS_PORT</code>)</td></tr>
+    <tr><td>Dati</td><td>volume <code>raptor_data</code>: <code>raptor.db</code> (SQLite), <code>sessions.db</code>, <code>attachments/</code></td></tr>
+    <tr><td>Backup</td><td><code>./backups</code> (o <code>BACKUP_PATH</code>), log in <code>backups/backup.log</code></td></tr>
+    <tr><td>Log</td><td><code>docker compose logs -f raptor</code></td></tr>
+    <tr><td>Stato</td><td><code>GET /healthz</code>, usato dall’healthcheck di Docker</td></tr>
+    <tr><td>Guida</td><td><code>/guida.html</code>, senza accesso; nell’app anche senza rete</td></tr>
+  </table>
+</section>
+
+</main>
+<footer>Raptor {E(VERSION)} · licenza MIT · questa guida si genera con <code>docs/make-guide.py</code></footer>
+</body>
+</html>
+"""
+
+with open(OUT, "w", encoding="utf-8") as f:
+    f.write(page)
+print(f"{os.path.relpath(OUT, ROOT)}: {len(page) // 1024} KB")

@@ -21,6 +21,13 @@ Tre schede in basso rispondono a tre domande: **Oggi** (cosa faccio adesso), **P
 Si scrive tutto dalla barra in basso, come si parla: Invio e il task c'è. Sul telefono uno swipe a destra lo segna fatto, a sinistra lo rimanda; sul PC il task si apre a destra accanto all'elenco. Raptor, la mascotte, ti saluta all'apertura, ruggisce quando chiudi un task e dorme quando hai finito la giornata.
 Ogni task può avere un **promemoria**: una notifica sul telefono e nel browser, oppure una **sveglia** a schermo intero che suona anche con il telefono in silenzioso.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/mockup-scuro.webp">
+    <img src="docs/img/mockup-chiaro.webp" width="900" alt="Raptor sul PC e sul telefono: la scheda Oggi con agenda, ritardi e calendario del mese">
+  </picture>
+</p>
+
 ## ✨ Cosa sa fare
 
 <table>
@@ -67,7 +74,7 @@ Ogni task può avere un **promemoria**: una notifica sul telefono e nel browser,
   <tr><td>⌨️ <b>Scorciatoie</b></td><td>Nel browser: <kbd>N</kbd> nuovo task, <kbd>/</kbd> cerca, <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> schede, <kbd>S</kbd> statistiche, <kbd>P</kbd> pausa del pomodoro, <kbd>Ctrl</kbd>+<kbd>Invio</kbd> salva, <kbd>?</kbd> aiuto.</td></tr>
   <tr><td>📱 <b>App Android offline</b></td><td>Funziona anche senza rete e senza server: i task stanno sul telefono e i promemoria partono dal telefono. Se colleghi il server si sincronizzano con il browser e gli altri dispositivi.</td></tr>
   <tr><td>🔐 <b>Accesso</b></td><td>Account locali e SSO con qualsiasi provider OIDC (Keycloak, Authentik, Entra ID, Google…), senza installarne uno.</td></tr>
-  <tr><td>💾 <b>Backup ogni notte</b></td><td>Copia verificata del database e degli allegati in <code>./backups</code>.</td></tr>
+  <tr><td>💾 <b>Backup ogni notte</b></td><td>Copia verificata del database e degli allegati in <code>./backups</code>; il ripristino è spiegato nella <a href="#-la-guida">guida</a>.</td></tr>
 </table>
 
 ## 🚀 Installazione
@@ -103,6 +110,34 @@ L'app Android non ne ha bisogno: i suoi promemoria partono dal telefono.
 
 Nel file `.env` compila `OIDC_ISSUER`, `OIDC_CLIENT_ID` e `OIDC_CLIENT_SECRET`; sul provider registra come redirect `https://<server>:8443/auth/oidc/callback`. Il pulsante di accesso SSO compare da solo nella pagina di login.
 
+## 📖 La guida
+
+La **guida illustrata** è dentro l'app: Impostazioni › Sistema › **Guida**, la barra comandi (<kbd>Ctrl</kbd>+<kbd>K</kbd> › Guida), il link nella pagina di accesso, oppure `https://<server>:8443/guida.html`. Nell'app Android si apre anche senza rete.
+La prima parte spiega l'uso (schede, scrittura veloce con `#progetto#sottoprogetto`, `@persona`, `*etichetta`, Kanban, Gantt, lavoro in più persone, Scrivi in blocco, registro attività); la seconda installazione, configurazione, **backup**, **ripristino** e aggiornamenti per chi gestisce il server. È un file unico: si può salvare o stampare.
+
+## 🖼️ Schermate
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/img/kanban.webp" alt="Kanban di un progetto condiviso con tre colonne"><br><sub>Kanban di un progetto condiviso, con assegnati e dipendenze</sub></td>
+    <td width="50%"><img src="docs/img/gantt.webp" alt="Gantt con frecce tra i task collegati"><br><sub>Gantt: barre, frecce tra i task collegati</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/img/barra.webp" alt="Nuovo task scritto in una riga con progetto, persona, etichetta e priorità riconosciuti"><br><sub>Scrivi come parli: <code>#casa#bagno @luca *urgente !1</code></sub></td>
+    <td><img src="docs/img/blocco.webp" alt="I task di un progetto modificati come testo"><br><sub>Scrivi in blocco: i task come testo, da modificare tutti insieme</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/img/condividi.webp" alt="Condivisione di un progetto con due persone e permessi"><br><sub>Progetti condivisi con permessi, team e link senza account</sub></td>
+    <td><img src="docs/img/registro.webp" alt="Registro attività con le ultime modifiche"><br><sub>Registro attività, esportabile in CSV</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/img/telefono-oggi.webp" width="250" alt="Oggi sul telefono">
+  <img src="docs/img/telefono-progetti.webp" width="250" alt="Progetti e sottoprogetti sul telefono">
+  <img src="docs/img/telefono-sveglie.webp" width="250" alt="Sveglie sul telefono, tema scuro">
+</p>
+
 ## 📱 App Android
 
 Scarica `raptor.apk` dalle [release `android-v*`](https://github.com/ranzaWARE/raptor/releases?q=android-v&expanded=true) e installalo. Poi si aggiorna da solo: all'apertura controlla le release e installa la versione nuova (la prima volta Android chiede il permesso di installare app da Raptor).
@@ -121,5 +156,7 @@ npm test
 - `backend/` server Node (Express + SQLite), API e scheduler dei promemoria push
 - `backend/public/` interfaccia web, la stessa copiata nell'app Android
 - `android/` app Android (WebView + promemoria e sveglie native)
+
+Guida e schermate: `sh docs/screenshots/make.sh` avvia un server di prova con dati di esempio (`docs/screenshots/dati.js`), fotografa l'app vera con Playwright, crea le immagini e il mockup in `docs/img` e rigenera `backend/public/guida.html`. Per cambiare solo i testi della guida: `python3 docs/make-guide.py`.
 
 Le release sono automatiche: ogni modifica su `main` pubblica la release del server (`v*`) e, se cambia l'app, l'APK (`android-v*`).

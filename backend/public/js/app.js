@@ -2742,6 +2742,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     }
 
     html += grp('Sistema');
+    html += `<div class="setRow"><div class="txt"><b>Guida</b><small>Come si usa Raptor, installazione, backup e ripristino. Funziona anche senza rete.</small></div><button class="btn sm" data-s="guide">Apri</button></div>`;
     if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Utenti</b><small>Account, inviti, eliminazione.</small></div><button class="btn sm" data-s="users">Gestisci</button></div>`;
     if (S.isApp && S.native?.canUpdate?.()) html += `<div class="setRow"><div class="txt"><b>Raptor ${esc(S.native.appVersion())}</b><small>Si aggiorna da solo quando esce una versione nuova.</small></div><button class="btn sm" data-s="checkUpdate">Controlla</button></div>`;
     else html += `<div class="setRow"><div class="txt"><small>Raptor ${esc(S.native?.appVersion?.() || '')}</small></div></div>`;
@@ -2802,6 +2803,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         if (s === 'import') openImport();
         if (s === 'mail') openMail();
         if (s === 'keys') openKeys();
+        if (s === 'guide') openGuide();
         if (s === 'calNew') {
           const r = await S.api('/api/calendar', { body: {} });
           $('#calOut', body).innerHTML = `<p class="hint">Copia questo indirizzo. Outlook: Aggiungi calendario › Da Internet. Google: Altri calendari › Da URL (serve un server raggiungibile da Internet). Un nuovo link annulla il precedente.</p><div class="token cal">${esc(r.url)}</div>`;
@@ -3729,6 +3731,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (!side.open) side.showModal();
   }
 
+  // Guida (docs/make-guide.py → guida.html): nuova scheda nel browser, stessa vista nell'app.
+  function openGuide() {
+    if (S.isApp) location.href = 'guida.html';
+    else window.open('guida.html', '_blank', 'noopener');
+  }
+
   // ── Scorciatoie da tastiera (web) ───────────────────────────
   const KEYS = [['Ctrl K', 'Barra comandi: cerca, crea, sposta'], ['Ctrl clic', 'Seleziona più task'], ['N', 'Nuovo task'], ['E', 'Nuovo evento'], ['A', 'Sveglie'], ['/', 'Cerca'], ['1 2 3', 'Oggi, Prossimi, Progetti'], ['S', 'Statistiche della settimana'], ['T', 'Modifica come testo i task della vista'],
     ['P', 'Ferma o riprendi il pomodoro'], ['G', 'Vai a oggi nel calendario'], ['Esc', 'Chiudi pannello o ricerca'], ['Ctrl Invio', 'Salva il task'], ['?', 'Questo aiuto']];
@@ -3889,6 +3897,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       { label: 'Tema chiaro', icon: 'sun', run: () => setTheme('light') },
       { label: 'Tema automatico', icon: 'moon', run: () => setTheme('auto') },
       { label: 'Gesti e scorciatoie', hint: '?', icon: 'hand', run: () => openTips() },
+      { label: 'Guida', icon: 'notes', run: openGuide },
       ...(S.hasServer() ? [{ label: 'Sincronizza ora', icon: 'repeat', run: () => S.sync().then(() => toast('Sincronizzato')).catch((e) => toast(e.message)) }] : []),
     ].map((c) => ({ ...c, group: 'Comandi' }));
   }
