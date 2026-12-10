@@ -34,7 +34,7 @@
     alarm: '<circle cx="12" cy="13" r="7"/><path d="M12 10v3l2 2M5 4 2.5 6.5M19 4l2.5 2.5"/>',
     repeat: '<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/>',
     left: '<path d="m15 6-6 6 6 6"/>', right: '<path d="m9 6 6 6-6 6"/>',
-    chev: '<path d="m6 9 6 6 6-6"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
     close: '<path d="M6 6l12 12M18 6 6 18"/>', notes: '<path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6"/>',
     sub: '<path d="M6 4v7a4 4 0 0 0 4 4h9"/><path d="m15 11 4 4-4 4"/>',
     people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/>',
@@ -58,7 +58,6 @@
     trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
     moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
-    term: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7 9 3 3-3 3M12.5 15H17"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     gantt: '<path d="M4 4v16h16"/><path d="M7 7h6M10 11h7M8 15h5"/>',
     hand: '<path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5a6.5 6.5 0 0 1-6.5 6.5h-.6a6 6 0 0 1-4.6-2.2L4 15.6a1.5 1.5 0 0 1 2.2-2L9 16"/>',
@@ -1037,7 +1036,7 @@
     // Selezione multipla: con task selezionati (o Ctrl/⌘) un tocco seleziona.
     const pk = e.target.closest('#main [data-open], #main [data-toggle]');
     if (pk && (sel.size || ((e.ctrlKey || e.metaKey) && !S.isApp))) { e.preventDefault(); return pick(pk.dataset.open || pk.dataset.toggle); }
-    const t = e.target.closest('[data-open-ev],[data-new-ev],[data-open-alarm],[data-quick],[data-toggle],[data-open],[data-tab],[data-proj],[data-act],[data-day],[data-goday],[data-cal],[data-projview],[data-new-status],[data-new-date],[data-new-col],[data-coledit]');
+    const t = e.target.closest('[data-open-ev],[data-new-ev],[data-open-alarm],[data-quick],[data-toggle],[data-open],[data-tab],[data-proj],[data-act],[data-day],[data-goday],[data-cal],[data-projview],[data-new-date],[data-new-col],[data-coledit]');
     if (!t || t.closest('dialog') || t.closest('#intro')) return;
     if (t.dataset.openEv) return openEvent(S.event(t.dataset.openEv), {}, t.dataset.evDay);
     if (t.dataset.newEv) return openEvent(null, { start_date: t.dataset.newEv, end_date: t.dataset.newEv });
@@ -1051,7 +1050,6 @@
     if (t.dataset.goday) { const d = M.parseYmd(t.dataset.goday); return go('prossimi', { sel: t.dataset.goday, month: { y: d.getFullYear(), m: d.getMonth() } }); }
     if (t.dataset.cal) { ui.cal = t.dataset.cal; save('raptor.cal', ui.cal); if (ui.cal === 'week' && ui.sel && (ui.sel <= M.today() || ui.sel > M.addDays(M.today(), 7))) ui.sel = null; return render(); }
     if (t.dataset.projview) { ui.projView = t.dataset.projview; save('raptor.projView', ui.projView); return render(); }
-    if (t.dataset.newStatus) return openTask(null, { status: t.dataset.newStatus });
     if (t.dataset.newCol) {
       const c = B.cols(S.project(ui.project)).find((x) => x.id === t.dataset.newCol);
       const lane = Number(t.dataset.newLane);
@@ -1076,7 +1074,6 @@
     if (a === 'newTask') newItem();
     if (a === 'alarms') showAlarms();
     if (a === 'newAlarm') openAlarm(null);
-    if (a === 'newEvent') openEvent(null, { start_date: composeDefaults().due_date || M.today() });
     if (a === 'theme') setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
     if (a === 'paneToday' || a === 'panePrev' || a === 'paneNext') {
       const now = new Date(), cur = ui.pane || { y: now.getFullYear(), m: now.getMonth() };
@@ -1325,10 +1322,6 @@
         }
       }
       return r;
-    }
-    if (kind === 'status' && v !== t.status) {
-      if (v === 'done') maybeUndo(S.toggleDone(id));
-      else S.saveTask({ id, status: v });
     }
     if (kind === 'date' && (v || null) !== (t.due_date || null)) {
       const prev = { id, due_date: t.due_date, due_time: t.due_time };
@@ -2976,8 +2969,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // Lo stato sta nel dispositivo: sopravvive a una ricarica della pagina.
   const POMO_WORK = 25 * 60000, POMO_BREAK = 5 * 60000;
   const pomoGet = () => { try { return JSON.parse(localStorage.getItem('raptor.pomo') || 'null'); } catch { return null; } };
+  const pomoStore = (st) => { if (st) localStorage.setItem('raptor.pomo', JSON.stringify(st)); else localStorage.removeItem('raptor.pomo'); };
   function pomoSet(st) {
-    if (st) localStorage.setItem('raptor.pomo', JSON.stringify(st)); else localStorage.removeItem('raptor.pomo');
+    pomoStore(st);
     S.scheduleNative();
     pomoTick();
     if (sheet.open) paintPomoField();
@@ -3025,7 +3019,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         st = null;
         pomoNotify('Pausa finita', 'Pronto per un altro pomodoro?');
       }
-      if (st) localStorage.setItem('raptor.pomo', JSON.stringify(st)); else localStorage.removeItem('raptor.pomo');
+      pomoStore(st);
       S.scheduleNative();
       if (sheet.open) paintPomoField();
     }

@@ -248,7 +248,6 @@ test('Google: nei due sensi, serie con giorni saltati e volte modificate', async
 // ── CalDAV ───────────────────────────────────────────────────
 function fakeDav() {
   const d = { objs: new Map(), log: [], seq: 0, ctag: 1 };
-  const base = 'https://dav.example.com';
   const coll = '/cal/marco/lavoro/';
   const put = (href, ics) => { d.objs.set(href, { ics, etag: `"${++d.seq}"` }); d.ctag++; return d.objs.get(href).etag; };
   d.put = put;
