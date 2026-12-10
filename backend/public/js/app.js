@@ -240,7 +240,7 @@
     const late = isLate(t);
     const p = S.project(t.project_id);
     const parts = [];
-    if (t.priority && t.status !== 'done') parts.push(`<span class="sr">Priorità ${esc(M.PRIORITY_LABEL[t.priority].toLowerCase())}</span>`);
+    if (t.priority && t.status !== 'done') parts.push(`<span class="prio p${t.priority}"><i class="flag p${t.priority}"></i>${esc(M.PRIORITY_LABEL[t.priority])}<span class="sr"> priorità</span></span>`);
     const bl = blockedBy(t);
     if (bl.length) parts.push(`<span class="blk" title="Aspetta: ${esc(bl.map((b) => b.title).join(', '))}">${ic('lock')}<span class="bt">Dopo ${esc(bl[0].title || 'Senza titolo')}</span>${bl.length > 1 ? ' +' + (bl.length - 1) : ''}</span>`);
     if (date && t.due_date) parts.push(`<span class="${late ? 'late' : ''}">${esc(relDate(t.due_date))}${t.due_time ? ' ' + esc(t.due_time) : ''}</span>`);
