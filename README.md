@@ -65,7 +65,7 @@ Ogni task può avere un **promemoria**: una notifica sul telefono e nel browser,
   <tr><td>⌨️ <b>Scorciatoie</b></td><td>Nel browser: <kbd>N</kbd> nuovo task, <kbd>/</kbd> cerca, <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> schede, <kbd>S</kbd> statistiche, <kbd>P</kbd> pausa del pomodoro, <kbd>Ctrl</kbd>+<kbd>Invio</kbd> salva, <kbd>?</kbd> aiuto.</td></tr>
   <tr><td>📱 <b>App Android offline</b></td><td>Funziona anche senza rete e senza server: i task stanno sul telefono e i promemoria partono dal telefono. Se colleghi il server si sincronizzano con il browser e gli altri dispositivi.</td></tr>
   <tr><td>🔐 <b>Accesso</b></td><td>Account locali e SSO con qualsiasi provider OIDC (Keycloak, Authentik, Entra ID, Google…), senza installarne uno.</td></tr>
-  <tr><td>💾 <b>Backup ogni notte</b></td><td>Copia verificata del database in <code>./backups</code>.</td></tr>
+  <tr><td>💾 <b>Backup ogni notte</b></td><td>Copia verificata del database e degli allegati in <code>./backups</code>.</td></tr>
 </table>
 
 ## 🚀 Installazione
