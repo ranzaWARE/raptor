@@ -702,10 +702,10 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
   /* Vista nella barra in alto, persone e «Corsie» nella barra della board. */
   .top .topRow, .top h1, .top .peopleBtn, #headMain .hRow2{ display: none; }
   .main > .boardBar{ display: flex; align-items: center; gap: 10px; padding: 0 0 12px; margin: 0 0 14px; border-bottom: 1px solid var(--border); }
-  .barBtn{ display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--auror-r); background: transparent; color: var(--text-secondary); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; transition: background var(--auror-dur-fast) ease, color var(--auror-dur-fast) ease; }
+  .barBtn{ display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--auror-r); background: transparent; color: var(--text-secondary); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
   .barBtn .i{ width: 16px; height: 16px; }
-  .barBtn[aria-pressed="true"]{ background: var(--surface); color: var(--text); border-color: var(--border-strong); }
-  @media (hover: hover){ .barBtn:hover{ color: var(--text); border-color: var(--border-strong); } }
+  .barBtn[aria-pressed="true"]{ background: var(--state-bg); color: var(--state-text); border-color: var(--state-bg); font-weight: 600; }
+  @media (hover: hover){ .barBtn:hover{ background: var(--state-bg); color: var(--state-text); border-color: var(--state-bg); } }
   .barPeople{ margin-left: auto; padding-left: 6px; gap: 8px; }
   .barPeople .avs{ display: inline-flex; gap: 3px; }
   .top .search{ margin: 10px 0 0; }
@@ -938,7 +938,7 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .boardBar{ display: none; }
 .swimBtn{ flex: none; display: inline-flex; align-items: center; gap: 6px; }
 .swimBtn{ background: transparent; color: var(--text-secondary); border-color: var(--border); font-weight: 500; }
-.swimBtn[aria-pressed="true"]{ background: var(--surface); color: var(--text); border-color: var(--border-strong); }
+.swimBtn[aria-pressed="true"]{ background: var(--state-bg); color: var(--state-text); border-color: var(--state-bg); font-weight: 600; }
 .lanes{ display: grid; gap: 18px; }
 .laneHead{ display: flex; align-items: center; gap: 10px; margin: 0 0 8px; font-size: 15px; font-weight: 600; }
 .laneHead small{ font-weight: 400; color: var(--text-muted); }
