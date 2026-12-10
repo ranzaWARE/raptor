@@ -352,6 +352,16 @@ function migrate() {
   }
 }
 migrate();
+// Gestione dei progetti: descrizione, stato (plan, run, pause, done) e data
+// obiettivo come Linear; archiviato (nascosto, si ripristina) e nel cestino
+// (si svuota da solo dopo 30 giorni). users.project_prefs: preferiti, vista
+// iniziale, sottoprogetti chiusi o esclusi; sono di ogni persona, anche nei
+// progetti condivisi. Colonne aggiunte «se mancano»: non dipendono dal
+// numero di versione dello schema.
+for (const [table, col, def] of [['projects', 'description', 'TEXT'], ['projects', 'status', 'TEXT'], ['projects', 'target_date', 'TEXT'],
+  ['projects', 'archived_at', 'INTEGER'], ['projects', 'trashed_at', 'INTEGER'], ['users', 'project_prefs', 'TEXT']]) {
+  if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+}
 // Statistiche per il pianificatore delle query: leggero, solo se servono.
 db.pragma('optimize=0x10002');
 
@@ -538,10 +548,14 @@ function userByCalendarToken(token) {
   const u = id && getUser(Number(id));
   return u && u.is_active ? u : null;
 }
+// Progetti archiviati o nel cestino: i loro task ed eventi non vanno nei
+// calendari, nel riepilogo e nei promemoria.
+const HIDDEN = '(SELECT id FROM projects WHERE archived_at IS NOT NULL OR trashed_at IS NOT NULL)';
+const SHOWN = `(project_id IS NULL OR project_id NOT IN ${HIDDEN})`;
 const liveRows = (userId) => ({
-  tasks: db.prepare('SELECT * FROM tasks WHERE user_id = ? AND deleted = 0').all(userId).map(stripUser),
-  events: db.prepare('SELECT * FROM events WHERE user_id = ? AND deleted = 0').all(userId).map(stripUser),
-  projects: db.prepare('SELECT * FROM projects WHERE user_id = ? AND deleted = 0').all(userId).map(stripUser),
+  tasks: db.prepare(`SELECT * FROM tasks WHERE user_id = ? AND deleted = 0 AND ${SHOWN}`).all(userId).map(stripUser),
+  events: db.prepare(`SELECT * FROM events WHERE user_id = ? AND deleted = 0 AND ${SHOWN}`).all(userId).map(stripUser),
+  projects: db.prepare('SELECT * FROM projects WHERE user_id = ? AND deleted = 0 AND archived_at IS NULL AND trashed_at IS NULL').all(userId).map(stripUser),
 });
 
 // ── Task e progetti ──────────────────────────────────────────
@@ -614,6 +628,7 @@ function cleanTask(t) {
     deleted: t.deleted ? 1 : 0,
   };
 }
+const PROJECT_STATUS = new Set(['plan', 'run', 'pause', 'done']);
 function cleanProject(p) {
   return {
     id: p.id,
@@ -622,6 +637,11 @@ function cleanProject(p) {
     color: /^#[0-9a-fA-F]{6}$/.test(p.color || '') ? p.color : '#2f6f9f',
     position: Number.isFinite(Number(p.position)) ? Number(p.position) : 0,
     board: (() => { const b = Board.clean(p.board); return b ? JSON.stringify(b) : null; })(),
+    description: str(p.description, 4000) || null,
+    status: PROJECT_STATUS.has(p.status) ? p.status : null,
+    target_date: date(p.target_date),
+    archived_at: intOrNull(p.archived_at),
+    trashed_at: intOrNull(p.trashed_at),
     updated_at: intOrNull(p.updated_at) || Date.now(),
     deleted: p.deleted ? 1 : 0,
   };
@@ -687,7 +707,7 @@ const currentRev = () => lastRev;
 
 const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'start_date', 'deadline', 'deps', 'assignees', 'labels', 'repeat', 'priority', 'time_spent', 'place', 'col', 'remind',
   'remind_offset', 'remind_at', 'reminded_at', 'completed_at', 'last_done_at', 'created_at', 'updated_at', 'deleted'];
-const PROJECT_COLS = ['parent_id', 'name', 'color', 'position', 'board', 'updated_at', 'deleted'];
+const PROJECT_COLS = ['parent_id', 'name', 'color', 'position', 'board', 'description', 'status', 'target_date', 'archived_at', 'trashed_at', 'updated_at', 'deleted'];
 const EVENT_COLS = ['project_id', 'title', 'notes', 'location', 'start_date', 'start_time', 'end_date', 'end_time', 'repeat', 'color', 'remind', 'remind_offset', 'skip', 'created_at', 'updated_at', 'deleted'];
 const ALARM_COLS = ['label', 'time', 'days', 'date', 'skip', 'enabled', 'snooze', 'created_at', 'updated_at', 'deleted'];
 
@@ -825,12 +845,14 @@ function merge3(table, cols, cur, row, base, out) {
   return merged;
 }
 
+const ADMIN_COLS = new Set(['name', 'color', 'parent_id', 'position', 'description', 'status', 'target_date', 'archived_at']);
 function upsert(table, cols, userId, row, base = null, conflicts = [], notices = null) {
   row.updated_at = Math.min(row.updated_at, Date.now() + MAX_SKEW);
   const cur = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(row.id);
   // Permessi (come Vikunja): sola lettura non cambia nulla, scrittura
-  // modifica i task e gli eventi del progetto, admin anche nome e colore.
-  // Eliminare un progetto resta del proprietario. Le sveglie sono personali.
+  // modifica i task e gli eventi del progetto, admin anche nome, colore,
+  // posto, descrizione, stato e archivio. Eliminare un progetto (e metterlo
+  // nel cestino) resta del proprietario. Le sveglie sono personali.
   const denied = () => { if (cur) bump(table, cur.id); return false; };
   let reparent = null;
   if (table === 'alarms') {
@@ -839,7 +861,7 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     if (cur && cur.user_id !== userId) {
       const r = projectRight(userId, cur.id);
       if (r < 2) return denied();
-      for (const c of cols) if (!(c === 'board' || c === 'updated_at' || (r >= 3 && (c === 'name' || c === 'color' || c === 'parent_id')))) row[c] = cur[c];
+      for (const c of cols) if (!(c === 'board' || c === 'updated_at' || (r >= 3 && ADMIN_COLS.has(c)))) row[c] = cur[c];
     }
     // Madre: si mette dentro un progetto dove si scrive, senza giri e al massimo a 5 livelli.
     if (row.parent_id && row.parent_id !== cur?.parent_id) {
@@ -1092,10 +1114,10 @@ function calendarRows(userId, withAssigned = false) {
   if (!all && !withAssigned) return own;
   const q = { u: userId };
   const seen = new Set(own.tasks.map((t) => t.id));
-  const assigned = db.prepare(`SELECT * FROM tasks WHERE deleted = 0 AND user_id != @u AND assignees IS NOT NULL AND project_id IN ${MINE_OR_SHARED}`).all(q)
+  const assigned = db.prepare(`SELECT * FROM tasks WHERE deleted = 0 AND user_id != @u AND assignees IS NOT NULL AND project_id IN ${MINE_OR_SHARED} AND ${SHOWN}`).all(q)
     .filter((t) => cleanAssignees(t.assignees).includes(userId) && !seen.has(t.id)).map(stripUser);
-  const events = all ? db.prepare(`SELECT * FROM events WHERE deleted = 0 AND user_id != @u AND project_id IN ${MINE_OR_SHARED}`).all(q).map(stripUser) : [];
-  const projects = db.prepare(`SELECT * FROM projects WHERE deleted = 0 AND user_id != @u AND id IN ${MINE_OR_SHARED}`).all(q).map(stripUser);
+  const events = all ? db.prepare(`SELECT * FROM events WHERE deleted = 0 AND user_id != @u AND project_id IN ${MINE_OR_SHARED} AND ${SHOWN}`).all(q).map(stripUser) : [];
+  const projects = db.prepare(`SELECT * FROM projects WHERE deleted = 0 AND archived_at IS NULL AND trashed_at IS NULL AND user_id != @u AND id IN ${MINE_OR_SHARED}`).all(q).map(stripUser);
   return { tasks: [...own.tasks, ...assigned], events: [...own.events, ...events], projects: [...own.projects, ...projects] };
 }
 // Per i calendari esterni: eventi da inviare (i propri, e con l'interruttore
@@ -1168,10 +1190,12 @@ function linkWrite(l, { id, title, status }) {
 const personOf = (id) => { const u = db.prepare('SELECT username, display_name FROM users WHERE id = ?').get(id); return u ? { id, name: u.display_name || u.username, username: u.username } : null; };
 function changesSince(userId, since = 0) {
   const q = { u: userId, s: since };
+  // I propri progetti eliminati (anche dal cestino dopo 30 giorni) arrivano
+  // come cancellati: gli altri dispositivi li tolgono.
   const tasks = db.prepare(`SELECT * FROM tasks WHERE rev > @s AND (user_id = @u OR project_id IN ${MINE_OR_SHARED}) ORDER BY rev`).all(q).map(stripUser);
   const projects = db.prepare(`SELECT p.*, u.display_name AS owner_name, u.username AS owner_user
     FROM projects p JOIN users u ON u.id = p.user_id
-    WHERE p.rev > @s AND p.id IN ${MINE_OR_SHARED} ORDER BY p.rev`).all(q)
+    WHERE p.rev > @s AND (p.id IN ${MINE_OR_SHARED} OR (p.user_id = @u AND p.deleted = 1)) ORDER BY p.rev`).all(q)
     .map((p) => {
       const { owner_name, owner_user, ...rest } = p;
       const r = stripUser(rest);
@@ -1375,14 +1399,14 @@ function patchTask(userId, id, fields, from = null) {
 // Quelli più vecchi di un giorno (server spento a lungo) si segnano come
 // inviati senza notificare.
 const dueReminders = (now) => db.prepare(`SELECT * FROM tasks WHERE remind_at IS NOT NULL AND reminded_at IS NULL
-  AND remind_at <= ? AND deleted = 0 AND status != 'done' AND remind != 'none' ORDER BY remind_at LIMIT 200`).all(now);
+  AND remind_at <= ? AND deleted = 0 AND status != 'done' AND remind != 'none' AND ${SHOWN} ORDER BY remind_at LIMIT 200`).all(now);
 // reminded_at non cambia updated_at: è uno stato del server, e i client
 // non devono ricevere il task come "modificato".
 const markReminded = (id, at) => db.prepare('UPDATE tasks SET reminded_at = ? WHERE id = ?').run(at, id);
 
 // Per le notifiche push dei promemoria degli eventi (push.js).
 const userAlarms = (userId) => db.prepare('SELECT * FROM alarms WHERE user_id = ? AND deleted = 0').all(userId).map(stripUser);
-const liveEventsWithReminders = () => db.prepare("SELECT * FROM events WHERE deleted = 0 AND remind != 'none'").all();
+const liveEventsWithReminders = () => db.prepare(`SELECT * FROM events WHERE deleted = 0 AND remind != 'none' AND ${SHOWN}`).all();
 
 // ── Allegati ─────────────────────────────────────────────────
 const ATTACH_DIR = path.join(path.dirname(DB_PATH), 'attachments');
@@ -1407,6 +1431,46 @@ function purgeAttachments(now = Date.now()) {
     WHERE t.id IS NULL OR (t.deleted = 1 AND t.updated_at < ?)`).all(now - 30 * 86400000);
   for (const a of old) deleteAttachment(a.id);
   return old.length;
+}
+
+// Preferenze dei progetti di una persona (valgono anche nei progetti
+// condivisi, dove gli altri non le vedono): preferiti nell'ordine scelto,
+// vista con cui si apre ogni progetto, sottoprogetti chiusi nella barra,
+// progetti madre che non mostrano i task dei sottoprogetti. Vince la più recente.
+const PROJECT_VIEWS = new Set(['kanban', 'list', 'gantt']);
+function cleanPrefs(p) {
+  const ids = (a) => [...new Set((Array.isArray(a) ? a : []).filter(isId))].slice(0, 2000);
+  const views = {};
+  if (p && typeof p.views === 'object' && p.views) for (const [k, v] of Object.entries(p.views).slice(0, 2000)) if (isId(k) && PROJECT_VIEWS.has(v)) views[k] = v;
+  return { fav: ids(p?.fav), closed: ids(p?.closed), nosubs: ids(p?.nosubs), views, updated_at: intOrNull(p?.updated_at) || 0 };
+}
+function projectPrefs(userId) {
+  try { return cleanPrefs(JSON.parse(db.prepare('SELECT project_prefs FROM users WHERE id = ?').get(userId)?.project_prefs || 'null')); } catch { return cleanPrefs(null); }
+}
+function setProjectPrefs(userId, p) {
+  const next = cleanPrefs(p), cur = projectPrefs(userId);
+  if (next.updated_at < cur.updated_at) return cur;
+  db.prepare('UPDATE users SET project_prefs = ? WHERE id = ?').run(JSON.stringify(next), userId);
+  return next;
+}
+
+// Cestino: dopo 30 giorni il progetto, i sottoprogetti e i loro task ed
+// eventi si cancellano davvero; i dispositivi lo ricevono col sync.
+const TRASH_DAYS = 30;
+function purgeTrash(now = Date.now()) {
+  const old = db.prepare('SELECT id FROM projects WHERE deleted = 0 AND trashed_at IS NOT NULL AND trashed_at < ?').all(now - TRASH_DAYS * 86400000);
+  let n = 0;
+  db.transaction(() => {
+    for (const { id } of old) {
+      for (const pid of [id, ...descendants(id)]) {
+        const r = nextRev();
+        n += db.prepare('UPDATE tasks SET deleted = 1, updated_at = ?, rev = ? WHERE project_id = ? AND deleted = 0').run(now, r, pid).changes;
+        n += db.prepare('UPDATE events SET deleted = 1, updated_at = ?, rev = ? WHERE project_id = ? AND deleted = 0').run(now, r, pid).changes;
+        n += db.prepare('UPDATE projects SET deleted = 1, updated_at = ?, rev = ? WHERE id = ? AND deleted = 0').run(now, r, pid).changes;
+      }
+    }
+  })();
+  return n;
 }
 
 // Cancellazioni più vecchie di 180 giorni: i dispositivi le hanno ricevute da
@@ -1446,7 +1510,7 @@ module.exports = {
   projectOwner, projectMembers, projectTeams, cleanRole,
   getTeam, listTeams, teamMembers, createTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, setTeamAdmin, isTeamAdmin, isTeamMember,
   taskActivity, listComments, getComment, addComment, mentioned, editComment, deleteComment, taskFollowers,
-  notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, createApiKey, apiKeyByToken, listApiKeys, deleteApiKey, WEBHOOK_EVENTS, listWebhooks, createWebhook, deleteWebhook, setWebhookActive, getWebhook, webhooksFor, webhookResult, onChange,
+  projectPrefs, setProjectPrefs, purgeTrash, TRASH_DAYS, notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, createApiKey, apiKeyByToken, listApiKeys, deleteApiKey, WEBHOOK_EVENTS, listWebhooks, createWebhook, deleteWebhook, setWebhookActive, getWebhook, webhooksFor, webhookResult, onChange,
   cleanAssigneesNames: (v) => cleanAssignees(v).map(personOf).filter(Boolean).map((p) => ({ id: p.id, name: p.name })),
   userLang, listTemplates, saveTemplate, deleteTemplate, digestUsers, markDigest, calendarRows, calEventsAfter, canSeeEvent, calShared,
   listLinks, createLink, deleteLink, linkByToken, linkPasswordOk, linkView, linkWrite,

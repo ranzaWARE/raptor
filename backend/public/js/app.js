@@ -70,6 +70,15 @@
     moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     gantt: '<path d="M4 4v16h16"/><path d="M7 7h6M10 11h7M8 15h5"/>',
+    down: '<path d="m6 9 6 6 6-6"/>',
+    grip: '<circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/>',
+    star: '<path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
+    starF: '<path fill="currentColor" d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
+    archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/>',
+    edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
+    inbox: '<path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5 5h14l2 8v6H3v-6z"/>',
+    tpl: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9h16M9 9v11"/>',
+    exit: '<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/>',
     hand: '<path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5a6.5 6.5 0 0 1-6.5 6.5h-.6a6 6 0 0 1-4.6-2.2L4 15.6a1.5 1.5 0 0 1 2.2-2L9 16"/>',
   };
   const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`;
@@ -173,7 +182,9 @@
     const t0 = M.today();
     return t.deadline < t0 ? 'late' : t.deadline <= M.addDays(t0, 3) ? 'soon' : 'ok';
   }
-  const inProject = (t, id) => (id === 'none' ? !S.project(t.project_id) : t.project_id === id);
+  // Dentro un progetto si vedono anche i task dei sottoprogetti, salvo che
+  // la persona l'abbia tolto (preferenza «nosubs»).
+  const inProject = (t, id) => (id === 'none' ? !S.project(t.project_id) : withSubs(id) ? famOf(id).has(t.project_id) : t.project_id === id);
 
   function today() {
     const t0 = M.today();
@@ -214,6 +225,26 @@
     return out;
   }
   const projPath = (id) => projTree().find((x) => x.p.id === id)?.path || S.project(id)?.name || '';
+  // Preferenze dei progetti di questa persona (sincronizzate col server).
+  const isFav = (id) => S.prefs().fav.includes(id);
+  const isClosed = (id) => S.prefs().closed.includes(id);
+  const withSubs = (id) => !S.prefs().nosubs.includes(id);
+  const hasKids = (id) => S.projects().some((x) => x.parent_id === id);
+  function togglePref(key, id, on) {
+    S.setPrefs((p) => {
+      const has = p[key].includes(id);
+      const want = on === undefined ? !has : on;
+      if (want && !has) p[key].push(id);
+      if (!want && has) p[key] = p[key].filter((x) => x !== id);
+    });
+  }
+  // Famiglia di un progetto, una volta per ridisegno.
+  let famCache = new Map();
+  const famOf = (id) => { let f = famCache.get(id); if (!f) { f = projFamily(id); famCache.set(id, f); } return f; };
+  const depthOf = (id) => { let d = 0, p = S.project(id); while (p && p.parent_id && d < 8) { p = S.project(p.parent_id); d++; } return d; };
+  const heightOf = (id, n = 0) => (n > 6 ? 0 : Math.max(0, ...S.allProjects().filter((x) => x.parent_id === id).map((x) => 1 + heightOf(x.id, n + 1))));
+  const underClosed = (p) => { let m = p.parent_id && S.project(p.parent_id), n = 0; while (m && n++ < 8) { if (isClosed(m.id)) return true; m = m.parent_id && S.project(m.parent_id); } return false; };
+  const canWriteP = (p) => !!p && p.role !== 'read';
   // Il progetto e tutti i suoi sottoprogetti.
   function projFamily(id) {
     const out = new Set([id]);
@@ -296,7 +327,7 @@
   }
   const section = (label, items, opts = {}) => items.length ? `<section>
       <h2 class="secTitle ${opts.cls || ''}"><i></i>${label}${opts.count === false ? '' : ' · ' + items.length}${opts.action || ''}</h2>
-      <div class="rows">${items.map((t) => rowHtml(t, opts.meta)).join('')}</div></section>` : '';
+      <div class="rows">${items.map((t) => rowHtml(t, typeof opts.meta === 'function' ? opts.meta(t) : opts.meta)).join('')}</div></section>` : '';
   function doneSection(items) {
     if (!items.length) return '';
     return `<section><h2 class="secTitle muted"><i></i><button data-act="toggleDone" aria-expanded="${ui.showDone}">${'Fatti oggi'} · ${items.length} <span class="more">${ui.showDone ? 'Nascondi' : 'Mostra'}</span></button></h2>
@@ -413,21 +444,68 @@
     if (open().some((t) => !S.project(t.project_id))) list.push({ id: 'none', name: 'Senza progetto', color: NO_PROJECT });
     return list;
   }
+  // Elenco dei progetti: righe compatte in una card. Preferiti in cima,
+  // poi l'albero (i sottoprogetti si chiudono), archiviati e cestino in fondo.
+  // «Riordina» mostra le maniglie per trascinare (sul telefono serve quella).
+  const PSTATUS = { plan: 'Pianificato', run: 'In corso', pause: 'In pausa', done: 'Concluso' };
+  function projStats(id) {
+    const all = S.tasks().filter((t) => inProject(t, id) && !isSub(t));
+    const todo = all.filter((t) => t.status !== 'done');
+    return {
+      open: todo.length, doing: todo.filter((t) => t.status === 'doing').length, late: todo.filter(isLate).length,
+      next: todo.filter((t) => t.due_date && !isLate(t)).sort(byDue)[0] || null,
+      pct: all.length ? Math.round((all.length - todo.length) / all.length * 100) : 0,
+    };
+  }
+  function projMeta(p, st, kids) {
+    const parts = [];
+    if (st.next) parts.push(`Prossimo: ${relDate(st.next.due_date).toLowerCase()}${st.next.due_time ? ' ' + st.next.due_time : ''}`);
+    else parts.push(st.open ? 'Niente in programma' : 'Niente da fare');
+    if (st.doing) parts.push(`${st.doing} in corso`);
+    if (kids) parts.push(`${kids} ${kids === 1 ? 'sottoprogetto' : 'sottoprogetti'}`);
+    if (p.target_date) parts.push(`entro ${relDate(p.target_date).toLowerCase()}`);
+    if (p.owner) parts.push(`di ${p.owner}`);
+    return parts.join(' · ');
+  }
+  function projRowHtml(p, { depth = 0, kids = 0, reorder = false, fav = false } = {}) {
+    const st = projStats(p.id);
+    const closed = isClosed(p.id);
+    const shared = (p.people?.length || 0) > 1;
+    const tw = kids && !fav && !reorder
+      ? `<button class="ptw" data-ptw="${esc(p.id)}" aria-expanded="${!closed}" aria-label="${closed ? 'Mostra' : 'Nascondi'} i sottoprogetti di ${esc(p.name)}">${ic(closed ? 'right' : 'down')}</button>`
+      : '<span class="ptw" aria-hidden="true"></span>';
+    return `<div class="prow" style="--d:${fav ? 0 : depth}" data-prow="${esc(p.id)}" ${reorder ? `data-preo="${esc(p.id)}"` : ''}>${tw}
+      <button class="pmain" data-proj="${esc(p.id)}"><i class="psq" style="background:${esc(p.color)}"></i>
+        <span class="ptxt"><b><span class="pn">${esc(p.name)}</span>${shared ? ic('people', 'psh') : ''}</b><small>${esc(projMeta(p, st, kids))}</small></span>
+        ${st.late ? `<span class="pBad late">${st.late} in ritardo</span>` : ''}${p.status ? `<span class="pBad st-${esc(p.status)}">${PSTATUS[p.status]}</span>` : ''}
+        <span class="pBar" aria-label="${st.pct}% fatto"><i style="width:${st.pct}%"></i></span><span class="pnum" aria-label="${st.open} aperti">${st.open}</span></button>
+      ${reorder ? `<span class="pgrip" data-pdrag="${esc(p.id)}" role="button" aria-label="Trascina ${esc(p.name)}">${ic('grip')}</span>`
+        : `<button class="pmore" data-pmore="${esc(p.id)}" aria-label="Altro: ${esc(p.name)}">${ic('more')}</button>`}</div>`;
+  }
   function renderProgetti() {
-    const cards = projectList().map((p) => {
-      const mine = open().filter((t) => inProject(t, p.id) && !isSub(t));
-      const doing = mine.filter((t) => t.status === 'doing').length;
-      const late = mine.filter(isLate).sort(byDue)[0];
-      const nx = mine.filter((t) => t.due_date && !isLate(t)).sort(byDue)[0];
-      const line = late ? `<span class="late">In ritardo: ${esc(late.title)}</span>` : nx ? `Prossimo: ${esc(relDate(nx.due_date).toLowerCase())}${nx.due_time ? ' ' + esc(nx.due_time) : ''}` : 'Niente in programma';
-      const subs = S.projects().filter((x) => x.parent_id === p.id).length;
-      return `<button class="pcard ${p.depth ? 'sub' : ''}" data-proj="${esc(p.id)}" style="--c:${esc(p.color)};--d:${p.depth || 0}">
-        <span class="txt"><b>${p.depth ? '<span class="subMark" aria-hidden="true">↳</span>' : ''}${esc(p.name)}${p.depth ? `<span class="sr"> (dentro a ${esc(p.path.split(' › ').slice(0, -1).join(' › '))})</span>` : ''}</b><small>${mine.length - doing} da fare${doing ? ' · ' + doing + ' in corso' : ''}${S.project(p.id)?.owner ? ' · di ' + esc(S.project(p.id).owner) : S.project(p.id)?.members ? ' · condiviso' : ''}</small><small>${line}${subs ? ` · ${subs} ${subs === 1 ? 'sottoprogetto' : 'sottoprogetti'}` : ''}</small></span>
-        <span class="num">${mine.length}</span>${ic('right')}</button>`;
-    }).join('');
-    return `<div class="list">${cards || emptyHtml('aspetta', 'Nessun progetto', 'I progetti raggruppano i task: lavoro, casa, un cliente.')}
-      <div class="projAdd"><button class="addCol" data-act="projects">+ Nuovo progetto</button><button class="addCol" data-act="templates">${ic('copy')}Da un modello</button></div>
-      <p class="note">Il Kanban è dentro ogni progetto: è lì che serve, per il lavoro a fasi.</p></div>`;
+    const tree = projTree();
+    const kidsN = (id) => tree.filter((x) => x.p.parent_id === id).length;
+    const reo = !!ui.reorder;
+    const live = new Set(tree.map((x) => x.p.id));
+    const favs = S.prefs().fav.filter((id) => live.has(id)).map((id) => S.project(id));
+    const rows = tree.filter((x) => reo || !underClosed(x.p)).map((x) => projRowHtml(x.p, { depth: x.depth, kids: kidsN(x.p.id), reorder: reo })).join('');
+    const loose = open().filter((t) => !S.project(t.project_id) && !isSub(t)).length;
+    const nArch = S.archivedProjects().filter((p) => !p.parent_id || !S.project(p.parent_id)?.archived_at).length;
+    const nTrash = S.trashedProjects().filter((p) => !p.parent_id || !S.project(p.parent_id)?.trashed_at).length;
+    let html = '<div class="list projList">';
+    if (loose && !reo) html += `<section><div class="pcardList"><div class="prow inbox" data-prow="none"><span class="ptw" aria-hidden="true"></span><button class="pmain" data-proj="none">${ic('inbox', 'pin')}<span class="ptxt"><b>Senza progetto</b><small>Task che non stanno in un progetto</small></span><span class="pnum">${loose}</span></button><span class="pmore" aria-hidden="true"></span></div></div></section>`;
+    if (favs.length && !reo) html += `<section><h2 class="secTitle amber"><i></i>Preferiti</h2><div class="pcardList">${favs.map((p) => projRowHtml(p, { fav: true })).join('')}</div></section>`;
+    if (tree.length) {
+      html += `<section><div class="secRow"><h2 class="secTitle"><i></i>${reo ? 'Riordina' : 'Tutti i progetti'}</h2>${reo ? '<button class="btn sm primary" data-act="reorder">Fatto</button>' : tree.length > 1 ? `<button class="linkBtn" data-act="reorder">${ic('grip')}Riordina</button>` : ''}</div>
+        ${reo ? '<p class="hint">Trascina la maniglia. Lascia sopra la metà alta o bassa di un progetto per metterlo prima o dopo, al centro per metterlo dentro.</p>' : ''}
+        <div class="pcardList">${rows}</div></section>`;
+    } else html += emptyHtml('aspetta', 'Nessun progetto', 'I progetti raggruppano i task: lavoro, casa, un cliente.');
+    if (!reo && (nArch || nTrash)) {
+      html += `<section class="pAside">${nArch ? `<button class="pAsideBtn" data-act="archive">${ic('archive')}<span><b>Archiviati · ${nArch}</b><small>Nascosti da elenchi e promemoria. Si ripristinano.</small></span>${ic('right')}</button>` : ''}
+        ${nTrash ? `<button class="pAsideBtn" data-act="trash">${ic('trash')}<span><b>Cestino · ${nTrash}</b><small>Si svuota da solo dopo ${S.TRASH_DAYS} giorni.</small></span>${ic('right')}</button>` : ''}</section>`;
+    }
+    if (!reo) html += `<div class="projAdd"><button class="addCol" data-act="newProject">${ic('plus')}Nuovo progetto</button><button class="addCol" data-act="templates">${ic('copy')}Da un modello</button></div>`;
+    return html + '</div>';
   }
   function currentProject() {
     if (ui.project === 'none') return { id: 'none', name: 'Senza progetto', color: NO_PROJECT };
@@ -443,8 +521,9 @@
       const list = B.cols(real);
       const by = new Map(list.map((c) => [c.id, []]));
       for (const t of mine) { const c = B.colOf(t, list); if (c) by.get(c.id).push(t); }
+      // Task di un sottoprogetto (madre con i sottoprogetti): col suo nome.
       const card = (t) => `<button class="card ${t.status === 'done' ? 'done' : ''} ${prioCls(t)}" data-open="${t.id}" data-drag="${t.id}">
-            <span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, { project: false })}</button>`;
+            <span class="ttl">${esc(t.title || 'Senza titolo')}</span>${metaHtml(t, { project: t.project_id !== p.id })}</button>`;
       // Corsie per persona: una riga per chi è nel progetto, più «Nessuno».
       // Un task assegnato a due persone sta in entrambe le corsie.
       const ps = people(p.id);
@@ -480,14 +559,15 @@
     const o = mine.filter((t) => t.status !== 'done'), t0 = M.today();
     const done = mine.filter((t) => t.status === 'done').sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0)).slice(0, 50);
     let html = '<div class="list">';
-    html += section('In ritardo', o.filter(isLate).sort(byDue), { cls: 'late', meta: { project: false } });
-    html += section('Oggi', o.filter((t) => t.due_date === t0 && !isLate(t)).sort(byDue), { cls: 'amber', meta: { date: false, project: false } });
-    html += section('Prossimi giorni', o.filter((t) => t.due_date > t0).sort(byDue), { meta: { project: false } });
-    html += section('Senza data', o.filter((t) => !t.due_date).sort(byDue), { cls: 'muted', meta: { project: false } });
+    const pm = (t) => ({ project: t.project_id !== p.id });
+    html += section('In ritardo', o.filter(isLate).sort(byDue), { cls: 'late', meta: pm });
+    html += section('Oggi', o.filter((t) => t.due_date === t0 && !isLate(t)).sort(byDue), { cls: 'amber', meta: (t) => ({ date: false, ...pm(t) }) });
+    html += section('Prossimi giorni', o.filter((t) => t.due_date > t0).sort(byDue), { meta: pm });
+    html += section('Senza data', o.filter((t) => !t.due_date).sort(byDue), { cls: 'muted', meta: pm });
     if (!o.length) html += emptyHtml('dorme', 'Niente da fare', 'Tocca + per un task: finisce in questo progetto.');
     if (done.length) {
       html += `<section><h2 class="secTitle muted"><i></i><button data-act="toggleDone" aria-expanded="${ui.showDone}">Fatti · ${done.length} <span class="more">${ui.showDone ? 'Nascondi' : 'Mostra'}</span></button></h2>
-        ${ui.showDone ? `<div class="rows">${done.map((t) => rowHtml(t, { project: false })).join('')}</div>` : ''}</section>`;
+        ${ui.showDone ? `<div class="rows">${done.map((t) => rowHtml(t, pm(t))).join('')}</div>` : ''}</section>`;
     }
     return html + '</div>';
   }
@@ -775,13 +855,35 @@
         + item('progetti', 'Progetti', 0);
     const proj = ui.tab === 'progetto' && projectList().find((p) => p.id === ui.project);
     $('#deskPage').textContent = proj ? proj.name : ({ oggi: 'Oggi', prossimi: 'Prossimi', progetti: 'Progetti' })[ui.tab] || '';
-    const projs = projectList().map((p) => {
+    // Dentro un progetto, accanto al nome: preferito e menu del progetto.
+    $('#deskPageAct').innerHTML = proj && proj.id !== 'none'
+      ? `<button class="hIco ${isFav(proj.id) ? 'on' : ''}" data-pfav="${esc(proj.id)}" aria-pressed="${isFav(proj.id)}" title="${isFav(proj.id) ? 'Togli dai preferiti' : 'Aggiungi ai preferiti'}" aria-label="Preferito">${ic(isFav(proj.id) ? 'starF' : 'star')}</button><button class="hIco" data-pmore="${esc(proj.id)}" title="Menu del progetto" aria-label="Menu del progetto">${ic('more')}</button>` : '';
+    // Barra dei progetti: Senza progetto, preferiti, l'albero (i sottoprogetti
+    // si chiudono con la freccia), archiviati e cestino. Ogni progetto si
+    // trascina (ordine o dentro un altro), con il tasto destro ha il suo menu.
+    const projItem = (p, depth, fav) => {
       const n = open().filter((t) => inProject(t, p.id) && !isSub(t)).length;
-      const on = ui.tab === 'progetto' && ui.project === p.id;
-      return `<button class="railItem proj" data-proj="${esc(p.id)}" data-drop="proj:${p.id === 'none' ? '' : esc(p.id)}" aria-current="${on ? 'page' : 'false'}" style="--d:${p.depth || 0}"><i class="pdot" style="background:${esc(p.color)}"></i><span>${esc(p.name)}</span>${n ? `<span class="n">${n}</span>` : ''}</button>`;
-    }).join('');
-    $('#rail').innerHTML = `<div class="railSec"><span>Progetti</span><button class="railAdd" data-act="projects" aria-label="Gestisci progetti">${ic('plus')}</button></div>
-      <div class="railProj">${projs || '<p class="railHint">Nessun progetto</p>'}</div>
+      const on = ui.tab === 'progetto' && ui.project === p.id && !fav;
+      const kids = !fav && hasKids(p.id);
+      const closed = isClosed(p.id);
+      const shared = (p.people?.length || 0) > 1;
+      return `<button class="railItem proj" data-proj="${esc(p.id)}" data-drop="proj:${esc(p.id)}" ${fav ? '' : `data-pdrag="${esc(p.id)}" data-preo="${esc(p.id)}"`} aria-current="${on ? 'page' : 'false'}" style="--d:${fav ? 0 : depth}">`
+        + (fav ? '' : `<span class="ptw" ${kids ? `data-ptw="${esc(p.id)}" role="button" aria-expanded="${!closed}" aria-label="${closed ? 'Mostra' : 'Nascondi'} i sottoprogetti"` : 'aria-hidden="true"'}>${kids ? ic(closed ? 'right' : 'down') : ''}</span>`)
+        + `<i class="pdot" style="background:${esc(p.color)}"></i><span class="nm">${esc(p.name)}</span>${shared ? ic('people', 'psh') : ''}<span class="n">${n || ''}</span>`
+        + `<span class="pmore" data-pmore="${esc(p.id)}" role="button" aria-label="Menu di ${esc(p.name)}">${ic('more')}</span></button>`;
+    };
+    const tree = projTree();
+    const live = new Set(tree.map((x) => x.p.id));
+    const favs = S.prefs().fav.filter((id) => live.has(id)).map((id) => S.project(id));
+    const loose = open().filter((t) => !S.project(t.project_id) && !isSub(t)).length;
+    const nArch = S.archivedProjects().filter((p) => !p.parent_id || !S.project(p.parent_id)?.archived_at).length;
+    const nTrash = S.trashedProjects().filter((p) => !p.parent_id || !S.project(p.parent_id)?.trashed_at).length;
+    $('#rail').innerHTML = (loose ? `<button class="railItem proj inbox" data-proj="none" data-drop="proj:" aria-current="${ui.tab === 'progetto' && ui.project === 'none' ? 'page' : 'false'}">${ic('inbox')}<span class="nm">Senza progetto</span><span class="n">${loose}</span></button>` : '')
+      + (favs.length ? `<div class="railSec"><span>Preferiti</span></div><div class="railProj">${favs.map((p) => projItem(p, 0, true)).join('')}</div>` : '')
+      + `<div class="railSec"><span>Progetti</span><button class="railAdd" data-act="newProject" aria-label="Nuovo progetto" title="Nuovo progetto">${ic('plus')}</button></div>
+      <div class="railProj">${tree.filter((x) => !underClosed(x.p)).map((x) => projItem(x.p, x.depth, false)).join('') || '<p class="railHint">Nessun progetto</p>'}</div>`
+      + (nArch || nTrash ? `<div class="railMore">${nArch ? `<button data-act="archive">${ic('archive')}Archiviati · ${nArch}</button>` : ''}${nTrash ? `<button data-act="trash">${ic('trash')}Cestino · ${nTrash}</button>` : ''}</div>` : '')
+      + `
       <div class="railSec"><span>Sveglie</span><button class="railAdd" data-act="newAlarm" aria-label="Nuova sveglia">${ic('plus')}</button></div>
       <div class="railAlarms">${S.alarms().map((a) => { const at = M.nextAlarm(a); return `<button class="railItem alarm ${at ? '' : 'off'}" data-open-alarm="${esc(a.id)}" title="${esc(at ? 'Suona ' + inLabel(at) : 'Spenta')}"><b>${esc(a.time)}</b><span>${esc(a.label || M.daysLabel(a.days))}</span></button>`; }).join('') || '<p class="railHint">Nessuna sveglia</p>'}</div>
       <div class="railDay"><div class="kick"><i class="amber"></i>${esc(cap(longDate(t0)))}</div>
@@ -930,13 +1032,22 @@
       const p = currentProject();
       const mom = p.parent_id && S.project(p.parent_id);
       const kids = S.projects().filter((x) => x.parent_id === p.id);
+      const real = p.id !== 'none';
+      // Sul telefono preferito e menu stanno accanto al titolo (sul PC nell'header).
+      const acts = real ? `<span class="hActs"><button class="iconBtn ${isFav(p.id) ? 'on' : ''}" data-pfav="${esc(p.id)}" aria-pressed="${isFav(p.id)}" aria-label="Preferito">${ic(isFav(p.id) ? 'starF' : 'star')}</button><button class="iconBtn" data-pmore="${esc(p.id)}" aria-label="Menu del progetto">${ic('more')}</button></span>` : '';
+      const left = p.target_date ? Math.round((M.parseYmd(p.target_date) - M.parseYmd(M.today())) / 86400000) : null;
+      const info = real && (p.status || p.target_date) ? `<div class="pInfo">${p.status ? `<span class="pBad st-${esc(p.status)}">${PSTATUS[p.status]}</span>` : ''}${p.target_date ? `<span class="${left < 0 && p.status !== 'done' ? 'late' : ''}">${ic('flag')}Obiettivo: ${esc(relDate(p.target_date).toLowerCase())}${left > 1 ? ` · tra ${left} giorni` : left < -1 && p.status !== 'done' ? ` · ${-left} giorni fa` : ''}</span>` : ''}</div>` : '';
       return `${mom ? `<button class="crumb" data-proj="${esc(mom.id)}">${ic('left')}${esc(projPath(mom.id))}</button>` : ''}
-        <div class="hRow"><h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1>${p.people?.length > 1 ? `<button class="peopleBtn" data-act="workload" title="Carico di lavoro" aria-label="Carico di lavoro: ${p.people.length} persone">${p.people.slice(0, 4).map((x) => `<span class="av">${esc(initials(x.name))}</span>`).join('')}${p.people.length > 4 ? `<span class="av more">+${p.people.length - 4}</span>` : ''}</button>` : ''}</div>
-        ${kids.length ? `<div class="subProjs" aria-label="Sottoprogetti">${kids.map((k) => `<button class="chip" data-proj="${esc(k.id)}"><i class="sw" style="background:${esc(k.color)}"></i>${esc(k.name)}</button>`).join('')}</div>` : ''}
+        <div class="hRow"><h1><i class="sq" style="background:${esc(p.color)}"></i>${esc(p.name)}</h1>${p.people?.length > 1 ? `<button class="peopleBtn" data-act="workload" title="Carico di lavoro" aria-label="Carico di lavoro: ${p.people.length} persone">${p.people.slice(0, 4).map((x) => `<span class="av">${esc(initials(x.name))}</span>`).join('')}${p.people.length > 4 ? `<span class="av more">+${p.people.length - 4}</span>` : ''}</button>` : ''}${acts}</div>
+        ${real && p.description ? `<p class="pDesc">${esc(p.description)}</p>` : ''}${info}
+        ${kids.length ? `<div class="subProjs" aria-label="Sottoprogetti">${kids.map((k) => `<button class="chip" data-proj="${esc(k.id)}"><i class="sw" style="background:${esc(k.color)}"></i>${esc(k.name)}</button>`).join('')}
+          ${canWriteP(p) && depthOf(p.id) < 4 ? `<button class="chip dashed" data-act="newSub">${ic('plus')}Sottoprogetto</button>` : ''}
+          <button class="chip subsTgl" data-psubs="${esc(p.id)}" aria-pressed="${withSubs(p.id)}" title="Mostra qui anche i task dei sottoprogetti">${withSubs(p.id) ? ic('check') : ''}Con i sottoprogetti</button></div>` : ''}
         <div class="hRow2">${seg('projview', [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt']], ui.projView)}${ui.projView === 'kanban' && p.people?.length > 1 ? `<button class="btn sm swimBtn" data-act="swim" aria-pressed="${!!ui.swim}" title="Una riga per persona">${ic('subs')}Corsie</button>` : ''}</div>`;
     }
     const heading = { oggi: 'Oggi', prossimi: 'Prossimi', sveglie: 'Sveglie', progetti: 'Progetti' }[ui.tab];
     let right = '';
+    if (ui.tab === 'progetti' && !ui.reorder) right = `<button class="btn sm hNewProj" data-act="newProject">${ic('plus')}Progetto</button>`;
     if (ui.tab === 'prossimi' && !desk()) right = seg('cal', [['week', 'Settimana'], ['month', 'Mese']], ui.cal);
     // Sul PC larghi giornata e Raptor stanno in basso a sinistra (renderRail).
     const d = ui.tab === 'oggi' && !desk() ? today() : null;
@@ -978,6 +1089,7 @@
     if ((sw.row && sw.on) || drag.active || gd.on) { renderLater = true; return; }
     renderLater = false;
     kidIndex = null;
+    famCache = new Map();
     evCache = new Map();
     if (ui.tab === 'progetto' && !currentProject()) ui.tab = 'progetti';
     // Sul PC le sveglie stanno nella colonna a sinistra: niente scheda.
@@ -1027,6 +1139,9 @@
 
   function go(tab, extra = {}) {
     sel.clear();
+    if (tab !== 'progetti') ui.reorder = false;
+    // Il progetto si apre nella vista che aveva l'ultima volta.
+    if (tab === 'progetto' && extra.project && S.prefs().views[extra.project]) extra = { projView: S.prefs().views[extra.project], ...extra };
     Object.assign(ui, { tab, showDone: false }, extra);
     save('raptor.tab', tab);
     if (ui.project) save('raptor.openProject', ui.project);
@@ -1056,8 +1171,12 @@
     // Selezione multipla: con task selezionati (o Ctrl/⌘) un tocco seleziona.
     const pk = e.target.closest('#main [data-open], #main [data-toggle]');
     if (pk && (sel.size || ((e.ctrlKey || e.metaKey) && !S.isApp))) { e.preventDefault(); return pick(pk.dataset.open || pk.dataset.toggle); }
-    const t = e.target.closest('[data-open-ev],[data-new-ev],[data-open-alarm],[data-quick],[data-toggle],[data-open],[data-tab],[data-proj],[data-act],[data-day],[data-goday],[data-cal],[data-projview],[data-new-date],[data-new-col],[data-coledit]');
-    if (!t || t.closest('dialog') || t.closest('#intro')) return;
+    const t = e.target.closest('[data-pmore],[data-ptw],[data-pfav],[data-psubs],[data-open-ev],[data-new-ev],[data-open-alarm],[data-quick],[data-toggle],[data-open],[data-tab],[data-proj],[data-act],[data-day],[data-goday],[data-cal],[data-projview],[data-new-date],[data-new-col],[data-coledit]');
+    if (!t || t.closest('dialog') || t.closest('#intro') || t.closest('.ctx')) return;
+    if (t.dataset.pmore) { e.preventDefault(); return projectMenuFrom(t, t.dataset.pmore, e); }
+    if (t.dataset.ptw) { e.preventDefault(); togglePref('closed', t.dataset.ptw); return; }
+    if (t.dataset.pfav) return toggleFav(t.dataset.pfav);
+    if (t.dataset.psubs) return togglePref('nosubs', t.dataset.psubs);
     if (t.dataset.openEv) return openEvent(S.event(t.dataset.openEv), {}, t.dataset.evDay);
     if (t.dataset.newEv) return openEvent(null, { start_date: t.dataset.newEv, end_date: t.dataset.newEv });
     if (t.dataset.openAlarm) return openAlarm(S.alarm(t.dataset.openAlarm), {}, t.dataset.alDay);
@@ -1069,7 +1188,13 @@
     if (t.dataset.day) { ui.sel = ui.sel === t.dataset.day ? null : t.dataset.day; const d = M.parseYmd(t.dataset.day); if (ui.cal === 'month') ui.month = { y: d.getFullYear(), m: d.getMonth() }; return render(); }
     if (t.dataset.goday) { const d = M.parseYmd(t.dataset.goday); return go('prossimi', { sel: t.dataset.goday, month: { y: d.getFullYear(), m: d.getMonth() } }); }
     if (t.dataset.cal) { ui.cal = t.dataset.cal; save('raptor.cal', ui.cal); if (ui.cal === 'week' && ui.sel && (ui.sel <= M.today() || ui.sel > M.addDays(M.today(), 7))) ui.sel = null; return render(); }
-    if (t.dataset.projview) { ui.projView = t.dataset.projview; save('raptor.projView', ui.projView); return render(); }
+    if (t.dataset.projview) {
+      ui.projView = t.dataset.projview;
+      save('raptor.projView', ui.projView);
+      // Ogni progetto ricorda la sua vista (anche sugli altri dispositivi).
+      if (ui.tab === 'progetto' && S.project(ui.project) && S.prefs().views[ui.project] !== ui.projView) S.setPrefs((pf) => { pf.views[ui.project] = ui.projView; });
+      return render();
+    }
     if (t.dataset.newCol) {
       const c = B.cols(S.project(ui.project)).find((x) => x.id === t.dataset.newCol);
       const lane = Number(t.dataset.newLane);
@@ -1086,7 +1211,11 @@
     if (a === 'gDay' || a === 'gWeek') { ui.gZoom = a === 'gWeek' ? 'week' : 'day'; save('raptor.gZoom', ui.gZoom); render(); }
     if (a === 'gDone') { ui.gDone = !ui.gDone; render(); }
     if (a === 'back') go('progetti');
-    if (a === 'projects') openProjects();
+    if (a === 'newProject') openProjectForm(null);
+    if (a === 'newSub') openProjectForm(null, { parent: ui.project });
+    if (a === 'archive') openArchive();
+    if (a === 'trash') openTrash();
+    if (a === 'reorder') { ui.reorder = !ui.reorder; render(); }
     if (a === 'cmd') openCmd();
     if (a === 'settings') openSettings();
     if (a === 'search') $('#btnSearch').click();
@@ -2216,57 +2345,633 @@
   const head = (title) => `<div class="grab"></div><div class="sheetHead"><h2 id="sideSheetTitle">${title}</h2><button type="button" class="iconBtn" data-side-close aria-label="Chiudi">${ic('close')}</button></div>`;
 
   const SWATCHES = ['#2f6f9f', '#5b8c5a', '#b15a3c', '#6b4f9c', '#d98c00', '#c0392b', '#0f766e', '#6b7280'];
-  function openProjects() {
+  const SWATCH_NAMES = ['Blu', 'Verde', 'Terracotta', 'Viola', 'Ambra', 'Rosso', 'Petrolio', 'Grigio'];
+
+  // ── Progetti: nuovo, impostazioni, menu ─────────────────────
+  // Tutto parte dal progetto: il menu ⋯ (o il tasto destro sul PC, la
+  // pressione lunga sul telefono) e la scheda Impostazioni progetto con
+  // Generale, Persone, Link e Webhook.
+  const projKick = (p, label) => `<span class="pKick"><i style="background:${esc(p.color)}"></i>${label}</span>`;
+  function projTabs(p, tab) {
+    if (!p || !S.hasServer()) return '';
+    const tabs = [['general', 'Generale'], ['people', 'Persone'], ...(S.manages(p) ? [['links', 'Link'], ['hooks', 'Webhook']] : [])];
+    const n = p.people?.length || 0;
+    return `<div class="seg mini pTabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" data-ptab="${k}" aria-pressed="${tab === k}">${l}${k === 'people' && n > 1 ? ` <span class="cnt">${n}</span>` : ''}</button>`).join('')}</div>`;
+  }
+  const projSheetHead = (p, tab) => `<div class="grab"></div><div class="sheetHead"><h2 id="sideSheetTitle">${projKick(p, 'Impostazioni progetto')}${esc(p.name)}</h2><button type="button" class="iconBtn" data-side-close aria-label="Chiudi">${ic('close')}</button></div>${projTabs(p, tab)}`;
+  const openProjectSettings = (pid, tab = 'general') => (tab !== 'general' && S.hasServer() ? openShare(pid, tab) : openProjectForm(pid));
+
+  // Nuovo progetto, o la scheda Generale: nome, madre, colore, vista,
+  // obiettivo, stato, descrizione. Preferito, vista e sottoprogetti sono
+  // scelte di chi guarda: le cambia anche chi non gestisce il progetto.
+  function openProjectForm(pid, { parent = null } = {}) {
+    const p = pid ? S.project(pid) : null;
+    if (pid && !p) return;
+    const isNew = !p;
+    const can = isNew || S.manages(p);
+    const mom = isNew && parent ? S.project(parent) : null;
+    const used = S.allProjects().map((x) => x.color);
+    const v = {
+      name: p ? p.name : '', parent: p ? p.parent_id || '' : mom ? mom.id : '',
+      color: (p ? p.color : mom ? mom.color : SWATCHES.find((c) => !used.includes(c)) || SWATCHES[0]).toLowerCase(),
+      view: (p && S.prefs().views[p.id]) || (isNew ? 'kanban' : ui.projView),
+      target: p?.target_date || '', status: p?.status || '', desc: p?.description || '',
+      fav: p ? isFav(p.id) : false, subs: p ? withSubs(p.id) : true,
+    };
+    const fam = p ? new Set(S.family(p.id)) : new Set();
+    const h = p ? heightOf(p.id) : 0;
+    const parents = projTree().filter((x) => !fam.has(x.p.id) && x.depth + 1 + h <= 4 && canWriteP(x.p));
+    if (v.parent && !parents.some((x) => x.p.id === v.parent) && S.project(v.parent)) parents.unshift({ p: S.project(v.parent), path: projPath(v.parent) });
+    const kids = p ? S.projects().filter((x) => x.parent_id === p.id) : [];
     const body = $('#sideBody');
-    const draw = () => {
-      body.innerHTML = head('Progetti') + `<div class="setList">
-        <form class="projRow" id="newProj"><label class="sr" for="np">Nuovo progetto</label><input class="inp" id="np" placeholder="Nome del nuovo progetto" maxlength="120" required><button class="btn primary sm" type="submit">Aggiungi</button></form>
-        <button class="btn sm" data-ptpls="1">${ic('copy')}Da un modello</button>
-        ${S.projects().length ? '<p class="hint">I tuoi progetti: tocca un nome per rinominarlo.</p>' : ''}
-        ${projTree().map(({ p, depth }) => p.owner ? `<div class="projRow" style="--d:${depth}">
-          <i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt grow"><b>${esc(p.name)}</b><small>Condiviso da ${esc(p.owner)} · ${esc(ROLE_LABEL[p.role] || 'Lettura e scrittura')}</small></div>
-          <button class="btn sm" data-pshare="${p.id}">Persone</button>
-        </div>` : `<div class="projRow">
-          <label class="sr" for="pc-${p.id}">Colore di ${esc(p.name)}</label><input type="color" id="pc-${p.id}" value="${esc(p.color)}" data-pcolor="${p.id}">
-          <label class="sr" for="pn-${p.id}">Nome</label><input class="inp" id="pn-${p.id}" value="${esc(p.name)}" data-pname="${p.id}" maxlength="120">
-          <label class="sr" for="pp-${p.id}">Dentro a</label><select class="inp sm pParent" id="pp-${p.id}" data-pparent="${p.id}" title="Dentro a"><option value="">In cima</option>${projTree().filter((x) => !projFamily(p.id).has(x.p.id) && x.depth < 4 && !readOnly(x.p.id)).map((x) => `<option value="${esc(x.p.id)}" ${x.p.id === p.parent_id ? 'selected' : ''}>${esc(x.path)}</option>`).join('')}</select>
-          ${S.hasServer() ? `<button class="iconBtn" data-pshare="${p.id}" aria-label="Condividi ${esc(p.name)}">${ic('people')}${p.members ? `<span class="badge">${p.members}</span>` : ''}</button>` : ''}
-          ${S.hasServer() ? `<button class="iconBtn" data-ptpl="${p.id}" aria-label="Salva ${esc(p.name)} come modello" title="Salva come modello">${ic('copy')}</button>` : ''}
-          <button class="iconBtn" data-pdel="${p.id}" aria-label="Elimina ${esc(p.name)}">${ic('close')}</button>
-        </div>`).join('') || '<p class="hint">Nessun progetto. I progetti raggruppano i task e li colorano nelle viste.</p>'}
-      </div>`;
-      $('#newProj', body).addEventListener('submit', (e) => {
-        e.preventDefault();
-        const name = $('#np', body).value.trim();
-        if (!name) return;
-        S.saveProject({ name, color: SWATCHES[S.projects().length % SWATCHES.length] });
-        draw();
-        $('#np', body).focus();
-      });
-    };
     body.oninput = null;
-    body.onchange = (e) => {
-      const el = e.target;
-      if (el.dataset.pname) S.saveProject({ id: el.dataset.pname, name: el.value.trim() || 'Senza nome' });
-      if (el.dataset.pcolor) S.saveProject({ id: el.dataset.pcolor, color: el.value });
-      if (el.dataset.pparent !== undefined) { S.saveProject({ id: el.dataset.pparent, parent_id: el.value || null }); draw(); }
+    const dis = can ? '' : 'disabled';
+    const seg = (key, items, cur, off = false) => `<div class="seg mini" role="group">${items.map(([k, l]) => `<button type="button" data-${key}="${k}" aria-pressed="${cur === k}" ${off ? 'disabled' : ''}>${l}</button>`).join('')}</div>`;
+    const tgl = (k, title, sub, on) => `<button type="button" class="tglRow" data-ptgl="${k}" aria-pressed="${on}"><span class="txt"><b>${title}</b><small>${sub}</small></span><span class="switch" aria-hidden="true"></span></button>`;
+    const swatches = () => {
+      const other = !SWATCHES.includes(v.color);
+      return `<div class="swatches" role="radiogroup" aria-label="Colore">${SWATCHES.map((c, i) => `<button type="button" class="swb" role="radio" data-sw="${c}" aria-checked="${v.color === c}" aria-label="${SWATCH_NAMES[i]}" style="background:${c}" ${dis}>${v.color === c ? ic('check') : ''}</button>`).join('')}
+        <label class="swOther ${other ? 'on' : ''}" title="Un altro colore">${other ? `<i style="background:${esc(v.color)}">${ic('check')}</i>` : ''}<input type="color" value="${esc(v.color)}" data-swother ${dis}><span>Altro…</span></label></div>`;
     };
+    const grab = () => {
+      const f = $('#pForm', body);
+      if (!f) return;
+      v.name = f.name.value; v.parent = f.parent.value;
+      if (f.desc) v.desc = f.desc.value;
+      if (f.target) v.target = f.target.value;
+    };
+    const draw = () => {
+      body.innerHTML = (isNew ? head(mom ? `Nuovo sottoprogetto in ${esc(mom.name)}` : 'Nuovo progetto') : projSheetHead(p, 'general')) + `<form class="setList pForm" id="pForm" novalidate>
+        ${!isNew && !can ? `<p class="hint">${p.owner ? `Condiviso da ${esc(p.owner)} · ` : ''}${esc(ROLE_LABEL[p.role] || '')}. Nome, colore e stato li cambia chi gestisce il progetto.</p>` : ''}
+        <div class="grid2 pG"><label class="field"><span>Nome</span><input class="inp" name="name" maxlength="120" required value="${esc(v.name)}" ${dis} placeholder="Es. Ristrutturazione cucina" autocomplete="off"></label>
+          <label class="field"><span>Dentro a</span><select class="inp" name="parent" ${dis}><option value="">In cima</option>${parents.map((x) => `<option value="${esc(x.p.id)}" ${x.p.id === v.parent ? 'selected' : ''}>${esc(x.path)}</option>`).join('')}</select></label></div>
+        <div class="field"><span>Colore</span>${swatches()}</div>
+        <div class="grid2 pG"><div class="field"><span>Si apre in</span>${seg('pview', [['kanban', 'Kanban'], ['list', 'Elenco'], ['gantt', 'Gantt']], v.view)}</div>
+          ${isNew ? '' : `<label class="field"><span>Obiettivo (facoltativo)</span><input class="inp" type="date" name="target" value="${esc(v.target)}" ${dis}></label>`}</div>
+        ${isNew ? '' : `<div class="field"><span>Stato</span>${seg('pstatus', Object.entries(PSTATUS), v.status, !can)}</div>
+        <label class="field"><span>Descrizione</span><textarea class="inp" name="desc" maxlength="4000" rows="2" ${dis} placeholder="A cosa serve, link utili…">${esc(v.desc)}</textarea></label>`}
+        ${kids.length ? tgl('subs', 'Mostra i task dei sottoprogetti', `Kanban, Elenco e Gantt di ${esc(p.name)} includono ${esc(kids.map((k) => k.name).join(', '))}`, v.subs) : ''}
+        ${tgl('fav', 'Preferito', "In cima alla barra e all'elenco dei progetti", v.fav)}
+        <div class="pFoot">${isNew ? `<button type="button" class="btn sm" data-ptpls="1">${ic('copy')}Da un modello</button>`
+          : `${can ? `<button type="button" class="btn sm" data-parch="1">${ic('archive')}Archivia</button>` : ''}${S.owns(p) ? `<button type="button" class="btn sm danger" data-pdel="1">${ic('trash')}Elimina…</button>` : S.hasServer() ? `<button type="button" class="btn sm danger" data-pleave="1">${ic('exit')}Lascia</button>` : ''}`}
+          <span class="grow"></span><button class="btn primary" type="submit">${isNew ? 'Crea progetto' : 'Salva'}</button></div>
+      </form>`;
+      $('#pForm', body).onsubmit = submit;
+    };
+    const submit = (e) => {
+      e.preventDefault();
+      grab();
+      const name = v.name.trim();
+      if (can && !name) { $('#pForm', body).name.focus(); return; }
+      if (isNew) {
+        const np = S.saveProject({ name, color: v.color, parent_id: v.parent || null });
+        S.setPrefs((pf) => {
+          pf.views[np.id] = v.view;
+          if (v.fav) pf.fav.push(np.id);
+          if (v.parent) pf.closed = pf.closed.filter((x) => x !== v.parent);
+        });
+        side.close();
+        toast(`Creato «${name}»`);
+        go('progetto', { project: np.id, projView: v.view });
+        return;
+      }
+      const patch = {};
+      if (can) {
+        if (name !== p.name) patch.name = name;
+        if (v.color !== String(p.color).toLowerCase()) patch.color = v.color;
+        if ((v.parent || null) !== (p.parent_id || null)) patch.parent_id = v.parent || null;
+        if (v.desc.trim() !== (p.description || '')) patch.description = v.desc.trim() || null;
+        if ((v.status || null) !== (p.status || null)) patch.status = v.status || null;
+        if ((v.target || null) !== (p.target_date || null)) patch.target_date = v.target || null;
+        if (Object.keys(patch).length) S.saveProject({ id: p.id, ...patch });
+      }
+      S.setPrefs((pf) => {
+        pf.views[p.id] = v.view;
+        const f = pf.fav.includes(p.id);
+        if (v.fav && !f) pf.fav.push(p.id);
+        if (!v.fav && f) pf.fav = pf.fav.filter((x) => x !== p.id);
+        pf.nosubs = pf.nosubs.filter((x) => x !== p.id);
+        if (!v.subs) pf.nosubs.push(p.id);
+      });
+      if (ui.tab === 'progetto' && ui.project === p.id) ui.projView = v.view;
+      side.close();
+      if (patch.status === 'done') toast(`«${name}» concluso: archiviarlo?`, 'Archivia', () => archiveWithUndo(p.id));
+      else toast('Salvato');
+    };
+    body.onchange = (e) => { if (e.target.matches('[data-swother]')) { grab(); v.color = e.target.value.toLowerCase(); draw(); } };
     body.onclick = (e) => {
-      const sh = e.target.closest('[data-pshare]');
-      if (sh) return openShare(sh.dataset.pshare);
-      if (e.target.closest('[data-ptpls]')) return openTemplates();
-      const tp = e.target.closest('[data-ptpl]');
-      if (tp) return saveAsTemplate(tp.dataset.ptpl);
-      const b = e.target.closest('[data-pdel]');
-      if (!b) return;
-      const p = S.project(b.dataset.pdel);
-      if (p && confirm(`Eliminare il progetto "${p.name}"? I suoi task restano, senza progetto.`)) { S.deleteProject(p.id); draw(); }
+      const b = e.target.closest('[data-sw],[data-pview],[data-pstatus],[data-ptgl],[data-ptab],[data-ptpls],[data-parch],[data-pdel],[data-pleave]');
+      if (!b || b.disabled) return;
+      const d = b.dataset;
+      if (d.ptab) return d.ptab === 'general' ? null : openProjectSettings(p.id, d.ptab);
+      if (d.ptpls) return openTemplates();
+      if (d.parch) { side.close(); return archiveWithUndo(p.id); }
+      if (d.pdel) return openDeleteProject(p.id);
+      if (d.pleave) return leaveProject(p.id);
+      grab();
+      if (d.sw) v.color = d.sw;
+      if (d.pview) v.view = d.pview;
+      if (d.pstatus) v.status = v.status === d.pstatus ? '' : d.pstatus;
+      if (d.ptgl) v[d.ptgl] = !v[d.ptgl];
+      draw();
     };
     draw();
     if (!side.open) side.showModal();
-    // Il cursore va sul nuovo progetto: scrivere subito non rinomina quello esistente.
-    $('#np', body).focus();
+    if (isNew) $('#pForm [name=name]', body).focus();
   }
+
+  function toggleFav(pid) {
+    const p = S.project(pid);
+    if (!p) return;
+    togglePref('fav', pid);
+    toast(isFav(pid) ? `«${p.name}» nei preferiti` : `«${p.name}» tolto dai preferiti`);
+  }
+  function archiveWithUndo(pid) {
+    const p = S.project(pid);
+    if (!p || !S.manages(p)) return;
+    const fam = S.family(pid);
+    S.archiveProject(pid, true);
+    if (ui.tab === 'progetto' && fam.includes(ui.project)) go('progetti');
+    toast(`Archiviato «${p.name}»`, 'Annulla', () => S.archiveProject(pid, false));
+  }
+  function duplicate(pid) {
+    const np = S.duplicateProject(pid);
+    if (np) toast(`Creato «${np.name}»`, 'Apri', () => go('progetto', { project: np.id }));
+  }
+  async function leaveProject(pid) {
+    const p = S.project(pid), me = S.me() || ui.user?.id;
+    if (!p || !me || !confirm(`Lasciare il progetto «${p.name}»? Non vedrai più i suoi task.`)) return;
+    try {
+      await S.api(`/api/projects/${encodeURIComponent(pid)}/members/${me}`, { method: 'DELETE' });
+      await S.sync();
+      if (side.open) side.close();
+      if (ui.tab === 'progetto' && ui.project === pid) go('progetti');
+      toast('Hai lasciato il progetto');
+    } catch (err) { toast(err.message); }
+  }
+
+  // Elimina: nel cestino con tutto (si recupera per 30 giorni) oppure solo il
+  // progetto, con i task che restano senza progetto. Entrambe con Annulla.
+  function openDeleteProject(pid) {
+    const p = S.project(pid);
+    if (!p || !S.owns(p)) return;
+    const fam = new Set(S.family(pid));
+    const nT = S.allTasks().filter((t) => fam.has(t.project_id) && !t.parent_id).length;
+    const nK = fam.size - 1;
+    const what = [`${nT} ${nT === 1 ? 'task' : 'task'}`, nK ? `${nK} ${nK === 1 ? 'sottoprogetto' : 'sottoprogetti'}` : ''].filter(Boolean).join(' e ');
+    const body = $('#sideBody');
+    body.oninput = null; body.onchange = null;
+    body.innerHTML = head(`Eliminare «${esc(p.name)}»?`) + `<div class="setList delChoice">
+      <button type="button" class="delOpt danger" data-dch="trash">${ic('trash')}<span><b>Sposta nel cestino</b><small>Il progetto con ${esc(what)}. Si recupera dal cestino per ${S.TRASH_DAYS} giorni, poi sparisce.</small></span></button>
+      <button type="button" class="delOpt" data-dch="only">${ic('close')}<span><b>Elimina solo il progetto</b><small>I task restano, senza progetto${nK ? '; i sottoprogetti salgono di un livello' : ''}.</small></span></button>
+      <div class="btns"><button type="button" class="btn grow" data-side-close>Annulla</button></div></div>`;
+    body.onclick = (e) => {
+      const b = e.target.closest('[data-dch]');
+      if (!b) return;
+      side.close();
+      if (ui.tab === 'progetto' && fam.has(ui.project)) go('progetti');
+      if (b.dataset.dch === 'trash') {
+        S.trashProject(pid, true);
+        return toast(`Nel cestino: «${p.name}»`, 'Annulla', () => S.trashProject(pid, false));
+      }
+      const tasks = S.allTasks().filter((t) => t.project_id === pid).map((t) => t.id);
+      const kids = S.allProjects().filter((x) => x.parent_id === pid).map((x) => x.id);
+      S.deleteProject(pid);
+      toast(`Eliminato «${p.name}»: i task restano`, 'Annulla', () => {
+        S.saveProject({ id: pid, deleted: 0 });
+        for (const id of tasks) S.saveTask({ id, project_id: pid });
+        for (const id of kids) S.saveProject({ id, parent_id: pid });
+      });
+    };
+    if (!side.open) side.showModal();
+  }
+
+  // Archiviati e cestino: un elenco con Ripristina. Si mostrano solo i
+  // progetti in cima (i sottoprogetti seguono la madre).
+  function openArchive() {
+    const body = $('#sideBody');
+    body.oninput = null; body.onchange = null;
+    const draw = () => {
+      const list = S.archivedProjects().filter((p) => !p.parent_id || !S.project(p.parent_id)?.archived_at);
+      body.innerHTML = head('Progetti archiviati') + `<div class="setList">
+        <p class="hint">Nascosti da barra, elenchi, ricerca e promemoria, con i loro task. Ripristinati tornano come prima.</p>
+        ${list.map((p) => { const fam = new Set(S.family(p.id)); const n = S.allTasks().filter((t) => fam.has(t.project_id) && !t.parent_id && t.status !== 'done').length;
+          return `<div class="setRow"><i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt"><b>${esc(p.name)}</b><small>Archiviato ${esc(relDate(M.ymd(new Date(p.archived_at))).toLowerCase())} · ${n} task aperti${fam.size > 1 ? ` · ${fam.size - 1} sottoprogetti` : ''}</small></div>
+          ${S.manages(p) ? `<button class="btn sm" data-unarch="${esc(p.id)}">Ripristina</button>` : ''}${S.owns(p) ? `<button class="iconBtn" data-adel="${esc(p.id)}" aria-label="Elimina ${esc(p.name)}">${ic('trash')}</button>` : ''}</div>`; }).join('') || '<p class="hint">Nessun progetto archiviato.</p>'}</div>`;
+    };
+    body.onclick = (e) => {
+      const u = e.target.closest('[data-unarch]'), d = e.target.closest('[data-adel]');
+      if (u) { const p = S.project(u.dataset.unarch); S.archiveProject(p.id, false); toast(`Ripristinato «${p.name}»`, 'Apri', () => go('progetto', { project: p.id })); draw(); }
+      if (d) openDeleteProject(d.dataset.adel);
+    };
+    draw();
+    if (!side.open) side.showModal();
+  }
+  function openTrash() {
+    const body = $('#sideBody');
+    body.oninput = null; body.onchange = null;
+    let sure = null;
+    const draw = () => {
+      const list = S.trashedProjects().filter((p) => !p.parent_id || !S.project(p.parent_id)?.trashed_at);
+      body.innerHTML = head('Cestino') + `<div class="setList">
+        <p class="hint">I progetti eliminati restano qui ${S.TRASH_DAYS} giorni con i loro task, poi spariscono per sempre.</p>
+        ${list.map((p) => { const left = Math.max(0, S.TRASH_DAYS - Math.floor((Date.now() - p.trashed_at) / 86400000)); const fam = new Set(S.family(p.id)); const n = S.allTasks().filter((t) => fam.has(t.project_id) && !t.parent_id).length;
+          return `<div class="setRow"><i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt"><b>${esc(p.name)}</b><small>${n} task · sparisce ${left <= 1 ? 'domani' : `tra ${left} giorni`}</small></div>
+          <button class="btn sm" data-untrash="${esc(p.id)}">Ripristina</button><button class="btn sm ${sure === p.id ? 'dangerFill' : 'danger'}" data-tkill="${esc(p.id)}">${sure === p.id ? 'Conferma' : 'Elimina ora'}</button></div>`; }).join('') || '<p class="hint">Il cestino è vuoto.</p>'}</div>`;
+    };
+    body.onclick = (e) => {
+      const u = e.target.closest('[data-untrash]'), k = e.target.closest('[data-tkill]');
+      if (u) { const p = S.project(u.dataset.untrash); S.trashProject(p.id, false); toast(`Ripristinato «${p.name}»`, 'Apri', () => go('progetto', { project: p.id })); sure = null; draw(); }
+      if (k) {
+        if (sure !== k.dataset.tkill) { sure = k.dataset.tkill; return draw(); }
+        const p = S.project(sure);
+        S.destroyProject(sure); sure = null;
+        toast(`Eliminato per sempre «${p.name}»`);
+        draw();
+      }
+    };
+    draw();
+    if (!side.open) side.showModal();
+  }
+
+  // Le voci del menu di un progetto (PC: tasto destro o ⋯; telefono: foglio).
+  function tidy(items) {
+    const out = [];
+    for (const it of items) if (!it.sep || (out.length && !out[out.length - 1].sep)) out.push(it);
+    while (out.length && out[out.length - 1].sep) out.pop();
+    return out;
+  }
+  function projectItems(pid) {
+    const p = S.project(pid);
+    if (!p) return null;
+    const m = S.manages(p), own = S.owns(p), fav = isFav(pid);
+    return tidy([
+      { key: 'edit', label: m ? 'Modifica progetto…' : 'Impostazioni progetto…', icon: 'edit', run: () => openProjectSettings(pid) },
+      ...(canWriteP(p) && depthOf(pid) < 4 ? [{ key: 'sub', label: 'Nuovo sottoprogetto', icon: 'sub', run: () => openProjectForm(null, { parent: pid }) }] : []),
+      { key: 'fav', label: fav ? 'Togli dai preferiti' : 'Aggiungi ai preferiti', icon: fav ? 'starF' : 'star', run: () => toggleFav(pid) },
+      ...(hasKids(pid) ? [{ key: 'subs', label: 'Con i task dei sottoprogetti', icon: 'subs', checked: withSubs(pid), run: () => togglePref('nosubs', pid) }] : []),
+      ...(S.hasServer() ? [{ key: 'share', label: m ? 'Condividi…' : 'Persone…', icon: 'people', run: () => openProjectSettings(pid, 'people') }] : []),
+      { sep: 1 },
+      { key: 'dup', label: 'Duplica', icon: 'copy', run: () => duplicate(pid) },
+      ...(S.hasServer() ? [{ key: 'tpl', label: 'Salva come modello…', icon: 'tpl', run: () => saveAsTemplate(pid) }] : []),
+      { sep: 1 },
+      ...(m ? [{ key: 'arch', label: 'Archivia', icon: 'archive', run: () => archiveWithUndo(pid) }] : []),
+      ...(own ? [{ key: 'del', label: 'Elimina…', icon: 'trash', danger: true, run: () => openDeleteProject(pid) }]
+        : S.hasServer() ? [{ key: 'leave', label: 'Lascia il progetto', icon: 'exit', danger: true, run: () => leaveProject(pid) }] : []),
+    ]);
+  }
+  // Dal ⋯: sul PC il menu sotto il pulsante, al tocco il foglio dal basso.
+  function projectMenuFrom(el, pid, e) {
+    if (!S.project(pid)) return;
+    if (e?.pointerType === 'touch' || !finePointer.matches) return openProjectSheet(pid);
+    const r = el.getBoundingClientRect();
+    openCtx(projectItems(pid), r.left, r.bottom + 4, { anchor: el.closest('.prow, .railItem') || el });
+  }
+  function openProjectSheet(pid) {
+    const p = S.project(pid);
+    if (!p) return;
+    const items = projectItems(pid);
+    const quick = items.filter((it) => ['fav', 'share', 'sub'].includes(it.key));
+    const rest = items.filter((it) => !['fav', 'share', 'sub'].includes(it.key) && !it.sep);
+    rest.splice(1, 0, { key: 'reo', label: 'Riordina i progetti', icon: 'grip', run: () => go('progetti', { reorder: true }) });
+    const st = projStats(pid);
+    const nK = S.projects().filter((x) => x.parent_id === pid).length;
+    const body = $('#sideBody');
+    body.oninput = null; body.onchange = null;
+    body.innerHTML = `<div class="grab"></div><div class="sheetHead"><h2 id="sideSheetTitle">${projKick(p, `${st.open} aperti${nK ? ` · ${nK} ${nK === 1 ? 'sottoprogetto' : 'sottoprogetti'}` : ''}`)}${esc(p.name)}</h2><button type="button" class="iconBtn" data-side-close aria-label="Chiudi">${ic('close')}</button></div>
+      ${quick.length ? `<div class="pQuick">${quick.map((it) => `<button type="button" data-pq="${it.key}" ${it.key === 'fav' ? `aria-pressed="${isFav(pid)}"` : ''}>${ic(it.icon)}<span>${it.key === 'fav' ? 'Preferito' : it.key === 'share' ? (S.manages(p) ? 'Condividi' : 'Persone') : 'Sottoprogetto'}</span></button>`).join('')}</div>` : ''}
+      <div class="pActs">${rest.map((it) => `<button type="button" class="pAct ${it.danger ? 'danger' : ''}" data-pa="${it.key}">${ic(it.icon)}<span>${esc(it.label.replace('…', ''))}</span>${it.checked != null ? `<span class="switch ${it.checked ? 'on' : ''}" aria-hidden="true"></span>` : it.key === 'arch' && nK ? '<small>con i sottoprogetti</small>' : ''}</button>`).join('')}</div>`;
+    body.onclick = (e) => {
+      const b = e.target.closest('[data-pq],[data-pa]');
+      if (!b) return;
+      const key = b.dataset.pq || b.dataset.pa;
+      const it = items.find((x) => x.key === key) || rest.find((x) => x.key === key);
+      if (!it) return;
+      if (key === 'fav' || key === 'subs') { it.run(); return openProjectSheet(pid); }
+      if (!['edit', 'share', 'sub', 'del', 'tpl'].includes(key)) side.close();
+      it.run();
+    };
+    if (!side.open) side.showModal();
+  }
+
+  // Ordine e madre: trascinando sopra la metà alta o bassa di un progetto lo
+  // si mette prima o dopo, al centro dentro (al massimo 5 livelli).
+  function moveProject(id, target, zone) {
+    const p = S.project(id), q = S.project(target);
+    if (!p || !q || id === target || S.family(id).includes(target)) return;
+    if (!S.manages(p)) return toast('Lo sposta solo chi gestisce il progetto');
+    const parent = zone === 'inside' ? q.id : q.parent_id || null;
+    if (parent && readOnly(parent)) return toast('Progetto condiviso in sola lettura');
+    if (parent && depthOf(parent) + 1 + heightOf(id) > 4) return toast('Al massimo 5 livelli di sottoprogetti');
+    let sibs = S.projects().filter((x) => (x.parent_id || null) === parent && x.id !== id);
+    let pos;
+    if (zone === 'inside') pos = (sibs.length ? sibs[sibs.length - 1].position : 0) + 1;
+    else {
+      // Posizioni uguali (progetti vecchi): si rinumerano i fratelli.
+      if (sibs.some((x, i) => i && x.position <= sibs[i - 1].position)) {
+        sibs.forEach((x, i) => { if (x.position !== i + 1) S.saveProject({ id: x.id, position: i + 1 }); });
+        sibs = S.projects().filter((x) => (x.parent_id || null) === parent && x.id !== id);
+      }
+      const i = sibs.findIndex((x) => x.id === q.id);
+      const a = zone === 'before' ? sibs[i - 1] : sibs[i], b = zone === 'before' ? sibs[i] : sibs[i + 1];
+      pos = a && b ? (a.position + b.position) / 2 : a ? a.position + 1 : b ? b.position - 1 : 1;
+    }
+    const prev = { id, parent_id: p.parent_id || null, position: p.position };
+    S.saveProject({ id, parent_id: parent, position: pos });
+    if (zone === 'inside' && isClosed(q.id)) togglePref('closed', q.id, false);
+    buzz(12);
+    toast(zone === 'inside' ? `«${p.name}» dentro ${q.name}` : (p.parent_id || null) !== parent ? `«${p.name}» ${parent ? 'in ' + S.project(parent).name : 'in cima'}` : `Spostato «${p.name}»`, 'Annulla', () => S.saveProject(prev));
+  }
+  const pd = { el: null, id: null, on: false, x: 0, y: 0, ghost: null, over: null, zone: null };
+  document.addEventListener('pointerdown', (e) => {
+    const h = e.target.closest('[data-pdrag]');
+    if (!h || e.button > 0 || e.target.closest('[data-pmore], [data-ptw]')) return;
+    const grip = h.classList.contains('pgrip');
+    if (!grip && e.pointerType !== 'mouse') return;
+    Object.assign(pd, { el: grip ? h.closest('[data-preo]') : h, id: h.dataset.pdrag, on: false, x: e.clientX, y: e.clientY });
+    if (grip) e.preventDefault();
+  });
+  function pdClear() { $$('.dropBefore, .dropAfter, .dropIn').forEach((x) => x.classList.remove('dropBefore', 'dropAfter', 'dropIn')); }
+  document.addEventListener('pointermove', (e) => {
+    if (!pd.el) return;
+    if (!pd.on) {
+      if (Math.hypot(e.clientX - pd.x, e.clientY - pd.y) < 6) return;
+      pd.on = true;
+      const r = pd.el.getBoundingClientRect();
+      const g = pd.el.cloneNode(true);
+      g.classList.add('dragGhost', 'pGhost');
+      g.removeAttribute('data-preo');
+      const w = Math.min(r.width, 360 * zoom());
+      g.style.width = w / zoom() + 'px';
+      // Il fantasma resta sotto il dito nel punto in cui lo si è preso.
+      pd.dx = Math.min(Math.max(0, pd.x - r.left - (r.width - w)), w);
+      pd.dy = pd.y - r.top;
+      document.body.appendChild(g);
+      document.body.classList.add('pDragging');
+      pd.ghost = g;
+      pd.el.classList.add('dragging');
+      closeCtx();
+      buzz(15);
+    }
+    pd.ghost.style.left = (e.clientX - pd.dx) / zoom() + 'px';
+    pd.ghost.style.top = (e.clientY - pd.dy) / zoom() + 'px';
+    const under = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-preo]');
+    pdClear();
+    pd.over = null; pd.zone = null;
+    if (under && under !== pd.el && !S.family(pd.id).includes(under.dataset.preo)) {
+      const r = under.getBoundingClientRect(), f = (e.clientY - r.top) / r.height;
+      pd.zone = f < 0.28 ? 'before' : f > 0.72 ? 'after' : 'inside';
+      pd.over = under;
+      under.classList.add({ before: 'dropBefore', after: 'dropAfter', inside: 'dropIn' }[pd.zone]);
+    }
+    const box = pd.el.closest('#rail') || $('#main');
+    const br = box.getBoundingClientRect();
+    if (e.clientY > br.bottom - 40) box.scrollTop += 10; else if (e.clientY < br.top + 40) box.scrollTop -= 10;
+  });
+  document.addEventListener('touchmove', (e) => { if (pd.on) e.preventDefault(); }, { passive: false });
+  function pdEnd() {
+    pd.ghost?.remove();
+    pd.el?.classList.remove('dragging');
+    document.body.classList.remove('pDragging');
+    pdClear();
+    const r = { on: pd.on, id: pd.id, over: pd.over, zone: pd.zone };
+    Object.assign(pd, { el: null, on: false, ghost: null, over: null, zone: null });
+    if (renderLater) render();
+    return r;
+  }
+  document.addEventListener('pointerup', () => {
+    if (!pd.el) return;
+    const r = pdEnd();
+    if (!r.on) return;
+    drag.justDropped = true;
+    setTimeout(() => { drag.justDropped = false; }, 80);
+    if (r.over && r.zone) moveProject(r.id, r.over.dataset.preo, r.zone);
+  });
+  document.addEventListener('pointercancel', () => { if (pd.el) pdEnd(); });
+
+  // Telefono: pressione lunga su un progetto dell'elenco = il suo menu.
+  let lp = null;
+  document.addEventListener('pointerdown', (e) => {
+    const row = e.target.closest('.prow[data-prow]');
+    if (!row || e.pointerType === 'mouse' || ui.reorder || row.dataset.prow === 'none' || e.target.closest('[data-pmore], [data-ptw], [data-pdrag]')) return;
+    const id = row.dataset.prow;
+    lp = { x: e.clientX, y: e.clientY, t: setTimeout(() => {
+      lp = null;
+      buzz(15);
+      drag.justDropped = true;
+      setTimeout(() => { drag.justDropped = false; }, 500);
+      openProjectSheet(id);
+    }, 450) };
+  });
+  document.addEventListener('pointermove', (e) => { if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 10) { clearTimeout(lp.t); lp = null; } });
+  for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, () => { if (lp) { clearTimeout(lp.t); lp = null; } });
+
+  // ── Menu contestuale (PC) ───────────────────────────────────
+  // Tasto destro (o il tasto Menu) su un progetto, un task, una colonna, un
+  // evento, una sveglia o un giorno: le sue azioni accanto al puntatore.
+  // Voci: { label, icon, dot, hint, checked, danger, run, sub, sep }. La voce
+  // sotto il puntatore o scelta con le frecce è piena, come in Auror.
+  // Maiusc + tasto destro apre il menu del browser.
+  const finePointer = matchMedia('(hover: hover) and (pointer: fine)');
+  let ctxEl = null, ctxSub = null;
+  function closeCtx() {
+    ctxSub?.remove(); ctxSub = null;
+    ctxEl?.remove(); ctxEl = null;
+    $$('.ctxOn').forEach((x) => x.classList.remove('ctxOn'));
+  }
+  const ctxHtml = (items) => items.map((it, i) => (it.sep ? '<hr>' : `<button type="button" role="${it.checked != null ? 'menuitemcheckbox' : 'menuitem'}" ${it.checked != null ? `aria-checked="${!!it.checked}"` : ''} data-ci="${i}" class="${it.danger ? 'danger' : ''}" style="--d:${it.indent || 0}" ${it.disabled ? 'disabled' : ''}>`
+    + `${it.dot ? `<i class="pdot" style="background:${esc(it.dot)}"></i>` : it.icon ? ic(it.icon) : '<i class="ctxSp"></i>'}<span>${esc(it.label)}</span>`
+    + `${it.checked ? ic('check', 'ctxChk') : ''}${it.hint ? `<kbd>${esc(it.hint)}</kbd>` : ''}${it.sub ? ic('right', 'ctxArr') : ''}</button>`)).join('');
+  function placeCtx(el, x, y, flipX = null) {
+    const z = zoom(), w = el.offsetWidth, h = el.offsetHeight, vw = innerWidth / z, vh = innerHeight / z;
+    let l = x / z, t = y / z;
+    if (l + w > vw - 8) l = flipX != null ? flipX / z - w : vw - w - 8;
+    if (t + h > vh - 8) t = Math.max(8, vh - h - 8);
+    el.style.left = Math.max(8, l) + 'px';
+    el.style.top = Math.max(8, t) + 'px';
+  }
+  function wireCtx(el, items, root) {
+    el._items = items;
+    el.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-ci]');
+      if (!b || b.disabled) return;
+      const it = items[b.dataset.ci];
+      if (it.sub) { openSubCtx(b, it.sub); ctxSub?.querySelector('button:not([disabled])')?.focus(); return; }
+      closeCtx();
+      it.run?.();
+    });
+    el.addEventListener('pointerover', (e) => {
+      const b = e.target.closest('[data-ci]');
+      if (!b || b.disabled) return;
+      b.focus({ preventScroll: true });
+      if (!root) return;
+      const it = items[b.dataset.ci];
+      if (it.sub) { if (ctxSub?._from !== b) openSubCtx(b, it.sub); } else if (ctxSub) { ctxSub.remove(); ctxSub = null; }
+    });
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+  function openSubCtx(btn, items) {
+    ctxSub?.remove();
+    const el = document.createElement('div');
+    el.className = 'ctx sub';
+    el.setAttribute('role', 'menu');
+    el.innerHTML = ctxHtml(items);
+    document.body.appendChild(el);
+    ctxSub = el; el._from = btn;
+    const r = btn.getBoundingClientRect();
+    placeCtx(el, r.right + 2, r.top - 6, r.left - 2);
+    wireCtx(el, items, false);
+  }
+  function openCtx(items, x, y, { anchor = null, keyboard = false } = {}) {
+    closeCtx();
+    if (!items?.length) return;
+    const el = document.createElement('div');
+    el.className = 'ctx';
+    el.setAttribute('role', 'menu');
+    el.tabIndex = -1;
+    el.innerHTML = ctxHtml(items);
+    document.body.appendChild(el);
+    ctxEl = el;
+    placeCtx(el, x, y);
+    wireCtx(el, items, true);
+    anchor?.classList.add('ctxOn');
+    (keyboard ? el.querySelector('button:not([disabled])') : el)?.focus({ preventScroll: true });
+  }
+  document.addEventListener('pointerdown', (e) => { if (ctxEl && !e.target.closest('.ctx')) closeCtx(); }, true);
+  document.addEventListener('wheel', (e) => { if (ctxEl && !e.target.closest('.ctx')) closeCtx(); }, { passive: true });
+  window.addEventListener('resize', () => closeCtx());
+  window.addEventListener('blur', () => closeCtx());
+  document.addEventListener('keydown', (e) => {
+    if (!ctxEl) return;
+    e.stopPropagation();
+    const cur = ctxSub && ctxSub.contains(document.activeElement) ? ctxSub : ctxEl;
+    const btns = [...cur.querySelectorAll('button:not([disabled])')];
+    const i = btns.indexOf(document.activeElement);
+    if (e.key === 'Escape' || e.key === 'Tab') {
+      e.preventDefault();
+      if (cur === ctxSub) { const from = ctxSub._from; ctxSub.remove(); ctxSub = null; from.focus(); } else closeCtx();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const n = btns.length, down = e.key === 'ArrowDown';
+      btns[i < 0 ? (down ? 0 : n - 1) : (i + (down ? 1 : -1) + n) % n]?.focus();
+    } else if (e.key === 'ArrowRight') {
+      const it = cur._items?.[document.activeElement?.dataset?.ci];
+      if (it?.sub && cur === ctxEl) { e.preventDefault(); openSubCtx(document.activeElement, it.sub); ctxSub.querySelector('button:not([disabled])')?.focus(); }
+    } else if (e.key === 'ArrowLeft' && cur === ctxSub) {
+      e.preventDefault(); const from = ctxSub._from; ctxSub.remove(); ctxSub = null; from.focus();
+    }
+  }, true);
+
+  // Le voci per ogni cosa che si può cliccare col destro.
+  function taskItems(t) {
+    if (!t) return null;
+    const items = [{ label: 'Apri', icon: 'notes', run: () => openTask(S.task(t.id)) }];
+    if (readOnly(t.project_id)) return items;
+    const pr = [[1, 'Alta'], [2, 'Media'], [3, 'Bassa'], [0, 'Nessuna']].map(([n, l]) => ({ label: l, icon: 'flag', checked: (t.priority || 0) === n, run: () => setFields(t, { priority: n }, `Priorità ${l.toLowerCase()}: ${t.title}`) }));
+    const move = [{ label: 'Senza progetto', icon: 'inbox', checked: !t.project_id, run: () => setFields(t, { project_id: null }, `Senza progetto: ${t.title}`) },
+      ...projTree().filter((x) => !readOnly(x.p.id)).map((x) => ({ label: x.p.name, dot: x.p.color, indent: x.depth, checked: x.p.id === t.project_id, run: () => setFields(t, { project_id: x.p.id }, `In ${x.p.name}: ${t.title}`) }))];
+    return tidy([...items,
+      { label: t.status === 'done' ? 'Segna da fare' : 'Segna come fatto', icon: 'check', run: () => toggle(t.id) },
+      { sep: 1 },
+      ...(t.status === 'done' ? [] : [
+        ...(t.due_date === M.today() ? [] : [{ label: 'Per oggi', icon: 'sun', run: () => quickDate(t.id, 'today') }]),
+        { label: 'Rimanda a domani', icon: 'later', run: () => quickDate(t.id, 'tomorrow') },
+        { label: 'Rimanda a lunedì', icon: 'later', run: () => setFields(t, { due_date: nextMonday() }, `Rimandato a lunedì: ${t.title}`) },
+        ...(t.due_date ? [{ label: 'Togli la data', icon: 'cal', run: () => setFields(t, { due_date: null, due_time: null }, `Senza data: ${t.title}`) }] : []),
+        { sep: 1 },
+        { label: 'Priorità', icon: 'flag', sub: pr }]),
+      ...(isSub(t) ? [] : [{ label: 'Sposta in', icon: 'folder', sub: move }]),
+      { sep: 1 },
+      { label: 'Seleziona', icon: 'subs', run: () => pick(t.id, true) },
+      { label: 'Elimina', icon: 'trash', danger: true, run: () => deleteWithUndo(t.id) }]);
+  }
+  function eventItems(ev, day) {
+    if (!ev) return null;
+    const items = [{ label: 'Apri', icon: 'cal', run: () => openEvent(S.event(ev.id), {}, day) }];
+    if (ev.project_id && readOnly(ev.project_id)) return items;
+    const del = () => { S.deleteEvent(ev.id); toast(`Evento eliminato: ${ev.title || 'Evento'}`, 'Annulla', () => S.saveEvent({ id: ev.id, deleted: 0 })); };
+    if (M.isRepeat(ev.repeat) && day) {
+      const skip = () => { const old = ev.skip || null; S.saveEvent({ id: ev.id, skip: [...String(old || '').split(',').filter(Boolean), day].join(',') }); toast(`Tolto ${relDate(day).toLowerCase()}: ${ev.title || 'Evento'}`, 'Annulla', () => S.saveEvent({ id: ev.id, skip: old })); };
+      return [...items, { sep: 1 }, { label: `Togli solo ${relDate(day).toLowerCase()}`, icon: 'close', run: skip }, { label: 'Elimina tutta la serie', icon: 'trash', danger: true, run: del }];
+    }
+    return [...items, { sep: 1 }, { label: 'Elimina', icon: 'trash', danger: true, run: del }];
+  }
+  function alarmItems(a, day) {
+    if (!a) return null;
+    return [
+      { label: 'Modifica', icon: 'alarm', run: () => openAlarm(S.alarm(a.id), {}, day) },
+      { label: a.enabled ? 'Spegni' : 'Accendi', icon: 'bell', run: () => { S.saveAlarm({ id: a.id, enabled: !a.enabled }); toast(`Sveglia delle ${a.time} ${a.enabled ? 'spenta' : 'accesa'}`); } },
+      ...(a.days && day && day >= M.today() ? [{ label: `Salta ${relDate(day).toLowerCase()}`, icon: 'later', run: () => { const old = a.skip || null; S.saveAlarm({ id: a.id, skip: [...M.skipList(old), day].join(',') }); toast(`Sveglia delle ${a.time} tolta ${relDate(day).toLowerCase()}`, 'Annulla', () => S.saveAlarm({ id: a.id, skip: old })); } }] : []),
+      { sep: 1 },
+      { label: 'Elimina', icon: 'trash', danger: true, run: () => { S.deleteAlarm(a.id); toast(`Sveglia delle ${a.time} eliminata`, 'Annulla', () => S.saveAlarm({ id: a.id, deleted: 0 })); } },
+    ];
+  }
+  function columnItems(cid) {
+    const p = S.project(ui.project);
+    if (!p || readOnly(p.id)) return null;
+    const list = B.cols(p), c = list.find((x) => x.id === cid);
+    if (!c) return null;
+    return [
+      { label: `Nuovo task in «${c.name}»`, icon: 'plus', run: () => openTask(null, { status: c.status, col: c.id }) },
+      { label: 'Modifica colonna…', icon: 'edit', run: () => openColEdit(p.id, c.id) },
+      ...(list.length < B.MAX_COLS ? [{ label: 'Nuova colonna', icon: 'plus', run: () => addColumn(p.id) }] : []),
+      { sep: 1 },
+      ...projectItems(p.id).filter((it) => ['edit', 'fav', 'share'].includes(it.key)),
+    ];
+  }
+  function dayItems(day) {
+    const d = M.parseYmd(day);
+    return [
+      { label: 'Nuovo task', icon: 'plus', run: () => openTask(null, { due_date: day }) },
+      { label: 'Nuovo evento', icon: 'cal', run: () => openEvent(null, { start_date: day, end_date: day }) },
+      { sep: 1 },
+      { label: `Vai a ${longDate(day)}`, icon: 'right', run: () => go('prossimi', { sel: day, month: { y: d.getFullYear(), m: d.getMonth() } }) },
+    ];
+  }
+  const generalItems = () => [
+    { label: 'Nuovo task', icon: 'plus', hint: 'N', run: () => openTask(null, composeDefaults()) },
+    { label: 'Nuovo evento', icon: 'cal', hint: 'E', run: () => openEvent(null, { start_date: composeDefaults().due_date || M.today() }) },
+    { label: 'Nuova sveglia', icon: 'alarm', run: () => openAlarm(null) },
+    { label: 'Nuovo progetto', icon: 'folder', run: () => openProjectForm(null) },
+    { sep: 1 },
+    { label: 'Cerca', icon: 'search', hint: '/', run: () => $('#btnSearch').click() },
+    { label: 'Barra comandi', icon: 'bolt', hint: 'Ctrl K', run: openCmd },
+  ];
+  function ctxFor(el) {
+    const q = (s) => el.closest(s);
+    let x;
+    if ((x = q('[data-pmore], .prow[data-prow], .railItem.proj[data-proj], [data-proj]'))) {
+      const id = x.dataset.pmore || x.dataset.prow || x.dataset.proj;
+      if (id && id !== 'none') return { items: projectItems(id), anchor: x.closest('.prow, .railItem') || x };
+    }
+    if ((x = q('[data-gbar], [data-gname], [data-open], [data-toggle], [data-drag]'))) {
+      const t = S.task(x.dataset.gbar || x.dataset.gname || x.dataset.open || x.dataset.toggle || x.dataset.drag);
+      return { items: taskItems(t), anchor: x.closest('.row, .card') || x };
+    }
+    if ((x = q('[data-open-ev]'))) return { items: eventItems(S.event(x.dataset.openEv), x.dataset.evDay || null), anchor: x };
+    if ((x = q('[data-open-alarm]'))) return { items: alarmItems(S.alarm(x.dataset.openAlarm), x.dataset.alDay || null), anchor: x };
+    if (ui.tab === 'progetto' && (x = q('.board .col[data-drop]'))) return { items: columnItems(x.dataset.drop.split(':')[1]), anchor: x };
+    if ((x = q('[data-new-date], [data-goday], [data-day], [data-drop^="date:2"]'))) {
+      const day = x.dataset.newDate || x.dataset.goday || x.dataset.day || x.dataset.drop.slice(5);
+      if (/^\d{4}-\d\d-\d\d$/.test(day)) return { items: dayItems(day), anchor: x.closest('.cpCell') || x };
+    }
+    if (ui.tab === 'progetto' && S.project(ui.project) && q('#deskHead .dsBrand, #deskPageAct, .top')) return { items: projectItems(ui.project) };
+    if (q('.app')) return { items: generalItems() };
+    return null;
+  }
+  document.addEventListener('contextmenu', (e) => {
+    if (e.shiftKey || e.pointerType === 'touch' || e.pointerType === 'pen') return;
+    if (e.target.closest('.ctx')) return e.preventDefault();
+    if (e.target.closest('input, textarea, select, [contenteditable], a[href], dialog, #intro') || modalOpen() || pd.on || drag.active) return;
+    const m = ctxFor(e.target);
+    if (!m || !m.items?.length) return;
+    e.preventDefault();
+    let x = e.clientX, y = e.clientY;
+    const kb = !x && !y;
+    if (kb) { const r = (m.anchor || e.target).getBoundingClientRect(); x = r.left + 8; y = r.bottom; }
+    openCtx(m.items, x, y, { anchor: m.anchor, keyboard: kb });
+  });
+
 
   // Chiavi API personali: il token si vede una volta sola; «lettura» fa solo
   // GET. Valgono solo per /api/v1 e con gli stessi permessi dell'utente.
@@ -2338,7 +3043,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           <div class="btns"><button type="button" class="btn" data-tback="1">Indietro</button><button class="btn primary" type="submit">Crea il progetto</button></div>
         </form>` : all().map((x) => `<div class="setRow tplRow"><button type="button" class="txt grow" data-tpick="${esc(x.key)}"><b><i class="pdot" style="background:${esc(x.data.color)}"></i>${esc(x.data.name)}</b><small>${esc(x.kind)} · ${x.data.tasks.length} task${x.data.description ? ' · ' + esc(x.data.description) : ''}</small></button>
           ${x.mine ? `<button class="iconBtn" data-tdel="${x.id}" aria-label="Elimina il modello ${esc(x.data.name)}">${ic('close')}</button>` : ''}</div>`).join('')}
-        ${sel ? '' : `<p class="hint">${S.hasServer() ? 'Per farne uno tuo: Impostazioni › Progetti, il pulsante con i due fogli accanto al progetto.' : ''}</p><button class="btn" data-back="1">Indietro</button>`}
+        ${sel ? '' : `<p class="hint">${S.hasServer() ? 'Per farne uno tuo: menu del progetto (⋯ o tasto destro), «Salva come modello».' : ''}</p><button class="btn" data-back="1">Indietro</button>`}
       </div>`;
       $('#tplForm', body)?.addEventListener('submit', (e) => {
         e.preventDefault();
@@ -2354,7 +3059,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     };
     body.onchange = null;
     body.onclick = async (e) => {
-      if (e.target.closest('[data-back]')) return openProjects();
+      if (e.target.closest('[data-back]')) return openProjectForm(null);
       if (e.target.closest('[data-tback]')) { pick = null; return draw(); }
       const pk = e.target.closest('[data-tpick]');
       if (pk) { pick = pk.dataset.tpick; return draw(); }
@@ -2381,25 +3086,29 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   // server, ognuno con sola lettura, lettura e scrittura o admin. Il
   // proprietario e gli admin gestiscono; gli altri possono solo lasciarlo.
   const HOOK_EV = { 'task.created': 'Task creato', 'task.updated': 'Task modificato', 'task.done': 'Task fatto', 'task.deleted': 'Task eliminato', 'comment.created': 'Nuovo commento' };
-  async function openShare(pid) {
+  async function openShare(pid, tab = 'people') {
     const body = $('#sideBody');
     const p = S.project(pid);
     if (!p) return;
-    body.onchange = null;
+    body.onchange = null; body.oninput = null;
     const enc = encodeURIComponent(pid);
     const draw = async () => {
       let info, users = [], teams = [], links = [], hooks = [];
       try {
         await S.sync();
         info = await S.api(`/api/projects/${enc}/members`);
-        if (info.canManage) [users, teams, links, hooks] = await Promise.all([S.api('/api/users').then((r) => r.users), S.api('/api/teams').then((r) => r.teams), S.api(`/api/projects/${enc}/links`).then((r) => r.links), S.api(`/api/projects/${enc}/webhooks`).then((r) => r.webhooks)]);
-      } catch (err) { body.innerHTML = head('Condividi') + `<p class="hint warn">${esc(err.message)}</p>`; return; }
+        if (!info.canManage && tab !== 'people') tab = 'people';
+        if (info.canManage) {
+          if (tab === 'people') [users, teams] = await Promise.all([S.api('/api/users').then((r) => r.users), S.api('/api/teams').then((r) => r.teams)]);
+          if (tab === 'links') links = (await S.api(`/api/projects/${enc}/links`)).links;
+          if (tab === 'hooks') hooks = (await S.api(`/api/projects/${enc}/webhooks`)).webhooks;
+        }
+      } catch (err) { body.innerHTML = projSheetHead(p, tab) + `<p class="hint warn">${esc(err.message)}</p>`; return; }
       const inside = new Set([info.owner.id, ...info.members.map((m) => m.id)]);
       const tIn = new Set(info.teams.map((t) => t.id));
       const name = (u) => esc(u.display_name || u.username);
       const me = S.me() || ui.user?.id;
-      body.innerHTML = head(`Condividi «${esc(p.name)}»`) + `<div class="setList">
-        <p class="hint">Sola lettura: vede task ed eventi. Lettura e scrittura: li aggiunge, modifica e assegna. Admin: in più gestisce chi è nel progetto e lo rinomina.</p>
+      const people = () => `<p class="hint">Sola lettura: vede task ed eventi. Lettura e scrittura: li aggiunge, modifica e assegna. Admin: in più gestisce chi è nel progetto, lo rinomina e lo archivia.</p>
         <div class="setRow"><div class="txt"><b>${name(info.owner)}</b><small>${esc(info.owner.username)} · proprietario</small></div></div>
         ${info.members.map((m) => `<div class="setRow shareRow"><div class="txt"><b>${name(m)}</b><small>${esc(m.username)}${info.canManage ? '' : ' · ' + esc(ROLE_LABEL[m.role])}</small></div>
           ${info.canManage ? roleSelect(m.role, `data-mrole="${m.id}" aria-label="Permesso di ${name(m)}"`) : ''}
@@ -2411,9 +3120,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
             ${users.filter((u) => !inside.has(u.id)).map((u) => `<option value="u:${esc(u.username)}">${name(u)} (${esc(u.username)})</option>`).join('')}
             ${teams.filter((t) => !tIn.has(t.id)).map((t) => `<option value="t:${t.id}">Team ${esc(t.name)} (${t.size})</option>`).join('')}</select>
           ${roleSelect('write', 'id="shareRole" aria-label="Permesso"')}
-          <button class="btn primary sm" type="submit">Aggiungi</button></form>` : ''}
-        ${info.canManage ? `<h3 class="setGroup">${ic('link')}Link senza account</h3>
-          <p class="hint">Per chi non ha un utente (cliente, fornitore): vede i task e gli eventi del progetto; con «lettura e scrittura» aggiunge task, li segna fatti e commenta. Chi apre il link compare col suo nome nello storico.</p>
+          <button class="btn primary sm" type="submit">Aggiungi</button></form>` : ''}`;
+      const linksHtml = () => `<p class="hint">Per chi non ha un utente (cliente, fornitore): vede i task e gli eventi del progetto; con «lettura e scrittura» aggiunge task, li segna fatti e commenta. Chi apre il link compare col suo nome nello storico.</p>
           ${links.map((l) => `<div class="setRow shareRow"><div class="txt"><b>${esc(l.name)}</b><small>${l.role === 'write' ? 'Lettura e scrittura' : 'Sola lettura'}${l.password ? ' · con password' : ''}${l.expires_at ? ' · scade ' + esc(relDate(M.ymd(new Date(l.expires_at))).toLowerCase()) : ''}${l.created_by ? ' · di ' + esc(l.created_by) : ''}</small></div>
             <button class="btn sm danger" data-unlink="${esc(l.id)}">Revoca</button></div>`).join('')}
           <form class="setList" id="linkForm">
@@ -2421,16 +3129,15 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
             <label class="field"><span>Permesso</span><select class="inp" name="role"><option value="read">Sola lettura</option><option value="write">Lettura e scrittura</option></select></label></div>
             <div class="grid2"><label class="field"><span>Password (facoltativa, min 8)</span><input class="inp" name="password" type="password" minlength="8" autocomplete="new-password"></label>
             <label class="field"><span>Scade dopo</span><select class="inp" name="days"><option value="0">Mai</option><option value="7">7 giorni</option><option value="30" selected>30 giorni</option><option value="90">90 giorni</option></select></label></div>
-            <button class="btn sm" type="submit">Crea link</button><div id="linkOut"></div></form>` : ''}
-        ${info.canManage ? `<h3 class="setGroup">${ic('bolt')}Webhook</h3>
-          <p class="hint">Raptor chiama un indirizzo (n8n, Zapier, un tuo script) quando succede qualcosa in questo progetto o nei sottoprogetti. Ogni chiamata è firmata: intestazione X-Raptor-Signature, HMAC-SHA256 del corpo con il segreto.</p>
+            <button class="btn sm" type="submit">Crea link</button><div id="linkOut"></div></form>`;
+      const hooksHtml = () => `<p class="hint">Raptor chiama un indirizzo (n8n, Zapier, un tuo script) quando succede qualcosa in questo progetto o nei sottoprogetti. Ogni chiamata è firmata: intestazione X-Raptor-Signature, HMAC-SHA256 del corpo con il segreto.</p>
           ${hooks.map((h) => `<div class="setRow shareRow"><div class="txt"><b class="hookUrl">${esc(h.url)}</b><small>${h.events.map((x) => esc(HOOK_EV[x] || x)).join(', ')}${h.last_status ? ' · ultima: ' + esc(h.last_status) : ''}${!h.active ? ' · <span class="warn">spento' + (h.failures >= 10 ? ' dopo 10 errori' : '') + '</span>' : ''}</small></div>
             <button class="btn sm" data-hping="${h.id}">Prova</button><button class="btn sm" data-hon="${h.id}" data-v="${h.active ? 0 : 1}">${h.active ? 'Spegni' : 'Accendi'}</button><button class="btn sm danger" data-hdel="${h.id}">Togli</button></div>`).join('')}
           <form class="setList" id="hookForm">
             <label class="field"><span>Indirizzo</span><input class="inp" name="url" type="url" maxlength="500" placeholder="https://…" required></label>
             <div class="chips wrap">${Object.entries(HOOK_EV).map(([k, l]) => `<label class="chkRow inline"><input type="checkbox" name="ev" value="${k}" ${k === 'task.created' || k === 'task.done' ? 'checked' : ''}> ${l}</label>`).join('')}</div>
-            <button class="btn sm" type="submit">Aggiungi webhook</button><div id="hookOut"></div></form>` : ''}
-        <button class="btn" data-back="1">Indietro</button></div>`;
+            <button class="btn sm" type="submit">Aggiungi webhook</button><div id="hookOut"></div></form>`;
+      body.innerHTML = projSheetHead(p, tab) + `<div class="setList">${tab === 'links' ? linksHtml() : tab === 'hooks' ? hooksHtml() : people()}</div>`;
       $('#hookForm', body)?.addEventListener('submit', once(async (e) => {
         e.preventDefault();
         const f = e.target;
@@ -2470,7 +3177,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       } catch (err) { toast(err.message); await draw(); }
     };
     body.onclick = async (e) => {
-      if (e.target.closest('[data-back]')) return openProjects();
+      const pt = e.target.closest('[data-ptab]');
+      if (pt) { if (pt.dataset.ptab === 'general') return openProjectForm(pid); tab = pt.dataset.ptab; return draw(); }
       if (e.target.closest('[data-copylink]')) { try { await navigator.clipboard.writeText($('#linkUrl', body).value); toast('Link copiato'); } catch { $('#linkUrl', body).select(); } return; }
       const hp = e.target.closest('[data-hping]'), ho = e.target.closest('[data-hon]'), hd = e.target.closest('[data-hdel]');
       try {
@@ -2484,15 +3192,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if (tm) { try { await S.api(`/api/projects/${enc}/teams/${tm.dataset.unteam}`, { method: 'DELETE' }); await draw(); } catch (err) { toast(err.message); } return; }
       const u = e.target.closest('[data-unshare]');
       if (!u) return;
-      const self = Number(u.dataset.unshare) === (S.me() || ui.user?.id);
-      if (self && !confirm(`Lasciare il progetto «${p.name}»? Non vedrai più i suoi task.`)) return;
-      try {
-        const r = await S.api(`/api/projects/${enc}/members/${u.dataset.unshare}`, { method: 'DELETE' });
-        if (self || r.left) { await S.sync(); toast('Hai lasciato il progetto'); return openProjects(); }
-        await draw();
-      } catch (err) { toast(err.message); }
+      if (Number(u.dataset.unshare) === (S.me() || ui.user?.id)) return leaveProject(pid);
+      try { await S.api(`/api/projects/${enc}/members/${u.dataset.unshare}`, { method: 'DELETE' }); await draw(); } catch (err) { toast(err.message); }
     };
-    body.innerHTML = head('Condividi') + '<p class="hint">Un attimo…</p>';
+    body.innerHTML = projSheetHead(p, tab) + '<p class="hint">Un attimo…</p>';
     if (!side.open) side.showModal();
     await draw();
   }
@@ -2791,7 +3494,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       ${[['on', 'Sì'], ['off', 'No']].map(([v, l]) => `<button data-hap-v="${v}" aria-pressed="${(localStorage.getItem('raptor.haptics') || 'on') === v}">${l}</button>`).join('')}</div></div>`;
     html += `<div class="setRow"><div class="txt"><b>Gesti e scorciatoie</b><small>Swipe, pressione lunga, barra comandi.</small></div><button class="btn sm" data-s="tips">Rivedi</button></div>`;
     html += grp('Organizza');
-    html += `<div class="setRow"><div class="txt"><b>Progetti</b><small>${S.projects().length} ${S.projects().length === 1 ? 'progetto' : 'progetti'}</small></div><button class="btn sm" data-s="projects">Gestisci</button></div>`;
+    { const na = S.archivedProjects().length, nt = S.trashedProjects().length;
+      html += `<div class="setRow"><div class="txt"><b>Progetti</b><small>${S.projects().length} ${S.projects().length === 1 ? 'progetto' : 'progetti'}${na ? ` · ${na} archiviati` : ''}${nt ? ` · ${nt} nel cestino` : ''}</small></div><button class="btn sm" data-s="projects">Apri</button>${na ? '<button class="btn sm" data-s="archive">Archiviati</button>' : ''}${nt ? '<button class="btn sm" data-s="trash">Cestino</button>' : ''}</div>`; }
     if (S.hasServer()) html += `<div class="setRow"><div class="txt"><b>Team</b><small>Gruppi di persone con cui condividere i progetti.</small></div><button class="btn sm" data-s="teams">Gestisci</button></div>`;
     if (shared()) html += `<div class="setRow"><div class="txt"><b>Carico di lavoro</b><small>Quanti task aperti ha ognuno, e quali sono in ritardo.</small></div><button class="btn sm" data-s="workload">Apri</button></div>`;
     html += `<div class="setRow"><div class="txt"><b>La tua settimana</b><small>Task fatti, giorni di fila, pomodori.</small></div><button class="btn sm" data-s="stats">Apri</button></div>`;
@@ -2864,7 +3568,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           $('#deviceOut', body).innerHTML = `<p class="hint">Indirizzo del server: <b>${esc(location.origin)}</b><br>Codice da incollare nell'app (si vede solo ora):</p><div class="token">${esc(r.token)}</div>`;
           loadDevices();
         }
-        if (s === 'projects') openProjects();
+        if (s === 'projects') { side.close(); go('progetti'); }
+        if (s === 'archive') openArchive();
+        if (s === 'trash') openTrash();
         if (s === 'stats') openStats();
         if (s === 'bulk') openBulk();
         if (s === 'activity') openActivity();
@@ -3988,6 +4694,11 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       { label: 'Vai a Prossimi', hint: '2', icon: 'cal', run: () => go('prossimi') },
       { label: 'Vai a Progetti', hint: '3', icon: 'folder', run: () => go('progetti', { sel: null }) },
       ...S.projects().map((p) => ({ label: `Apri ${p.name}`, dot: p.color, run: () => go('progetto', { project: p.id }) })),
+      { label: 'Nuovo progetto', icon: 'folder', run: () => openProjectForm(null) },
+      ...projectCmds(),
+      { label: 'Progetti archiviati', icon: 'archive', run: openArchive },
+      { label: 'Cestino dei progetti', icon: 'trash', run: openTrash },
+      { label: 'Riordina i progetti', icon: 'grip', run: () => go('progetti', { reorder: true }) },
       { label: 'Seleziona più task', icon: 'subs', run: () => { const f = $('#main [data-open]'); if (f) pick(f.dataset.open, true); else toast('Nessun task qui'); } },
       { label: 'Cerca nei task', hint: '/', icon: 'search', run: () => $('#btnSearch').click() },
       { label: 'La tua settimana', hint: 'S', icon: 'chart', run: openStats },
@@ -4003,6 +4714,12 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       { label: 'Guida', icon: 'notes', run: openGuide },
       ...(S.hasServer() ? [{ label: 'Sincronizza ora', icon: 'repeat', run: () => S.sync().then(() => toast('Sincronizzato')).catch((e) => toast(e.message)) }] : []),
     ].map((c) => ({ ...c, group: 'Comandi' }));
+  }
+  // Nel progetto aperto: le stesse voci del suo menu, col nome davanti.
+  function projectCmds() {
+    const p = ui.tab === 'progetto' && S.project(ui.project);
+    if (!p) return [];
+    return (projectItems(p.id) || []).filter((it) => !it.sep).map((it) => ({ label: `${p.name}: ${it.label.replace('…', '')}`, icon: it.icon, danger: it.danger, run: it.run }));
   }
   function taskActions(t) {
     const pr = (n, l) => ({ label: `Priorità ${l}`, icon: 'flag', run: () => setFields(t, { priority: n }, `Priorità ${l}: ${t.title}`) });

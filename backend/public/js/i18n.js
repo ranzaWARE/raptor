@@ -50,8 +50,8 @@
       if (!m) return p.replace(ESC, '\\$&');
       names.push({ name: m[2], tr: !!m[1] });
       // {n}, {m}, {k}: solo numeri, così «{n} task» non prende una frase intera.
-      // Gli altri non attraversano la fine di una frase («. »): due frasi si traducono una per una.
-      return /^[nmk]\d?$/.test(m[2]) ? '(\\d+)' : '((?:(?![.!?]\\s)[\\s\\S])+?)';
+      // Gli altri non attraversano la fine di una frase («. ») né « · »: i pezzi si traducono uno per uno.
+      return /^[nmk]\d?$/.test(m[2]) ? '(\\d+)' : '((?:(?![.!?]\\s|\\s[·→]\\s)[\\s\\S])+?)';
     }).join('');
     return { re: new RegExp(`^${src}$`), names, val, fixed: key.replace(/\{~?\w+\}/g, '').length };
   }

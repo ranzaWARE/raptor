@@ -26,10 +26,18 @@
         for (const k of KINDS) { d[k] = d[k] || {}; d.base[k] = d.base[k] || {}; d.dirty[k] = d.dirty[k] || {}; }
         // Più utenti: una volta si riprende tutto per avere permessi e persone dei progetti.
         if (!d.mu) { d.since = 0; d.mu = 1; }
+        d.prefs = cleanPrefs(d.prefs);
         return d;
       }
     } catch {}
-    return { ...emptyKinds(), since: 0, dirty: emptyKinds(), base: emptyKinds(), conflicts: [], lastSync: 0 };
+    return { ...emptyKinds(), since: 0, dirty: emptyKinds(), base: emptyKinds(), conflicts: [], lastSync: 0, prefs: cleanPrefs(null) };
+  }
+  // Preferenze dei progetti, di questa persona: preferiti (in ordine), vista
+  // con cui si apre ogni progetto, sottoprogetti chiusi nella barra, madri che
+  // non mostrano i task dei sottoprogetti. Col server si sincronizzano.
+  function cleanPrefs(p) {
+    const ids = (a) => [...new Set(Array.isArray(a) ? a.filter((x) => typeof x === 'string') : [])];
+    return { fav: ids(p?.fav), closed: ids(p?.closed), nosubs: ids(p?.nosubs), views: p && typeof p.views === 'object' && p.views ? { ...p.views } : {}, updated_at: p?.updated_at || 0 };
   }
   // Spazio del browser pieno (circa 5 MB): la modifica resta in memoria e
   // si sincronizza lo stesso; l'interfaccia avvisa una volta.
@@ -104,8 +112,16 @@
   }
 
   // ── Lettura ─────────────────────────────────────────────────
-  const tasks = () => Object.values(data.tasks).filter((t) => !t.deleted);
-  const projects = () => Object.values(data.projects).filter((p) => !p.deleted).sort((a, b) => a.position - b.position || a.name.localeCompare(b.name));
+  // Progetti archiviati o nel cestino: spariscono da elenchi, barra, ricerca
+  // e promemoria insieme ai loro task ed eventi; project(id) li trova ancora.
+  const hidden = (p) => !!(p && !p.deleted && (p.archived_at || p.trashed_at));
+  const inHidden = (x) => !!(x.project_id && hidden(data.projects[x.project_id]));
+  const allProjects = () => Object.values(data.projects).filter((p) => !p.deleted).sort((a, b) => a.position - b.position || a.name.localeCompare(b.name));
+  const projects = () => allProjects().filter((p) => !hidden(p));
+  const archivedProjects = () => allProjects().filter((p) => p.archived_at && !p.trashed_at);
+  const trashedProjects = () => allProjects().filter((p) => p.trashed_at);
+  const tasks = () => Object.values(data.tasks).filter((t) => !t.deleted && !inHidden(t));
+  const allTasks = () => Object.values(data.tasks).filter((t) => !t.deleted);
   const task = (id) => data.tasks[id] || null;
   const project = (id) => (id && data.projects[id] && !data.projects[id].deleted ? data.projects[id] : null);
   // Sottotask: un livello solo, nell'ordine in cui sono stati aggiunti.
@@ -229,20 +245,104 @@
   }
   function saveProject(fields) {
     const prev = fields.id ? data.projects[fields.id] : null;
-    const pos = projects().reduce((m, p) => Math.max(m, p.position), 0) + 1;
+    const pos = allProjects().reduce((m, p) => Math.max(m, p.position), 0) + 1;
     return touch('projects', { id: M.uuid(), name: '', color: '#2f6f9f', position: pos, deleted: 0, ...(prev || {}), ...fields });
+  }
+  // Il progetto e tutti i suoi sottoprogetti (anche archiviati), lui per primo.
+  function family(id) {
+    const out = [id];
+    for (let i = 0; i < out.length; i++) for (const p of Object.values(data.projects)) if (!p.deleted && p.parent_id === out[i] && !out.includes(p.id)) out.push(p.id);
+    return out.filter((x) => data.projects[x]);
+  }
+  // Permessi sul progetto: proprietario (o progetto solo su questo telefono),
+  // admin (gestisce), scrittura, lettura.
+  const owns = (p) => !!p && (!p.role || p.role === 'owner');
+  const manages = (p) => !!p && (owns(p) || p.role === 'admin');
+  // Archivia (on) o ripristina, con i sottoprogetti. Ripristinato dentro una
+  // madre ancora nascosta, sale in cima.
+  function archiveProject(id, on) {
+    const p = data.projects[id];
+    if (!manages(p)) return deny(null);
+    const at = on ? Date.now() : null;
+    for (const x of family(id)) if (manages(data.projects[x]) && !!data.projects[x].archived_at !== !!on) touch('projects', { ...data.projects[x], archived_at: at });
+    if (!on && p.parent_id && hidden(data.projects[p.parent_id])) touch('projects', { ...data.projects[id], parent_id: null });
+    return data.projects[id];
+  }
+  // Cestino: come l'archivio, ma dopo 30 giorni si cancella tutto.
+  const TRASH_DAYS = 30;
+  function trashProject(id, on) {
+    const p = data.projects[id];
+    if (!owns(p)) return deny(null);
+    const at = on ? Date.now() : null;
+    for (const x of family(id)) if (owns(data.projects[x]) && !!data.projects[x].trashed_at !== !!on) touch('projects', { ...data.projects[x], trashed_at: at });
+    if (!on && p.parent_id && hidden(data.projects[p.parent_id])) touch('projects', { ...data.projects[id], parent_id: null });
+    return data.projects[id];
+  }
+  // Elimina per sempre: progetto, sottoprogetti, task ed eventi.
+  function destroyProject(id) {
+    if (!owns(data.projects[id])) return deny(null);
+    const ids = new Set(family(id));
+    for (const t of Object.values(data.tasks)) if (!t.deleted && ids.has(t.project_id)) touch('tasks', { ...t, deleted: 1 });
+    for (const e of Object.values(data.events)) if (!e.deleted && ids.has(e.project_id)) touch('events', { ...e, deleted: 1 });
+    for (const x of ids) touch('projects', { ...data.projects[x], deleted: 1 });
+  }
+  // Senza server il cestino lo svuota il telefono (col server lo fa lui).
+  function purgeTrash(now = Date.now()) {
+    for (const p of trashedProjects()) if (p.trashed_at < now - TRASH_DAYS * 86400000 && (!p.parent_id || !data.projects[p.parent_id]?.trashed_at)) destroyProject(p.id);
+  }
+  // Duplica con i sottoprogetti, le colonne e i task aperti (con i loro
+  // sottotask e le dipendenze tra loro). Non si copiano persone, promemoria,
+  // luoghi e allegati.
+  const PROJECT_FIELDS = ['name', 'color', 'position', 'board', 'description', 'status', 'target_date', 'parent_id'];
+  function duplicateProject(id, name) {
+    const src = data.projects[id];
+    if (!src) return null;
+    const fam = family(id).filter((x) => !data.projects[x].trashed_at);
+    const pmap = new Map(fam.map((x) => [x, M.uuid()]));
+    const siblings = allProjects().filter((p) => (p.parent_id || null) === (src.parent_id || null) && p.position > src.position);
+    const pos = siblings.length ? (src.position + siblings[0].position) / 2 : src.position + 1;
+    for (const x of fam) {
+      const p = data.projects[x];
+      const row = Object.fromEntries(PROJECT_FIELDS.map((k) => [k, p[k] ?? null]));
+      touch('projects', { ...row, id: pmap.get(x), parent_id: x === id ? src.parent_id || null : pmap.get(p.parent_id) || null,
+        name: x === id ? name || `${p.name} (copia)` : p.name, position: x === id ? pos : p.position, archived_at: null, trashed_at: null, deleted: 0 });
+    }
+    const all = Object.values(data.tasks).filter((t) => !t.deleted && pmap.has(t.project_id));
+    const top = all.filter((t) => !t.parent_id || !all.some((x) => x.id === t.parent_id));
+    const keep = new Set(top.filter((t) => t.status !== 'done').map((t) => t.id));
+    for (const t of all) if (t.parent_id && keep.has(t.parent_id)) keep.add(t.id);
+    const tmap = new Map([...keep].map((x) => [x, M.uuid()]));
+    const now = Date.now();
+    for (const tid of keep) {
+      const t = data.tasks[tid];
+      const { _base, rev, user_id, owner, ...rest } = t;
+      touch('tasks', { ...rest, id: tmap.get(tid), project_id: pmap.get(t.project_id), parent_id: t.parent_id ? tmap.get(t.parent_id) || null : null,
+        deps: (Array.isArray(t.deps) ? t.deps : []).map((d) => tmap.get(d)).filter(Boolean), assignees: [], remind: 'none', remind_offset: 0, remind_at: null,
+        reminded_at: null, place: null, time_spent: 0, created_at: now, completed_at: t.status === 'done' ? t.completed_at : null, deleted: 0 });
+    }
+    return data.projects[pmap.get(id)];
+  }
+  // ── Preferenze dei progetti ─────────────────────────────────
+  const prefs = () => data.prefs;
+  function setPrefs(fn) {
+    const p = cleanPrefs(data.prefs);
+    fn(p);
+    p.updated_at = Math.max(Date.now(), (data.prefs.updated_at || 0) + 1);
+    data.prefs = p;
+    data.prefsDirty = 1;
+    changed();
   }
   function deleteProject(id) {
     const p = data.projects[id];
     if (!p) return;
-    for (const t of tasks()) if (t.project_id === id) touch('tasks', { ...t, project_id: null });
+    for (const t of allTasks()) if (t.project_id === id) touch('tasks', { ...t, project_id: null });
     // I sottoprogetti salgono al posto della madre eliminata.
-    for (const c of projects()) if (c.parent_id === id) touch('projects', { ...c, parent_id: p.parent_id || null });
+    for (const c of allProjects()) if (c.parent_id === id) touch('projects', { ...c, parent_id: p.parent_id || null });
     touch('projects', { ...p, deleted: 1 });
   }
 
   // ── Eventi del calendario e sveglie ─────────────────────────
-  const events = () => Object.values(data.events).filter((e) => !e.deleted);
+  const events = () => Object.values(data.events).filter((e) => !e.deleted && !inHidden(e));
   const event = (id) => data.events[id] || null;
   const alarms = () => Object.values(data.alarms).filter((a) => !a.deleted).sort((a, b) => a.time.localeCompare(b.time) || a.created_at - b.created_at);
   const alarm = (id) => data.alarms[id] || null;
@@ -298,6 +398,8 @@
     syncing = (async () => {
       const sent = emptyKinds();
       const body = { since: data.since || 0, ...Object.fromEntries(KINDS.map((k) => [k, []])) };
+      const prefsSent = data.prefsDirty ? data.prefs.updated_at : null;
+      if (prefsSent) body.prefs = data.prefs;
       for (const kind of KINDS) {
         for (const id of Object.keys(data.dirty[kind])) {
           const row = data[kind][id];
@@ -325,6 +427,8 @@
         data.conflicts = data.conflicts.slice(-100);
         data.since = res.rev || data.since;
         if (res.me) data.me = res.me;
+        if (prefsSent && data.prefs.updated_at === prefsSent) data.prefsDirty = 0;
+        if (res.prefs && !data.prefsDirty && (res.prefs.updated_at || 0) >= (data.prefs.updated_at || 0)) data.prefs = cleanPrefs(res.prefs);
         data.lastSync = Date.now();
         dropOldTombstones();
         status = { ...status, lastSync: data.lastSync, error: null, online: true };
@@ -442,7 +546,7 @@
   }
 
   function start() {
-    if (!hasServer()) { dropOldTombstones(); persist(); }
+    if (!hasServer()) { purgeTrash(); dropOldTombstones(); persist(); }
     tellNativeServer();
     takeNativeActions();
     scheduleNative();
@@ -475,6 +579,8 @@
     events, event, saveEvent, deleteEvent, describeEvent, alarms, alarm, saveAlarm, deleteAlarm,
     canEdit, onDenied: (fn) => { onDenied = fn; }, me: () => data.me || null,
     tasks, projects, task, project, parent, children, saveTask, toggleDone, onShift: (fn) => { onShift = fn; }, snooze, deleteTask, saveProject, deleteProject, describe,
+    allTasks, allProjects, archivedProjects, trashedProjects, family, owns, manages, archiveProject, trashProject, destroyProject, duplicateProject, TRASH_DAYS,
+    prefs, setPrefs,
     takeNativeActions, scheduleNative, activity,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     resetLocal() { localStorage.removeItem(KEY); data = load(); emit(); },

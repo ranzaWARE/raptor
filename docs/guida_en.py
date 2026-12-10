@@ -170,7 +170,14 @@ def body(fig, mockup, rows, kbd, E, RAP_L, RAP_D):
   <h3>Subprojects</h3>
   <p>A project can sit inside another, up to 5 levels. In the bar <code>#home#bathroom</code> finds or creates “Bathroom” inside “Home”.
   Whoever sees the parent project also sees the children; in search <code>#home</code> also finds the subprojects' tasks.
-  To move a project under another: Settings › Projects.</p>
+  To move it under another, drag it in the project sidebar (onto the middle of a project it goes inside, above or below changes the order),
+  or use Edit project › Inside. The arrow next to the name collapses and expands the subprojects.</p>
+  <h3>The project menu</h3>
+  <p>The ⋯ next to each project (on the PC also right-click, on the phone a long press) has everything: edit, new subproject,
+  favourite, share, duplicate, save as template, archive, delete. Edit project also has status (planned, in progress, on hold, completed),
+  target and description. <strong>Favourites</strong> stay at the top. <strong>Archive</strong> hides the project and its tasks from lists,
+  calendar and reminders until you restore it; <strong>Delete</strong> moves it to the <strong>trash</strong> with its tasks (recoverable for 30 days)
+  or removes only the project and keeps the tasks. On the PC right-click also works on tasks, columns, events, alarms and days.</p>
   <h3>Kanban</h3>
   <p>To do / In progress / Done columns, which you can rename, add (up to 12), move and delete. Each column can have a task limit
   and <strong>rules</strong> that fire when a task enters: deadline, priority, reminder, subtasks, labels, assignees.
@@ -205,7 +212,7 @@ def body(fig, mockup, rows, kbd, E, RAP_L, RAP_D):
   <h2>Working together</h2>
   <p>With the server, Raptor is multi-user: everyone has their own tasks and projects are shared.</p>
   <h3>Sharing a project</h3>
-  <p>Settings › Projects › people icon. Add a person or a <strong>team</strong> and pick the permission:</p>
+  <p>Project menu (⋯ or right-click) › Share. Add a person or a <strong>team</strong> and pick the permission:</p>
   <table><tr><th>Permission</th><th>What they can do</th></tr>{rows(ROLES)}</table>
   <p>The highest permission wins. Whoever was added can leave the project. <strong>Teams</strong> (Settings › Team) are self-service:
   whoever joins the team later immediately sees the projects shared with it, whoever leaves loses them.</p>

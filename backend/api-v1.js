@@ -12,11 +12,15 @@ module.exports = function apiV1({ db, requireAuth, notify, baseUrl, comment }) {
   const r = express.Router();
   r.use(requireAuth);
 
+  // Il cestino non si vede; gli archiviati sì, con archived: true.
   const visible = (userId) => {
     const s = db.changesSince(userId, 0);
-    return { tasks: s.tasks.filter((t) => !t.deleted), projects: s.projects.filter((p) => !p.deleted) };
+    const projects = s.projects.filter((p) => !p.deleted && !p.trashed_at);
+    const ids = new Set(projects.map((p) => p.id));
+    return { tasks: s.tasks.filter((t) => !t.deleted && (!t.project_id || ids.has(t.project_id))), projects };
   };
-  const project = (p) => ({ id: p.id, name: p.name, color: p.color, parent_id: p.parent_id || null, role: p.role, owner: p.owner || null, people: p.people || [] });
+  const project = (p) => ({ id: p.id, name: p.name, color: p.color, parent_id: p.parent_id || null, description: p.description || '', status: p.status || null,
+    target_date: p.target_date || null, archived: !!p.archived_at, role: p.role, owner: p.owner || null, people: p.people || [] });
   const task = (t) => ({ id: t.id, title: t.title, notes: t.notes, status: t.status, project_id: t.project_id, parent_id: t.parent_id, due_date: t.due_date, due_time: t.due_time,
     start_date: t.start_date, deadline: t.deadline, priority: t.priority, labels: t.labels || [], assignees: t.assignees || [], repeat: t.repeat, col: t.col,
     completed_at: t.completed_at, created_at: t.created_at, updated_at: t.updated_at });
@@ -74,7 +78,7 @@ module.exports = function apiV1({ db, requireAuth, notify, baseUrl, comment }) {
     const b = req.body || {};
     let f = pick(b);
     if (typeof b.text === 'string' && b.text.trim()) {
-      const { projects } = visible(req.user.id);
+      const projects = visible(req.user.id).projects.filter((p) => !p.archived_at);
       const people = [...new Map(projects.flatMap((p) => p.people || []).map((x) => [x.id, x])).values()];
       // Lingua della frase: «lang» nella richiesta, altrimenti quella dell'utente.
       const lang = ['it', 'en'].includes(b.lang) ? b.lang : db.userLang(req.user.id);
