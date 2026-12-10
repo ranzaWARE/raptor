@@ -17,7 +17,7 @@
 </head>
 <body>
 <div class="loginWrap">
-  <form class="loginBox" id="f">
+  <form class="loginBox" id="f" method="post">
     <h1><span class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg></span>Raptor</h1>
     <p id="intro" style="margin:0;color:var(--text-muted)"></p>
     <a class="btn primary" id="sso" href="/auth/oidc" hidden></a>
@@ -30,51 +30,62 @@
   </form>
 </div>
 <script>
-(async function () {
+(function () {
   const f = document.getElementById('f');
   const err = document.getElementById('err');
   const q = new URLSearchParams(location.search);
   if (q.get('error') === 'sso') err.textContent = 'Accesso SSO non riuscito. Riprova o contatta l\'amministratore.';
-  const cfg = await fetch('/api/auth/config').then((r) => r.json()).catch(() => ({}));
-  const setup = !!cfg.needsSetup;
-  // Invito: la persona sceglie nome utente e password.
   const invite = q.get('invito');
-  let inv = null;
-  if (invite) {
-    const r = await fetch('/api/invite/' + encodeURIComponent(invite));
-    inv = await r.json().catch(() => ({}));
-    if (!r.ok) { err.textContent = inv.error || 'Invito non valido'; inv = null; }
-  }
-  document.getElementById('intro').textContent = setup
-    ? 'Primo avvio: crea l\'account amministratore.'
-    : (cfg.orgName ? cfg.orgName + ' · ' : '') + 'I tuoi task, sul tuo server.';
-  if (inv) {
-    document.getElementById('intro').textContent = 'Hai ricevuto un invito' + (cfg.orgName ? ' per Raptor di ' + cfg.orgName : ' per Raptor') + ': scegli nome utente e password.';
-    document.getElementById('nameField').hidden = false;
-    if (inv.email) f.username.value = inv.email.split('@')[0].replace(/[^\w.-]/g, '');
-    f.password.autocomplete = 'new-password';
-    f.password.minLength = 8;
-    document.getElementById('go').textContent = 'Crea account';
-  } else if (setup) {
-    document.getElementById('nameField').hidden = false;
-    f.password.autocomplete = 'new-password';
-    f.password.minLength = 8;
-    document.getElementById('go').textContent = 'Crea account';
-  } else if (cfg.oidc) {
-    const sso = document.getElementById('sso');
-    sso.textContent = cfg.oidc.label;
-    sso.hidden = false;
-    document.getElementById('sep').hidden = false;
-  }
+  let setup = false, inv = null, busy = false;
+  // Registrato subito, prima di ogni attesa: con rete lenta un Invio non deve
+  // far partire l'invio nativo del form (password nell'indirizzo).
   f.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (busy) return;
+    busy = true;
     err.textContent = '';
-    const body = { username: f.username.value.trim(), password: f.password.value, displayName: f.displayName.value.trim() };
-    const r = await fetch(inv ? '/api/invite/' + encodeURIComponent(invite) : setup ? '/api/setup' : '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) { err.textContent = j.error || 'Accesso non riuscito'; return; }
-    location.href = '/';
+    try {
+      await ready;
+      const body = { username: f.username.value.trim(), password: f.password.value, displayName: f.displayName.value.trim() };
+      const r = await fetch(inv ? '/api/invite/' + encodeURIComponent(invite) : setup ? '/api/setup' : '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { err.textContent = j.error || 'Accesso non riuscito'; return; }
+      location.href = '/';
+    } catch {
+      err.textContent = 'Server non raggiungibile. Riprova.';
+    } finally { busy = false; }
   });
+  const ready = (async () => {
+    const cfg = await fetch('/api/auth/config').then((r) => r.json()).catch(() => ({}));
+    setup = !!cfg.needsSetup;
+    // Invito: la persona sceglie nome utente e password.
+    if (invite) {
+      const r = await fetch('/api/invite/' + encodeURIComponent(invite)).catch(() => null);
+      inv = r ? await r.json().catch(() => ({})) : {};
+      if (!r || !r.ok) { err.textContent = inv.error || (r ? 'Invito non valido' : 'Server non raggiungibile. Riprova.'); inv = null; }
+    }
+    document.getElementById('intro').textContent = setup
+      ? 'Primo avvio: crea l\'account amministratore.'
+      : (cfg.orgName ? cfg.orgName + ' · ' : '') + 'I tuoi task, sul tuo server.';
+    if (inv) {
+      document.getElementById('intro').textContent = 'Hai ricevuto un invito' + (cfg.orgName ? ' per Raptor di ' + cfg.orgName : ' per Raptor') + ': scegli nome utente e password.';
+      document.getElementById('nameField').hidden = false;
+      if (inv.email) f.username.value = inv.email.split('@')[0].replace(/[^\w.-]/g, '');
+      f.password.autocomplete = 'new-password';
+      f.password.minLength = 8;
+      document.getElementById('go').textContent = 'Crea account';
+    } else if (setup) {
+      document.getElementById('nameField').hidden = false;
+      f.password.autocomplete = 'new-password';
+      f.password.minLength = 8;
+      document.getElementById('go').textContent = 'Crea account';
+    } else if (cfg.oidc) {
+      const sso = document.getElementById('sso');
+      sso.textContent = cfg.oidc.label;
+      sso.hidden = false;
+      document.getElementById('sep').hidden = false;
+    }
+  })();
 })();
 </script>
 </body>
