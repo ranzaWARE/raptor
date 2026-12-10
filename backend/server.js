@@ -211,9 +211,16 @@ app.get('/api/sync', requireAuth, (req, res) => {
 app.post('/api/sync', requireAuth, (req, res) => {
   const since = Number(req.body.since) || 0;
   const conflicts = [];
-  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [] }, conflicts);
+  const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [] }, conflicts, req.device ? req.device.name : 'browser');
   if (Array.isArray(req.body.events) && req.body.events.length) calendars.kick(req.user.id);
   res.json({ applied, conflicts: conflicts.slice(0, 200), ...db.changesSince(req.user.id, since) });
+});
+
+// Registro delle attività: le voci più recenti prima (before per le precedenti).
+app.get('/api/activity', requireAuth, (req, res) => {
+  const kind = ['tasks', 'projects', 'events', 'alarms'].includes(req.query.kind) ? req.query.kind : null;
+  const item = typeof req.query.item === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(req.query.item) ? req.query.item : null;
+  res.json({ entries: db.activityFor(req.user.id, { before: req.query.before, limit: req.query.limit, kind, item, from: req.query.from }) });
 });
 
 // Sveglie per l'app Android, che le scarica da sola ad app chiusa.
@@ -381,15 +388,15 @@ app.post('/api/import/todoist', requireAuth, async (req, res) => {
 app.post('/api/tasks/:id/done', requireAuth, (req, res) => {
   const t = db.getTask(req.user.id, req.params.id);
   if (!t) return res.status(404).json({ error: 'Task non trovato' });
-  const task = db.patchTask(req.user.id, t.id, nextAfterDone(t));
-  for (const c of childrenAfterDone(t, db.childrenOf(req.user.id, t.id))) db.patchTask(req.user.id, c.id, c);
+  const task = db.patchTask(req.user.id, t.id, nextAfterDone(t), 'notifica');
+  for (const c of childrenAfterDone(t, db.childrenOf(req.user.id, t.id))) db.patchTask(req.user.id, c.id, c, 'notifica');
   res.json({ task });
 });
 app.post('/api/tasks/:id/snooze', requireAuth, (req, res) => {
   const t = db.getTask(req.user.id, req.params.id);
   if (!t) return res.status(404).json({ error: 'Task non trovato' });
   const min = Math.max(1, Math.min(24 * 60, Number(req.body?.minutes) || 10));
-  res.json({ task: db.patchTask(req.user.id, t.id, { remind_at: Date.now() + min * 60000, reminded_at: null }) });
+  res.json({ task: db.patchTask(req.user.id, t.id, { remind_at: Date.now() + min * 60000, reminded_at: null }, 'notifica') });
 });
 
 // Stessa regola del client (public/js/model.js): un task ricorrente fatto

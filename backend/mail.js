@@ -76,7 +76,7 @@ function taskFromMail(mail, { now = new Date() } = {}) {
   };
   if (t.remind !== 'none' && !t.due_date) t.due_date = M.today();
   t.remind_at = M.computeRemindAt(t);
-  db.applyChanges(user.id, { tasks: [t] });
+  db.applyChanges(user.id, { tasks: [t] }, [], 'email');
   let files = 0;
   for (const a of mail.attachments || []) {
     if (!a.content || a.related || a.content.length > c.maxAttach) continue;

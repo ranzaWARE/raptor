@@ -213,7 +213,7 @@ function saveRaptor(userId, id, fields) {
   if (cur && cur.user_id !== userId) return null;
   const row = { color: null, repeat: 'none', skip: null, ...(cur || {}), ...fields, id, created_at: cur?.created_at || Date.now(), updated_at: Math.max(Date.now(), (cur?.updated_at || 0) + 1) };
   delete row.user_id; delete row.rev;
-  db.applyChanges(userId, { events: [row] });
+  db.applyChanges(userId, { events: [row] }, [], 'calendario');
   return q.event.get(id);
 }
 const eventIdFor = (uid, pid, rid) => `${pid.slice(0, 2)}-` + crypto.createHash('sha256').update(`${uid}:${pid}:${rid}`).digest('base64url').slice(0, 40);

@@ -106,11 +106,45 @@
     // Prima modifica dopo l'ultimo sync: si ricorda com'era, per l'unione sul server.
     if (!data.dirty[kind][row.id]) data.base[kind][row.id] = prev ? { ...prev } : null;
     row.updated_at = Math.max(Date.now(), (prev?.updated_at || 0) + 1);
+    if (!hasServer()) logLocal(kind, prev, row);
     data[kind][row.id] = row;
     data.dirty[kind][row.id] = 1;
     changed();
     return row;
   }
+  // ── Registro delle attività senza server ────────────────────
+  // Con il server il registro lo tiene lui (tutti i dispositivi, email,
+  // notifiche); senza, l'app lo tiene sul telefono: le ultime 3000 voci.
+  const LOG_KEY = 'raptor.activity.v1';
+  let localLog = null;
+  function readLog() {
+    if (!localLog) { try { localLog = JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); } catch { localLog = []; } }
+    return localLog;
+  }
+  let logQueued = false;
+  function logLocal(kind, prev, row) {
+    const A = window.RaptorActivity;
+    const d = A && A.diff(kind, prev, row);
+    if (!d) return;
+    const log = readLog();
+    log.push({ id: (log.length ? log[log.length - 1].id : 0) + 1, at: Date.now(), ...d, source: isApp ? 'telefono' : 'browser' });
+    if (log.length > 3000) log.splice(0, log.length - 3000);
+    if (logQueued) return;
+    logQueued = true;
+    queueMicrotask(() => { logQueued = false; try { localStorage.setItem(LOG_KEY, JSON.stringify(localLog)); } catch (e) { console.warn('activity', e); } });
+  }
+  // Stessa forma di GET /api/activity: le più recenti prima.
+  async function activity({ before = null, limit = 200, from = null, kind = null } = {}) {
+    if (hasServer()) {
+      const q = new URLSearchParams({ limit });
+      if (before) q.set('before', before);
+      if (from) q.set('from', from);
+      if (kind) q.set('kind', kind);
+      return (await api('/api/activity?' + q)).entries;
+    }
+    return readLog().filter((e) => (!before || e.id < before) && (!from || e.at >= from) && (!kind || e.kind === kind)).slice(-limit).reverse();
+  }
+
   function saveTask(fields) {
     const prev = fields.id ? data.tasks[fields.id] : null;
     const t = {
@@ -410,7 +444,7 @@
     },
     events, event, saveEvent, deleteEvent, describeEvent, alarms, alarm, saveAlarm, deleteAlarm,
     tasks, projects, task, project, parent, children, saveTask, toggleDone, onShift: (fn) => { onShift = fn; }, snooze, deleteTask, saveProject, deleteProject, describe,
-    takeNativeActions, scheduleNative,
+    takeNativeActions, scheduleNative, activity,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     resetLocal() { localStorage.removeItem(KEY); data = load(); emit(); },
   };

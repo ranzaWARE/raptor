@@ -10,6 +10,7 @@ const path = require('path');
 const fs = require('fs');
 const Board = require('./public/js/board.js');
 const Plan = require('./public/js/plan.js');
+const Activity = require('./public/js/activity.js');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'data', 'raptor.db');
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
@@ -94,9 +95,11 @@ if (!db.prepare('PRAGMA table_info(tasks)').all().some((c) => c.name === 'parent
 // col: colonna del Kanban dove sta il task; board: le colonne del progetto (JSON).
 // start_date: inizio per il Gantt; deps: id dei task da cui dipende (JSON).
 // deadline: entro quando va fatto (diverso da due_date, il giorno in cui lo si fa).
+// last_done_at: l'ultima volta che è stato segnato fatto (serve per i ricorrenti,
+// che restano da fare e passano alla data dopo: il registro li conta come fatti).
 for (const [table, col, def] of [['tasks', 'priority', 'INTEGER NOT NULL DEFAULT 0'], ['tasks', 'time_spent', 'INTEGER NOT NULL DEFAULT 0'], ['tasks', 'place', 'TEXT'],
   ['tasks', 'col', 'TEXT'], ['projects', 'board', 'TEXT'], ['tasks', 'start_date', 'TEXT'], ['tasks', 'deps', 'TEXT'],
-  ['tasks', 'deadline', 'TEXT']]) {
+  ['tasks', 'deadline', 'TEXT'], ['tasks', 'last_done_at', 'INTEGER']]) {
   if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
 }
 db.exec('CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(user_id, parent_id) WHERE parent_id IS NOT NULL');
@@ -172,6 +175,25 @@ CREATE TABLE IF NOT EXISTS alarms (
 CREATE INDEX IF NOT EXISTS alarms_user_rev ON alarms(user_id, rev);`);
 // events.skip: giorni saltati di una serie, «2026-12-10,2026-12-17».
 if (!db.prepare('PRAGMA table_info(events)').all().some((c) => c.name === 'skip')) db.exec('ALTER TABLE events ADD COLUMN skip TEXT');
+
+// Registro delle attività: una riga per ogni creazione, modifica, completamento
+// o eliminazione. user_id è chi l'ha fatta, owner_id di chi è la riga (in un
+// progetto condiviso il proprietario vede anche le modifiche dei membri).
+db.exec(`CREATE TABLE IF NOT EXISTS activity (
+  id       INTEGER PRIMARY KEY,
+  user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  owner_id INTEGER,
+  at       INTEGER NOT NULL,
+  kind     TEXT NOT NULL,
+  item_id  TEXT NOT NULL,
+  title    TEXT NOT NULL DEFAULT '',
+  action   TEXT NOT NULL,
+  changes  TEXT,
+  source   TEXT
+);
+CREATE INDEX IF NOT EXISTS activity_user_at ON activity(user_id, at);
+CREATE INDEX IF NOT EXISTS activity_owner_at ON activity(owner_id, at);
+CREATE INDEX IF NOT EXISTS activity_item ON activity(item_id);`);
 
 // ── Impostazioni ─────────────────────────────────────────────
 const getSetting = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
@@ -294,6 +316,7 @@ function cleanTask(t) {
     remind_at: remind === 'none' ? null : intOrNull(t.remind_at),
     reminded_at: intOrNull(t.reminded_at),
     completed_at: intOrNull(t.completed_at),
+    last_done_at: intOrNull(t.last_done_at),
     created_at: intOrNull(t.created_at) || Date.now(),
     updated_at: intOrNull(t.updated_at) || Date.now(),
     deleted: t.deleted ? 1 : 0,
@@ -369,7 +392,7 @@ const nextRev = () => (lastRev = Math.max(Date.now(), lastRev + 1));
 const currentRev = () => lastRev;
 
 const TASK_COLS = ['project_id', 'parent_id', 'title', 'notes', 'status', 'position', 'due_date', 'due_time', 'start_date', 'deadline', 'deps', 'repeat', 'priority', 'time_spent', 'place', 'col', 'remind',
-  'remind_offset', 'remind_at', 'reminded_at', 'completed_at', 'created_at', 'updated_at', 'deleted'];
+  'remind_offset', 'remind_at', 'reminded_at', 'completed_at', 'last_done_at', 'created_at', 'updated_at', 'deleted'];
 const PROJECT_COLS = ['name', 'color', 'position', 'board', 'updated_at', 'deleted'];
 const EVENT_COLS = ['title', 'notes', 'location', 'start_date', 'start_time', 'end_date', 'end_time', 'repeat', 'color', 'remind', 'remind_offset', 'skip', 'created_at', 'updated_at', 'deleted'];
 const ALARM_COLS = ['label', 'time', 'days', 'date', 'skip', 'enabled', 'snooze', 'created_at', 'updated_at', 'deleted'];
@@ -398,7 +421,7 @@ const markGone = (userId, kind, id, rev) => db.prepare(`INSERT INTO gone (user_i
 // quello che ha cambiato solo un altro dispositivo resta. Se entrambi hanno
 // cambiato lo stesso campo vince la modifica più recente, e il client riceve
 // il conflitto per poter scegliere l'altra.
-const DERIVED = new Set(['remind_at', 'reminded_at', 'completed_at', 'created_at', 'updated_at', 'position']);
+const DERIVED = new Set(['remind_at', 'reminded_at', 'completed_at', 'last_done_at', 'created_at', 'updated_at', 'position']);
 const same = (a, b) => (a ?? null) === (b ?? null) || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 // Un orologio avanti di ore non deve bloccare la riga per tutti gli altri.
 const MAX_SKEW = 5 * 60 * 1000;
@@ -461,6 +484,7 @@ function upsert(table, cols, userId, row, base = null, conflicts = []) {
   db.prepare(`INSERT INTO ${table} (${all.join(',')}) VALUES (${all.map(() => '?').join(',')})
     ON CONFLICT(id) DO UPDATE SET rev = excluded.rev, ${cols.map((c) => `${c} = excluded.${c}`).join(', ')}`)
     .run(row.id, userId, nextRev(), ...cols.map((c) => row[c]));
+  logActivity(userId, cur ? cur.user_id : userId, table, cur, row);
   // Spostato fuori da un progetto condiviso: chi non lo vede più lo deve sapere.
   if (table === 'tasks' && cur && cur.project_id && cur.project_id !== row.project_id) {
     const still = new Set([cur.user_id, ...projectAudience(row.project_id)]);
@@ -469,8 +493,32 @@ function upsert(table, cols, userId, row, base = null, conflicts = []) {
   return true;
 }
 
+// ── Registro delle attività ──────────────────────────────────
+// Da dove arriva la scrittura: «browser», il nome del dispositivo, «email»,
+// «notifica», «calendario». Lo imposta chi chiama applyChanges o patchTask.
+let source = null;
+const insActivity = db.prepare('INSERT INTO activity (user_id, owner_id, at, kind, item_id, title, action, changes, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+function logActivity(userId, ownerId, table, cur, row) {
+  const d = Activity.diff(table, cur, row);
+  if (!d) return;
+  insActivity.run(userId, ownerId, Date.now(), table, d.item_id, d.title, d.action, d.changes.length ? JSON.stringify(d.changes) : null, source ? str(source, 60) : null);
+}
+// Le voci più recenti prima; before: per caricare le precedenti.
+function activityFor(userId, { before = null, limit = 200, kind = null, item = null, from = null } = {}) {
+  const q = { u: userId, b: Number(before) || Number.MAX_SAFE_INTEGER, n: Math.max(1, Math.min(5000, Number(limit) || 200)), k: kind, i: item, f: Number(from) || 0 };
+  return db.prepare(`SELECT a.*, u.display_name AS who_name, u.username AS who_user FROM activity a JOIN users u ON u.id = a.user_id
+    WHERE (a.user_id = @u OR a.owner_id = @u) AND a.id < @b AND a.at >= @f AND (@k IS NULL OR a.kind = @k) AND (@i IS NULL OR a.item_id = @i)
+    ORDER BY a.id DESC LIMIT @n`).all(q).map((a) => ({
+    id: a.id, at: a.at, kind: a.kind, item_id: a.item_id, title: a.title, action: a.action, source: a.source,
+    changes: a.changes ? (() => { try { return JSON.parse(a.changes); } catch { return []; } })() : [],
+    who: a.user_id === userId ? null : a.who_name || a.who_user,
+  }));
+}
+// Si tiene un anno di registro.
+const purgeActivity = (now = Date.now()) => db.prepare('DELETE FROM activity WHERE at < ?').run(now - 366 * 86400000).changes;
+
 const baseOf = (x, clean) => (x && typeof x._base === 'object' && x._base ? clean({ ...x._base, id: x.id }) : null);
-const applyChanges = db.transaction((userId, { tasks = [], projects = [], events = [], alarms = [] }, conflicts = []) => {
+const applyChangesTx = db.transaction((userId, { tasks = [], projects = [], events = [], alarms = [] }, conflicts = []) => {
   let applied = 0;
   for (const e of (Array.isArray(events) ? events : []).slice(0, 20000)) if (isId(e?.id) && upsert('events', EVENT_COLS, userId, cleanEvent(e), baseOf(e, cleanEvent), conflicts)) applied++;
   for (const a of (Array.isArray(alarms) ? alarms : []).slice(0, 500)) if (isId(a?.id) && upsert('alarms', ALARM_COLS, userId, cleanAlarm(a), baseOf(a, cleanAlarm), conflicts)) applied++;
@@ -478,6 +526,10 @@ const applyChanges = db.transaction((userId, { tasks = [], projects = [], events
   for (const t of tasks.slice(0, 20000)) if (isId(t?.id) && upsert('tasks', TASK_COLS, userId, cleanTask(t), baseOf(t, cleanTask), conflicts)) applied++;
   return applied;
 });
+function applyChanges(userId, changes, conflicts = [], from = null) {
+  source = from;
+  try { return applyChangesTx(userId, changes, conflicts); } finally { source = null; }
+}
 
 function changesSince(userId, since = 0) {
   const q = { u: userId, s: since };
@@ -547,11 +599,12 @@ const canAccessTask = (userId, id) => {
 };
 const childrenOf = (userId, id) => db.prepare('SELECT * FROM tasks WHERE user_id = ? AND parent_id = ? AND deleted = 0')
   .all(userId, id).map(stripUser);
-function patchTask(userId, id, fields) {
+function patchTask(userId, id, fields, from = null) {
   const t = getTask(userId, id);
   if (!t) return null;
   const next = cleanTask({ ...t, ...fields, id, updated_at: Math.max(Date.now(), t.updated_at + 1) });
-  upsert('tasks', TASK_COLS, userId, next);
+  source = from;
+  try { upsert('tasks', TASK_COLS, userId, next); } finally { source = null; }
   return getTask(userId, id);
 }
 
@@ -600,6 +653,7 @@ function purgeTombstones(now = Date.now()) {
   let n = 0;
   for (const t of ['tasks', 'projects', 'events', 'alarms']) n += db.prepare(`DELETE FROM ${t} WHERE deleted = 1 AND updated_at < ?`).run(old).changes;
   n += db.prepare('DELETE FROM gone WHERE rev < ?').run(old).changes;
+  n += purgeActivity(now);
   return n;
 }
 
@@ -619,7 +673,7 @@ module.exports = {
   hashPassword, checkPassword, countUsers, getUser, getUserByUsername, listUsers, createUser, setPassword, setUserActive, touchLogin,
   createDevice, deviceByToken, listDevices, deleteDevice,
   createCalendarToken, hasCalendarToken, deleteCalendarToken, userByCalendarToken, liveRows,
-  cleanTask, cleanEvent, cleanAlarm, applyChanges, liveEventsWithReminders, userAlarms, changesSince, currentRev, getTask, childrenOf, patchTask, dueReminders, markReminded,
+  cleanTask, cleanEvent, cleanAlarm, applyChanges, activityFor, purgeActivity, liveEventsWithReminders, userAlarms, changesSince, currentRev, getTask, childrenOf, patchTask, dueReminders, markReminded,
   savePushSub, pushSubsFor, deletePushSub,
   canAccessTask, canAccessProject, projectAudience, shareProject, unshareProject, projectOwner, projectMembers, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, purgeTombstones, attachPath,
 };
