@@ -45,6 +45,7 @@
     cal: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
     folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>',
     flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+    copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
     trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
     moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
@@ -408,7 +409,7 @@
         <span class="num">${mine.length}</span>${ic('right')}</button>`;
     }).join('');
     return `<div class="list">${cards || emptyHtml('aspetta', 'Nessun progetto', 'I progetti raggruppano i task: lavoro, casa, un cliente.')}
-      <button class="addCol" data-act="projects">+ Nuovo progetto</button>
+      <div class="projAdd"><button class="addCol" data-act="projects">+ Nuovo progetto</button><button class="addCol" data-act="templates">${ic('copy')}Da un modello</button></div>
       <p class="note">Il Kanban è dentro ogni progetto: è lì che serve, per il lavoro a fasi.</p></div>`;
   }
   function currentProject() {
@@ -1080,6 +1081,7 @@
     if (a === 'intro') playIntro();
     if (a === 'stats') openStats();
     if (a === 'workload') openWorkload(ui.project);
+    if (a === 'templates') openTemplates();
     if (a === 'swim') { ui.swim = !ui.swim; localStorage.setItem('raptor.swim', ui.swim ? 'on' : 'off'); render(); }
     if (a === 'lateToToday') {
       const moved = today().late.filter((x) => x.due_date < M.today()).map((x) => ({ id: x.id, due_date: x.due_date }));
@@ -2166,6 +2168,7 @@
     const draw = () => {
       body.innerHTML = head('Progetti') + `<div class="setList">
         <form class="projRow" id="newProj"><label class="sr" for="np">Nuovo progetto</label><input class="inp" id="np" placeholder="Nome del nuovo progetto" maxlength="120" required><button class="btn primary sm" type="submit">Aggiungi</button></form>
+        <button class="btn sm" data-ptpls="1">${ic('copy')}Da un modello</button>
         ${S.projects().length ? '<p class="hint">I tuoi progetti: tocca un nome per rinominarlo.</p>' : ''}
         ${projTree().map(({ p, depth }) => p.owner ? `<div class="projRow" style="--d:${depth}">
           <i class="pdot big" style="background:${esc(p.color)}"></i><div class="txt grow"><b>${esc(p.name)}</b><small>Condiviso da ${esc(p.owner)} · ${esc(ROLE_LABEL[p.role] || 'Lettura e scrittura')}</small></div>
@@ -2175,6 +2178,7 @@
           <label class="sr" for="pn-${p.id}">Nome</label><input class="inp" id="pn-${p.id}" value="${esc(p.name)}" data-pname="${p.id}" maxlength="120">
           <label class="sr" for="pp-${p.id}">Dentro a</label><select class="inp sm pParent" id="pp-${p.id}" data-pparent="${p.id}" title="Dentro a"><option value="">In cima</option>${projTree().filter((x) => !projFamily(p.id).has(x.p.id) && x.depth < 4 && !readOnly(x.p.id)).map((x) => `<option value="${esc(x.p.id)}" ${x.p.id === p.parent_id ? 'selected' : ''}>${esc(x.path)}</option>`).join('')}</select>
           ${S.hasServer() ? `<button class="iconBtn" data-pshare="${p.id}" aria-label="Condividi ${esc(p.name)}">${ic('people')}${p.members ? `<span class="badge">${p.members}</span>` : ''}</button>` : ''}
+          ${S.hasServer() ? `<button class="iconBtn" data-ptpl="${p.id}" aria-label="Salva ${esc(p.name)} come modello" title="Salva come modello">${ic('copy')}</button>` : ''}
           <button class="iconBtn" data-pdel="${p.id}" aria-label="Elimina ${esc(p.name)}">${ic('close')}</button>
         </div>`).join('') || '<p class="hint">Nessun progetto. I progetti raggruppano i task e li colorano nelle viste.</p>'}
       </div>`;
@@ -2197,6 +2201,9 @@
     body.onclick = (e) => {
       const sh = e.target.closest('[data-pshare]');
       if (sh) return openShare(sh.dataset.pshare);
+      if (e.target.closest('[data-ptpls]')) return openTemplates();
+      const tp = e.target.closest('[data-ptpl]');
+      if (tp) return saveAsTemplate(tp.dataset.ptpl);
       const b = e.target.closest('[data-pdel]');
       if (!b) return;
       const p = S.project(b.dataset.pdel);
@@ -2206,6 +2213,69 @@
     if (!side.open) side.showModal();
     // Il cursore va sul nuovo progetto: scrivere subito non rinomina quello esistente.
     $('#np', body).focus();
+  }
+
+  // Modelli di progetto: quelli pronti, i miei e quelli che altri hanno reso
+  // visibili a tutti. Si sceglie nome, giorno di partenza e (facoltativo) dove
+  // metterlo; le date dei task si spostano di conseguenza.
+  const T = window.RaptorTemplates;
+  async function openTemplates() {
+    const body = $('#sideBody');
+    body.oninput = null;
+    let saved = [], pick = null, err = '';
+    if (S.hasServer()) { try { saved = (await S.api('/api/templates')).templates; } catch (e) { err = e.message; } }
+    const all = () => [...T.BUILTIN.map((t) => ({ key: 'b:' + t.id, data: T.clean(t), kind: 'Pronto' })),
+      ...saved.map((t) => ({ key: 's:' + t.id, id: t.id, data: t.data, mine: t.mine, kind: t.mine ? (t.shared ? 'Tuo, visibile a tutti' : 'Tuo') : `Di ${t.by || 'un collega'}` }))];
+    const draw = () => {
+      const sel = all().find((x) => x.key === pick);
+      body.innerHTML = head('Nuovo da un modello') + `<div class="setList">
+        ${err ? `<p class="hint warn">${esc(err)}</p>` : ''}
+        ${sel ? `<form class="tplForm" id="tplForm">
+          <div class="tplHead"><i class="pdot big" style="background:${esc(sel.data.color)}"></i><b>${esc(sel.data.name)}</b></div>
+          <p class="hint">${sel.data.tasks.length} task${sel.data.board ? `, ${sel.data.board.cols.length} colonne` : ''}. ${sel.data.tasks.slice(0, 4).map((x) => esc(x.title)).join(' · ')}${sel.data.tasks.length > 4 ? '…' : ''}</p>
+          <label class="field"><span>Nome del progetto</span><input class="inp" name="name" maxlength="120" value="${esc(sel.data.name)}" required></label>
+          <label class="field"><span>Si parte il</span><input class="inp" name="start" type="date" value="${M.today()}" required></label>
+          <label class="field"><span>Dentro a</span><select class="inp" name="parent"><option value="">In cima</option>${projTree().filter((x) => x.depth < 4 && !readOnly(x.p.id)).map((x) => `<option value="${esc(x.p.id)}">${esc(x.path)}</option>`).join('')}</select></label>
+          <div class="btns"><button type="button" class="btn" data-tback="1">Indietro</button><button class="btn primary" type="submit">Crea il progetto</button></div>
+        </form>` : all().map((x) => `<div class="setRow tplRow"><button type="button" class="txt grow" data-tpick="${esc(x.key)}"><b><i class="pdot" style="background:${esc(x.data.color)}"></i>${esc(x.data.name)}</b><small>${esc(x.kind)} · ${x.data.tasks.length} task${x.data.description ? ' · ' + esc(x.data.description) : ''}</small></button>
+          ${x.mine ? `<button class="iconBtn" data-tdel="${x.id}" aria-label="Elimina il modello ${esc(x.data.name)}">${ic('close')}</button>` : ''}</div>`).join('')}
+        ${sel ? '' : `<p class="hint">${S.hasServer() ? 'Per farne uno tuo: Impostazioni › Progetti, il pulsante con i due fogli accanto al progetto.' : ''}</p><button class="btn" data-back="1">Indietro</button>`}
+      </div>`;
+      $('#tplForm', body)?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const f = e.target;
+        const r = T.instantiate(sel.data, { name: f.name.value, start: f.start.value || M.today(), uuid: M.uuid, parentId: f.parent.value || null });
+        if (!r) return toast('Modello non valido');
+        const p = S.saveProject(r.project);
+        for (const t of r.tasks) S.saveTask(t);
+        side.close();
+        toast(`Creato «${p.name}» con ${r.tasks.filter((t) => !t.parent_id).length} task`);
+        go('progetto', { project: p.id });
+      });
+    };
+    body.onchange = null;
+    body.onclick = async (e) => {
+      if (e.target.closest('[data-back]')) return openProjects();
+      if (e.target.closest('[data-tback]')) { pick = null; return draw(); }
+      const pk = e.target.closest('[data-tpick]');
+      if (pk) { pick = pk.dataset.tpick; return draw(); }
+      const dl = e.target.closest('[data-tdel]');
+      if (dl && confirm('Eliminare questo modello? I progetti già creati restano.')) {
+        try { saved = (await S.api(`/api/templates/${encodeURIComponent(dl.dataset.tdel)}`, { method: 'DELETE' })).templates; draw(); } catch (err2) { toast(err2.message); }
+      }
+    };
+    draw();
+    if (!side.open) side.showModal();
+  }
+  async function saveAsTemplate(pid) {
+    const p = S.project(pid);
+    if (!p) return;
+    const name = prompt('Nome del modello', p.name);
+    if (!name || !name.trim()) return;
+    const shared = confirm('Renderlo visibile a tutti gli utenti di questo Raptor?\n\nOK: a tutti · Annulla: solo a te');
+    const fam = S.tasks().filter((t) => t.project_id === pid);
+    const data = T.fromProject(p, fam, M.today(), name.trim());
+    try { await S.sync(); await S.api('/api/templates', { body: { data, shared } }); toast(`Modello «${data.name}» salvato: ${data.tasks.length} task`); } catch (err) { toast(err.message); }
   }
 
   // Condividi un progetto (come Vikunja): con persone o team dello stesso

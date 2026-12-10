@@ -11,6 +11,7 @@ const fs = require('fs');
 const Board = require('./public/js/board.js');
 const Plan = require('./public/js/plan.js');
 const Parse = require('./public/js/parse.js');
+const Templates = require('./public/js/templates.js');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'data', 'raptor.db');
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
@@ -257,6 +258,15 @@ CREATE TABLE IF NOT EXISTS invites (
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
   used_by    INTEGER REFERENCES users(id) ON DELETE SET NULL
+);
+-- Modelli di progetto salvati: per sé, o visibili a tutti (shared).
+CREATE TABLE IF NOT EXISTS templates (
+  id         INTEGER PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  data       TEXT NOT NULL,
+  shared     INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
 );`);
 
 // ── Impostazioni ─────────────────────────────────────────────
@@ -775,6 +785,27 @@ function mentioned(taskId, body) {
   return [...out];
 }
 
+// ── Modelli di progetto ──────────────────────────────────────
+const MAX_TEMPLATES = 100;
+const templateOut = (r, userId) => ({ id: r.id, name: r.name, shared: !!r.shared, mine: r.user_id === userId, by: r.user_id === userId ? null : personOf(r.user_id)?.name || null, data: Templates.clean(r.data) });
+const listTemplates = (userId) => db.prepare('SELECT * FROM templates WHERE user_id = ? OR shared = 1 ORDER BY name COLLATE NOCASE').all(userId).map((r) => templateOut(r, userId)).filter((t) => t.data);
+function saveTemplate(userId, data, shared) {
+  const t = Templates.clean(data);
+  if (!t) throw new Error('Modello non valido');
+  const json = JSON.stringify(t);
+  if (json.length > 300000) throw new Error('Modello troppo grande');
+  if (db.prepare('SELECT COUNT(*) AS n FROM templates WHERE user_id = ?').get(userId).n >= MAX_TEMPLATES) throw new Error(`Al massimo ${MAX_TEMPLATES} modelli`);
+  const id = db.prepare('INSERT INTO templates (user_id, name, data, shared, created_at) VALUES (?, ?, ?, ?, ?)').run(userId, t.name, json, shared ? 1 : 0, Date.now()).lastInsertRowid;
+  return templateOut(db.prepare('SELECT * FROM templates WHERE id = ?').get(id), userId);
+}
+// Lo cancella chi l'ha fatto, o un amministratore se è per tutti.
+function deleteTemplate(userId, id, isAdmin = false) {
+  const r = db.prepare('SELECT * FROM templates WHERE id = ?').get(Number(id));
+  if (!r || (r.user_id !== userId && !(isAdmin && r.shared))) return false;
+  db.prepare('DELETE FROM templates WHERE id = ?').run(r.id);
+  return true;
+}
+
 // ── Notifiche via mail (preferenze dell'utente) ──────────────
 const NOTIFY_KEYS = ['assign', 'comment', 'mention', 'reminder', 'digest'];
 function notifyPrefs(userId) {
@@ -1179,7 +1210,7 @@ module.exports = {
   projectOwner, projectMembers, projectTeams, cleanRole,
   getTeam, listTeams, teamMembers, createTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, setTeamAdmin, isTeamAdmin, isTeamMember,
   taskActivity, listComments, getComment, addComment, mentioned, editComment, deleteComment, taskFollowers,
-  notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, digestUsers, markDigest, calendarRows, calEventsAfter, canSeeEvent, calShared,
+  notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, listTemplates, saveTemplate, deleteTemplate, digestUsers, markDigest, calendarRows, calEventsAfter, canSeeEvent, calShared,
   listLinks, createLink, deleteLink, linkByToken, linkPasswordOk, linkView, linkWrite,
   deleteUser, createInvite, inviteByToken, listInvites, revokeInvite, acceptInvite, addAttachment, listAttachments, getAttachment, deleteAttachment, purgeAttachments, purgeTombstones, attachPath,
 };

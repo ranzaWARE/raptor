@@ -950,3 +950,14 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .meta .tlab{ display: inline-flex; align-items: center; gap: 4px; }
 .pchip.k-label{ background: rgba(150,110,200,.16); color: #6b4fa0; }
 [data-theme="dark"] .pchip.k-label{ background: rgba(170,140,220,.22); color: #cdb8f0; }
+/* Modelli di progetto */
+.projAdd{ display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.projAdd .addCol{ display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.projAdd svg.i{ width: 16px; height: 16px; }
+.tplRow .txt{ background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; display: grid; gap: 2px; }
+.tplRow .txt b{ display: flex; align-items: center; gap: 8px; }
+.tplForm{ display: grid; gap: 12px; }
+.tplHead{ display: flex; align-items: center; gap: 10px; font-size: 17px; }
+.tplForm .btns{ display: flex; gap: 8px; justify-content: flex-end; }
+[data-ptpls] svg.i{ width: 16px; height: 16px; margin-right: 6px; vertical-align: -3px; }
+.tplRow .pdot, .tplHead .pdot{ display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; }

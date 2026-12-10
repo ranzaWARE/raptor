@@ -440,6 +440,15 @@ app.delete('/api/attachments/:id', requireAuth, (req, res) => {
   db.deleteAttachment(a.id);
   res.json({ ok: true });
 });
+// ── Modelli di progetto ──────────────────────────────────────
+app.get('/api/templates', requireAuth, (req, res) => res.json({ templates: db.listTemplates(req.user.id) }));
+app.post('/api/templates', requireAuth, (req, res) => {
+  try { res.json({ template: db.saveTemplate(req.user.id, req.body?.data, req.body?.shared === true), templates: db.listTemplates(req.user.id) }); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete('/api/templates/:id', requireAuth, (req, res) => {
+  if (!db.deleteTemplate(req.user.id, req.params.id, !!req.user.is_admin)) return res.status(404).json({ error: 'Modello non trovato' });
+  res.json({ templates: db.listTemplates(req.user.id) });
+});
 // ── Commenti e storico dei task ──────────────────────────────
 app.get('/api/tasks/:id/comments', requireAuth, (req, res) => {
   if (!canSeeTask(req.user, req.params.id)) return res.json({ comments: [] });

@@ -400,3 +400,31 @@ test('etichette: si salvano pulite, le vede chi vede il task, regole delle colon
   const c = B2.clean({ cols: [{ id: 'ok', name: 'Fatto', status: 'done', rules: { labels: { add: ['chiuso'], remove: ['Urgente'] } } }] }).cols[0];
   assert.deepEqual(B2.entryPatch({ labels: ['urgente', 'cliente'] }, c, '2026-12-10').labels, ['cliente', 'chiuso']);
 });
+
+test('modelli di progetto: pronti, salvati per sé o per tutti, date spostate', async () => {
+  const T = require('../public/js/templates.js');
+  let n = 0;
+  const uuid = () => 'tpl-' + String(n++).padStart(6, '0');
+  const r = T.instantiate(T.BUILTIN.find((x) => x.id === 'sprint'), { name: 'Sprint 7', start: '2026-12-14', uuid });
+  assert.equal(r.project.name, 'Sprint 7');
+  assert.equal(r.project.board.cols.length, 4);
+  const plan = r.tasks.find((t) => t.title === 'Pianificazione dello sprint');
+  assert.equal(plan.due_date, '2026-12-14');
+  assert.equal(r.tasks.filter((t) => t.parent_id === plan.id).length, 3);
+  assert.equal(r.tasks.find((t) => t.title === 'Demo').due_date, '2026-12-27');
+  // dal progetto al modello: giorni dalla prima data, assegnazioni tolte dalle regole
+  const back = T.fromProject({ ...r.project, board: { cols: [{ id: 'x', name: 'X', status: 'todo', rules: { assign: { to: [1], add: false } } }] } }, r.tasks, '2026-12-10', 'Mio sprint');
+  assert.equal(back.tasks[0].day, 0);
+  assert.ok(!back.board.cols[0].rules.assign);
+  // sul server
+  let s = await A('/api/templates', { body: { data: back, shared: false } });
+  assert.equal(s.status, 200);
+  const mine = s.json.template.id;
+  assert.equal((await B('/api/templates')).json.templates.length, 0);
+  s = await A('/api/templates', { body: { data: { ...back, name: 'Per tutti' }, shared: true } });
+  const pub = s.json.template.id;
+  assert.deepEqual((await B('/api/templates')).json.templates.map((t) => [t.name, t.mine, t.by]), [['Per tutti', false, 'anna']]);
+  assert.equal((await B(`/api/templates/${pub}`, { method: 'DELETE' })).status, 404);
+  assert.equal((await A('/api/templates', { body: { data: { name: '' } } })).status, 400);
+  assert.equal((await A(`/api/templates/${mine}`, { method: 'DELETE' })).json.templates.length, 1);
+});
