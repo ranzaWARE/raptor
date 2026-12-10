@@ -196,7 +196,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS activity_log (
 );
 CREATE INDEX IF NOT EXISTS activity_log_user_at ON activity_log(user_id, at);
 CREATE INDEX IF NOT EXISTS activity_log_owner_at ON activity_log(owner_id, at);
-CREATE INDEX IF NOT EXISTS activity_log_item ON activity_log(item_id);`);
+CREATE INDEX IF NOT EXISTS activity_log_item ON activity_log(item_id);
+CREATE INDEX IF NOT EXISTS activity_log_at ON activity_log(at);`);
 // ── Più utenti, come Vikunja ─────────────────────────────────
 // Ogni condivisione ha un permesso: read (solo lettura), write (lettura e
 // scrittura), admin (in più gestisce la condivisione, rinomina il progetto).
