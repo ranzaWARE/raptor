@@ -123,3 +123,7 @@ npm test
 - `android/` app Android (WebView + promemoria e sveglie native)
 
 Le release sono automatiche: ogni modifica su `main` pubblica la release del server (`v*`) e, se cambia l'app, l'APK (`android-v*`).
+
+## ⚖️ Marchi
+
+Raptor è un progetto indipendente: non è creato, affiliato né supportato da Todoist. Todoist e gli altri prodotti citati (Vikunja, Trello, Outlook, Google Calendar) sono marchi dei rispettivi titolari, nominati solo per descrivere import, integrazioni e confronti.

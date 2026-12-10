@@ -3361,7 +3361,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       ${api ? `<div class="setRow"><div class="txt"><b>Tutto, dall'account</b><small>Todoist › Impostazioni › Integrazioni › Sviluppatore › Token API. Il token serve solo ora e non viene salvato.</small></div></div><form class="setList" id="impApi">
         <label class="sr" for="impTok">Token API di Todoist</label><input class="inp" id="impTok" placeholder="Token API di Todoist" autocomplete="off" required>
         <button class="btn primary" type="submit">Importa tutto</button></form>` : ''}
-      <p class="hint" id="impOut" hidden></p></div>`;
+      <p class="hint" id="impOut" hidden></p>
+      <p class="hint">Raptor non è creato, affiliato né supportato da Todoist.</p></div>`;
     const out = (msg) => { const o = $('#impOut', body); o.hidden = false; o.textContent = msg; };
     const done = (r) => { out(`Importati ${r.n} task in ${r.projects} ${r.projects === 1 ? 'progetto' : 'progetti'}.${r.skipped ? ` ${r.skipped} c'erano già.` : ''}`); toast(`Importati ${r.n} task`); };
     $('#impCsv', body).addEventListener('change', async (e) => {
