@@ -247,3 +247,56 @@ test('campo sottotask: solo data e ora non crea nulla (#23)', () => {
   assert.deepEqual(sub('P1').tokens.map((t) => t.kind), ['priority']);
   assert.deepEqual(sub('quando arrivo a casa').tokens.map((t) => t.kind), ['place']);
 });
+
+// Issue #19: date come Todoist. Riferimento: martedì 8 dicembre 2026, ore 10:00.
+test('date abbreviate, ISO, ordinali e mesi (#19)', () => {
+  const c = (text, want) => { const r = p8(text); assert.deepEqual([r.due_date, r.due_time, r.repeat, r.title], want, text); };
+  c('lun alle 9 standup', ['2026-12-14', '09:00', 'none', 'Standup']);
+  c('lun. alle 9 standup', ['2026-12-14', '09:00', 'none', 'Standup']);
+  c('ven 18 aperitivo', ['2026-12-18', null, 'none', 'Aperitivo']); // giorno 18, come «venerdì 18»
+  c('gio pom call', ['2026-12-10', '12:00', 'none', 'Call']);
+  c('ogni lun palestra', ['2026-12-14', null, 'weekly', 'Palestra']);
+  c('15 mar gita', ['2027-03-15', null, 'none', 'Gita']); // numero davanti: marzo
+  c('mar 15 dicembre dentista', ['2026-12-15', null, 'none', 'Dentista']);
+  c('2026-12-20 scadenza', ['2026-12-20', null, 'none', 'Scadenza']);
+  c('il primo dicembre festa', ['2027-12-01', null, 'none', 'Festa']);
+  c('il terzo gennaio saldi', ['2027-01-03', null, 'none', 'Saldi']);
+  c('il primo del mese affitto', ['2027-01-01', null, 'none', 'Affitto']);
+  c('mese prossimo revisione', ['2027-01-08', null, 'none', 'Revisione']); // stesso giorno
+  c('anno prossimo bilancio', ['2027-01-01', null, 'none', 'Bilancio']);
+  c('tra due mesi rinnovo', ['2027-02-08', null, 'none', 'Rinnovo']);
+  // Fine mese: l'ultimo giorno del mese d'arrivo.
+  assert.equal(parse('tra 1 mese x', { now: new Date(2027, 0, 31, 10) }).due_date, '2027-02-28');
+  assert.equal(parse('tra 1 anno x', { now: new Date(2028, 1, 29, 10) }).due_date, '2029-02-28');
+  // Forme che Todoist non ha: restano nel titolo.
+  for (const t of ['il secondo piatto', 'terzo set', '2026-13-01 x', 'tra un paio di giorni', 'fra qualche ora', 'inizio mese report', 'metà mese controllo', 'fine anno bilancio']) {
+    assert.equal(p8(t).due_date, null, t);
+  }
+});
+
+test('abbreviazioni, intervalli feriali, ordinali e ISO: casi limite (#19)', () => {
+  const c = (text, d, h, r, title = text) => { const x = p8(text); assert.deepEqual([x.due_date, x.due_time, x.repeat, x.title], [d, h, r, title], text); };
+  // Un'abbreviazione da sola cede a qualsiasi altra data o ripetizione.
+  c('chiama Gio domani', '2026-12-09', null, 'none', 'Chiama Gio');
+  c('chiama Gio il 20', '2026-12-20', null, 'none', 'Chiama Gio');
+  c('chiama Gio venerdì', '2026-12-11', null, 'none', 'Chiama Gio');
+  c('Gio fine mese', '2026-12-31', null, 'none', 'Gio');
+  c('Gio ogni lunedì', '2026-12-14', null, 'weekly', 'Gio');
+  c('lun 2026-12-20', '2026-12-20', null, 'none', 'Lun');
+  c('mer lun', '2026-12-09', null, 'none', 'Lun');
+  c('sab alle 10 calcetto', '2026-12-12', '10:00', 'none', 'Calcetto');
+  c('ven. pom. call', '2026-12-11', '12:00', 'none', 'Call');
+  c('ven 18 alle 20', '2026-12-18', '20:00', 'none', '');
+  c('gio 10 dic 2027', '2027-12-10', null, 'none', 'Gio'); // il 10/12/2027 è venerdì
+  for (const t of ['dal lun al ven palestra', 'lun-ven palestra', 'lunedì-venerdì palestra']) c(t, '2026-12-08', null, 'weekdays', 'Palestra');
+  c('lun - standup', '2026-12-14', null, 'none', 'Standup');
+  c('ven - aperitivo', '2026-12-11', null, 'none', 'Aperitivo');
+  c('lun - ven palestra', '2026-12-08', null, 'weekdays', 'Palestra');
+  c('dal lun al ven alle 7 corsa', '2026-12-09', '07:00', 'weekdays', 'Corsa');
+  c('il primo del mese prossimo', '2027-01-01', null, 'none', '');
+  c('il primo del prossimo mese', '2027-01-01', null, 'none', '');
+  c('il secondo del mese prossimo alle 9', '2027-01-02', '09:00', 'none', '');
+  c('release 2026-12-20', '2026-12-20', null, 'none', 'Release');
+  for (const t of ['gio-ven palestra', 'v1.2026-12-20', 'ticket 2026-12-20-01', '2026-13-40 bug', 'mar 2027', 'ogni primo dicembre', 'ogni primo del mese', 'il decimo anniversario', 'torta della pom', 'di pom']) c(t, null, null, 'none');
+  assert.equal(parse('mese prossimo', { now: new Date(2027, 0, 31, 10) }).due_date, '2027-02-28');
+});

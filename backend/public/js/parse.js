@@ -21,11 +21,16 @@
 
   const GIORNI = ['domenica', 'luned[iì]', 'marted[iì]', 'mercoled[iì]', 'gioved[iì]', 'venerd[iì]', 'sabato'];
   const GIORNI_PL = ['domeniche', 'luned[iì]', 'marted[iì]', 'mercoled[iì]', 'gioved[iì]', 'venerd[iì]', 'sabati'];
-  const GIORNO = `(${GIORNI.join('|')})`;
+  // Abbreviati: «15 mar» resta marzo, perché vince la regola che parte prima.
+  // Restano testo in un intervallo o prima di un anno: «gio-ven», «mar 2027». «lun - standup» invece è lunedì.
+  const AB = '(?:lun|mar|mer|gio|ven|sab|dom)';
+  const GIORNI_AB = `(?<!${AB}\\.?\\s*-\\s*)${AB}\\.?(?!\\s*-\\s*${AB}\\.?(?![\\p{L}\\p{N}])|\\s+\\d{4})`;
+  const GIORNO = `(${GIORNI.join('|')}|${GIORNI_AB})`;
   const dayIndex = (w) => { const f = fold(w); return ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'].findIndex((p) => f.startsWith(p)); };
   const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
   const MESE = `(${MESI.join('|')}|gen|feb|mar|apr|mag|giu|lug|ago|set|sett|ott|nov|dic)\\.?`;
   const monthIndex = (w) => MESI.findIndex((m) => m.startsWith(fold(w).replace('.', '').slice(0, 3)));
+  const ORDINALI = ['primo', 'secondo', 'terzo', 'quarto', 'quinto', 'sesto', 'settimo', 'ottavo', 'nono', 'decimo'];
 
   const NUMERI = { un: 1, uno: 1, una: 1, due: 2, tre: 3, quattro: 4, cinque: 5, sei: 6, sette: 7, otto: 8, nove: 9, dieci: 10, undici: 11, dodici: 12, tredici: 13, quattordici: 14, quindici: 15, sedici: 16, diciassette: 17, diciotto: 18, diciannove: 19, venti: 20, ventuno: 21, ventidue: 22, ventitre: 23, trenta: 30, quaranta: 40, quarantacinque: 45, novanta: 90 };
   const NUM = `(\\d{1,3}|${Object.keys(NUMERI).sort((a, b) => b.length - a.length).join('|')})`;
@@ -51,7 +56,7 @@
   };
 
   // Parti del giorno con le ore di Todoist.
-  const PARTI = 'mattina|mattino|mattinata|pomeriggio|sera|serata|notte|nottata';
+  const PARTI = 'mattina|mattino|mattinata|pomeriggio|pom\\.?|sera|serata|notte|nottata';
   const PARTE_CONN_LIST = 'in|di|la|al|del|nel|nella';
   const PARTE_CONN = `(?:(?:${PARTE_CONN_LIST})\\s+)?`;
   // Un gruppo con lo spazio iniziale: la sua lunghezza serve a lasciarla nel titolo.
@@ -59,7 +64,7 @@
   const TITLE_HEAD = new RegExp(`^(?:[,;:\\-–]\\s*|(?:e|ed|di(?!\\s+(?:${PARTI}))|che)\\s+)+`, 'i');
   const PARTE_ORA = { mattina: [9, 0], pomeriggio: [12, 0], sera: [19, 0], notte: [22, 0] };
   const PARTE_CONN_HEAD = new RegExp(`^(?:${PARTE_CONN_LIST})\\s+`);
-  const partOf = (s) => { if (!s) return null; const f = fold(s).trim().replace(PARTE_CONN_HEAD, ''); return { mattino: 'mattina', mattinata: 'mattina', serata: 'sera', nottata: 'notte' }[f] || f; };
+  const partOf = (s) => { if (!s) return null; const f = fold(s).trim().replace(PARTE_CONN_HEAD, '').replace(/\.$/, ''); return { mattino: 'mattina', mattinata: 'mattina', pom: 'pomeriggio', serata: 'sera', nottata: 'notte' }[f] || f; };
   const CONN = `(?:(?:entro|per|fino\\s+a|da|di|il|lo|la|nel|nella)\\s+|l${AP}\\s*){0,2}`;
 
   const OFFSET = `(?:${NUM}\\s*(minuti|minuto|min|m|ore|ora|h|giorni|giorno)|(mezz${AP}|un${AP})\\s*ora|(il|un)\\s+giorno)\\s+prima`;
@@ -79,8 +84,8 @@
       if (!n || n > 999) return null;
       return { repeat: n === 1 ? { day: 'daily', week: 'weekly', month: 'monthly', year: 'yearly' }[unit] : `every:${n}:${unit}` };
     } },
-    { kind: 'repeat', re: rx(`(?:ogni|tutti\\s+i|tutte\\s+le)\\s+(${GIORNI_PL.join('|')}|${GIORNI.join('|')})${PARTE}?`), get: (m) => ({ repeat: 'weekly', weekday: dayIndex(m[1]), allowToday: true, part: partOf(m[2]), partLen: m[2]?.length }) },
-    { kind: 'repeat', re: rx('(?:nei\\s+|tutti\\s+i\\s+)?giorni\\s+feriali|ogni\\s+giorno\\s+feriale|dal\\s+luned[iì]\\s+al\\s+venerd[iì]'), get: () => ({ repeat: 'weekdays' }) },
+    { kind: 'repeat', re: rx(`(?:ogni|tutti\\s+i|tutte\\s+le)\\s+(${GIORNI_PL.join('|')}|${GIORNI.join('|')}|${GIORNI_AB})${PARTE}?`), get: (m) => ({ repeat: 'weekly', weekday: dayIndex(m[1]), allowToday: true, part: partOf(m[2]), partLen: m[2]?.length }) },
+    { kind: 'repeat', re: rx('(?:nei\\s+|tutti\\s+i\\s+)?giorni\\s+feriali|ogni\\s+giorno\\s+feriale|dal\\s+(?:luned[iì]|lun\\.?)\\s+al\\s+(?:venerd[iì]|ven\\.?)|(?:luned[iì]|lun)\\s*-\\s*(?:venerd[iì]|ven)'), get: () => ({ repeat: 'weekdays' }) },
     { kind: 'repeat', re: rx('ogni\\s+giorno|tutti\\s+i\\s+giorni|giornalmente|quotidianamente|ogni\\s+mattina|ogni\\s+sera'), get: (m) => ({ repeat: 'daily', part: /mattina/i.test(m[0]) ? 'mattina' : /sera/i.test(m[0]) ? 'sera' : null }) },
     { kind: 'repeat', re: rx('ogni\\s+settimana|tutte\\s+le\\s+settimane|settimanalmente'), get: () => ({ repeat: 'weekly' }) },
     { kind: 'repeat', re: rx('ogni\\s+mese|tutti\\s+i\\s+mesi|mensilmente'), get: () => ({ repeat: 'monthly' }) },
@@ -116,9 +121,13 @@
     { kind: 'date', re: rx(`${CONN}(?:(prossim[oa]|quest[oa])\\s+)?${GIORNO}(?:\\s+(\\d{1,2})(?![:.]\\d)(?:°|º)?(?:\\s+${MESE}(?:\\s+(\\d{4}))?)?)?(?:\\s+(prossim[oa]))?${PARTE}?`), get: (m) => {
       // cut: dove inizia il numero
       if (m[3]) return { day: Number(m[3]), month: m[4] ? monthIndex(m[4]) : null, year: m[5] ? Number(m[5]) : null, part: partOf(m[7]), partLen: m[7]?.length, wd: dayIndex(m[2]), cut: m.index + m[0].search(/\d/) };
-      return { weekday: dayIndex(m[2]), allowToday: /^quest/i.test(m[1] || ''), nextWeek: /^pross/i.test(m[1] || m[6] || ''), part: partOf(m[7]), partLen: m[7]?.length };
+      // abbr: «gio» da solo, che cede a qualsiasi altra data («chiama Gio domani»)
+      return { weekday: dayIndex(m[2]), allowToday: /^quest/i.test(m[1] || ''), nextWeek: /^pross/i.test(m[1] || m[6] || ''), part: partOf(m[7]), partLen: m[7]?.length, abbr: !m[1] && !m[6] && !m[7] && m[2].length <= 4 };
     } },
     { kind: 'date', re: rx(`${CONN}(\\d{1,2})(?:°|º)?\\s+(?:di\\s+)?${MESE}(?:\\s+(\\d{4}))?${PARTE}?`), get: (m) => ({ day: Number(m[1]), month: monthIndex(m[2]), year: m[3] ? Number(m[3]) : null, part: partOf(m[4]), partLen: m[4]?.length }) },
+    // «il primo dicembre», «il terzo del mese»: solo col mese per esteso, «terzo set» resta testo.
+    { kind: 'date', re: rx(`(?<!ogni\\s+)${CONN}(${ORDINALI.join('|')})\\s+(?:di\\s+)?(?:(${MESI.join('|')})(?:\\s+(\\d{4}))?|del\\s+(?:mese(\\s+prossimo)?|(prossimo)\\s+mese))${PARTE}?`), get: (m) => ({ day: ORDINALI.indexOf(fold(m[1])) + 1, month: m[2] ? monthIndex(m[2]) : null, year: m[3] ? Number(m[3]) : null, nextMonth: !!(m[4] || m[5]), part: partOf(m[6]), partLen: m[6]?.length }) },
+    { kind: 'date', re: rx(`${CONN}(?<![.\\-])(\\d{4})-(\\d{1,2})-(\\d{1,2})(?![-\\d])`), get: (m) => ({ day: Number(m[3]), month: Number(m[2]) - 1, year: Number(m[1]) }) },
     { kind: 'date', re: rx(`${CONN}(\\d{1,2})[/-](\\d{1,2})(?:[/-](\\d{2,4}))?|${CONN}(\\d{1,2})\\.(\\d{1,2})\\.(\\d{2,4})`), get: (m) => {
       const y = m[3] || m[6];
       return { day: Number(m[1] || m[4]), month: Number(m[2] || m[5]) - 1, year: y ? (y.length === 2 ? 2000 + Number(y) : Number(y)) : null };
@@ -201,6 +210,8 @@
       if (d === 0 && !allowToday) d = 7;
       return at(now, d);
     };
+    // Stesso giorno fra n mesi; il 31 gennaio + 1 mese è l'ultimo di febbraio.
+    const addMonths = (n) => { const d = new Date(now.getFullYear(), now.getMonth() + n, 1); d.setDate(Math.min(now.getDate(), new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return d; };
     const nextMonday = () => at(now, ((8 - now.getDay()) % 7) || 7);
     const fromDayMonth = (day, month, year) => {
       if (month === null) {
@@ -215,7 +226,7 @@
     };
 
     // Tutte le corrispondenze; poi vince la più lunga che parte prima.
-    const found = [];
+    let found = [];
     RULES.forEach((r, order) => {
       r.re.lastIndex = 0;
       let m;
@@ -236,6 +247,7 @@
       const d = fromDayMonth(f.v.day, f.v.month, f.v.year);
       if (d && d.getDay() !== f.v.wd) f.start = f.v.cut;
     }
+    if (found.some((f) => f.kind === 'repeat' || (f.kind === 'date' && !f.v.abbr))) found = found.filter((f) => !f.v.abbr);
     found.sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start) || a.order - b.order);
     const skipped = new Set();
     const taken = [];
@@ -261,17 +273,18 @@
       if (D.days !== undefined) date = at(now, D.days);
       else if (D.nextWeek) date = at(nextMonday(), (D.weekday + 6) % 7); // «venerdì prossimo»: quello della settimana dopo
       else if (D.weekday !== undefined) date = nextWeekday(D.weekday, D.allowToday);
+      else if (D.nextMonth) date = fromDayMonth(D.day, (now.getMonth() + 1) % 12, now.getFullYear() + (now.getMonth() === 11 ? 1 : 0));
       else if (D.day !== undefined) date = fromDayMonth(D.day, D.month, D.year);
       else if (D.rel) {
         if (typeof D.rel.unit === 'number' && D.rel.unit < 1440) {
           const t = new Date(now.getTime() + D.rel.n * D.rel.unit * 60000);
           date = at(t, 0);
           time = [t.getHours(), t.getMinutes()];
-        } else if (D.rel.unit === 'mese') { date = at(now, 0); date.setMonth(date.getMonth() + D.rel.n); }
-        else if (D.rel.unit === 'anno') { date = at(now, 0); date.setFullYear(date.getFullYear() + D.rel.n); }
+        } else if (D.rel.unit === 'mese') date = addMonths(D.rel.n);
+        else if (D.rel.unit === 'anno') date = addMonths(12 * D.rel.n);
         else date = at(now, D.rel.n * D.rel.unit / 1440);
       } else if (D.next === 'settimana') date = nextMonday();
-      else if (D.next === 'mese') date = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+      else if (D.next === 'mese') date = addMonths(1);
       else if (D.next === 'anno') date = new Date(now.getFullYear() + 1, 0, 1);
       else if (D.weekend) date = now.getDay() === 6 || now.getDay() === 0 ? today : nextWeekday(6, true);
       else if (D.endOfMonth) date = new Date(now.getFullYear(), now.getMonth() + 1, 0);
