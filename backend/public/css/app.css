@@ -396,11 +396,14 @@ textarea.inp{ min-height: 80px; resize: vertical; }
 /* ── Statistiche e log (amministratori) ────────────────── */
 .usage .bars{ grid-template-columns: repeat(var(--n, 7), minmax(0, 1fr)); gap: 2px; height: 110px; }
 .usage .bars .b span{ font-size: 10px; }
-.usagePeriod{ display: flex; flex-wrap: wrap; gap: 6px; align-items: end; }
-.usagePeriod .field{ flex: 1 1 130px; }
-.usageCap{ border-radius: var(--auror-r); padding: 10px 12px; background: var(--surface-sunken); border-left: 4px solid var(--success); font-size: 14px; }
-.usageCap.warn{ border-left-color: var(--warn); }
-.usageCap.bad{ border-left-color: var(--danger); }
+.usagePeriod{ display: flex; gap: 6px; align-items: end; }
+.usagePeriod .field{ flex: 1 1 0; min-width: 0; }
+.usagePeriod .btn{ flex: none; }
+.usageCap{ border-radius: var(--auror-r); padding: 10px 12px; background: var(--surface-sunken); font-size: 14px; }
+.usageCap .lvl{ display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.usageCap .lvl::before{ content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--success); flex: none; }
+.usageCap.warn .lvl::before{ background: var(--warn); }
+.usageCap.bad .lvl::before{ background: var(--danger); }
 .usageCap ul{ margin: 6px 0 0; padding-left: 18px; color: var(--text-secondary); font-size: 13px; }
 .usageTable{ width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 .usageTable th, .usageTable td{ text-align: right; padding: 5px 6px; border-bottom: 1px solid var(--border); white-space: nowrap; }
@@ -610,10 +613,12 @@ body.selecting .toast{ bottom: calc(210px + env(safe-area-inset-bottom)); }
 .row.dep.done .depSt{ color: var(--auror-moss, #5b8c5a); }
 .row.dep .iconBtn{ width: 40px; height: 40px; flex: none; }
 .depRes{ display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); max-height: 300px; overflow-y: auto; }
-.depPick{ display: flex; flex-direction: column; gap: 2px; text-align: left; border: 0; border-left: 3px solid var(--c); border-radius: 8px; background: transparent; padding: 8px 10px; }
+.depPick{ display: flex; flex-direction: column; gap: 2px; text-align: left; border: 0; border-radius: 8px; background: transparent; padding: 8px 10px; }
 .depPick:hover, .depPick:focus-visible{ background: var(--state-bg); color: var(--state-text); }
 .depPick:hover *, .depPick:focus-visible *{ color: inherit; }
-.depPick .ttl{ font-size: 15px; }
+.depPick .ttl{ font-size: 15px; display: flex; align-items: center; gap: 8px; }
+/* Il colore del progetto: il quadratino, come nelle altre liste (niente strisce). */
+.depPick .ttl::before{ content: ''; width: 9px; height: 9px; border-radius: 2px; background: var(--c); flex: none; }
 .depNext{ display: flex; align-items: flex-start; gap: 6px; margin: 2px 0 0; font-size: 13px; color: var(--text-muted); line-height: 1.5; }
 .depNext svg.i{ width: 15px; height: 15px; flex: none; margin-top: 2px; }
 .linkBtn{ border: 0; background: none; padding: 0; color: var(--text); font: inherit; font-weight: 600; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; }

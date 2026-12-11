@@ -3703,10 +3703,9 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       <form class="usagePeriod" id="usagePeriod">
         <label class="field"><span>Dal</span><input class="inp" type="date" name="from" value="${esc(s.from)}"></label>
         <label class="field"><span>Al</span><input class="inp" type="date" name="to" value="${esc(s.to)}"></label>
-        <button class="btn sm" type="submit">Mostra</button>
         <button class="btn sm" type="button" data-u-days="7">7 giorni</button><button class="btn sm" type="button" data-u-days="30">30 giorni</button>
       </form>
-      <div class="usageCap ${lv}"><b>Configurazione attuale: ${esc(s.capacity.label)}</b><ul>${s.capacity.reasons.map((r) => `<li>${esc(r.text)}</li>`).join('')}</ul></div>
+      <div class="usageCap ${lv}">Configurazione attuale: <span class="lvl">${esc(s.capacity.label)}</span><ul>${s.capacity.reasons.map((r) => `<li>${esc(r.text)}</li>`).join('')}</ul></div>
       <div class="statGrid">
         <div><b>${n(o.active_users)}</b><small>persone attive su ${n(t.users_active)}</small></div>
         <div><b>${n(o.created)}</b><small>task creati</small></div>
@@ -3747,7 +3746,10 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     </div>`;
     const zipA = $('#usageZip', body);
     $('#usageAnon', body).addEventListener('change', (e) => { zipA.href = '/api/admin/usage/export?' + new URLSearchParams({ from: s.from, to: s.to, ...(e.target.checked ? { anon: 1 } : {}) }); });
-    $('#usagePeriod', body).addEventListener('submit', (e) => { e.preventDefault(); openUsage({ from: e.target.from.value, to: e.target.to.value }); });
+    // Il periodo cambia appena si sceglie una data.
+    const per = $('#usagePeriod', body);
+    per.addEventListener('submit', (e) => e.preventDefault());
+    per.addEventListener('change', () => { if (per.from.value && per.to.value) openUsage({ from: per.from.value, to: per.to.value }); });
     body.onclick = (e) => {
       const d = e.target.closest('[data-u-days]');
       if (d) return openUsage({ from: M.addDays(M.today(), 1 - Number(d.dataset.uDays)), to: M.today() });
