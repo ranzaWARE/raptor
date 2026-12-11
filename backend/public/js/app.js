@@ -3504,6 +3504,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     html += grp('Sistema');
     html += `<div class="setRow"><div class="txt"><b>Guida</b><small>Come si usa Raptor, installazione, backup e ripristino. Funziona anche senza rete.</small></div><button class="btn sm" data-s="guide">Apri</button></div>`;
     if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Utenti</b><small>Account, inviti, eliminazione.</small></div><button class="btn sm" data-s="users">Gestisci</button></div>`;
+    if (!S.isApp && ui.user?.isAdmin) html += `<div class="setRow"><div class="txt"><b>Statistiche e log</b><small>Chi usa Raptor e quanto, tempi ed errori del server, se la configurazione basta. Si scarica tutto in CSV.</small></div><button class="btn sm" data-s="usage">Apri</button></div>`;
     if (S.isApp && S.native?.canUpdate?.()) html += `<div class="setRow"><div class="txt"><b>Raptor ${esc(S.native.appVersion())}</b><small>Si aggiorna da solo quando esce una versione nuova.</small></div><button class="btn sm" data-s="checkUpdate">Controlla</button></div>`;
     else html += `<div class="setRow"><div class="txt"><small>Raptor ${esc(S.native?.appVersion?.() || '')}</small></div></div>`;
     html += '</div>';
@@ -3581,6 +3582,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           if (act === 'off' && confirm('Scollegare questo calendario? I suoi eventi spariscono da Raptor; quelli creati in Raptor restano anche lì.')) { await S.api('/api/calendars/' + id, { method: 'DELETE' }); await S.sync(); loadCalendars(body); toast('Calendario scollegato'); }
         }
         if (s === 'users') openUsers();
+        if (s === 'usage') openUsage();
         if (s === 'teams') openTeams();
         if (s === 'notifyMail') openNotifyMail();
         if (s === 'profile') openProfile();
@@ -3673,6 +3675,100 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       err.textContent = e.message === 'Failed to fetch' ? 'Server non raggiungibile (indirizzo, rete o certificato)' : e.message;
       err.hidden = false;
     }
+  }
+
+  // ── Statistiche e log (amministratori) ──────────────────────
+  // Come va il periodo di prova: chi usa Raptor e quanto, tempi ed errori del
+  // server, e se la configurazione attuale basta. Tutto si scarica in un .zip
+  // di CSV per Excel, anche anonimizzato.
+  async function openUsage(range = {}) {
+    const body = $('#sideBody');
+    body.onchange = null; body.onclick = null;
+    const title = head('Statistiche e log');
+    if (!body.querySelector('.usage')) body.innerHTML = title + '<p class="hint">Carico le statistiche…</p>';
+    if (!side.open) side.showModal();
+    let s;
+    try { s = await S.api('/api/admin/usage?' + new URLSearchParams(range)); } catch (e) { body.innerHTML = title + `<p class="hint warn">${esc(e.message)}</p>`; return; }
+    const n = (x) => (x == null ? '–' : Number(x).toLocaleString('it-IT'));
+    const ms = (x) => (x == null ? '–' : `${n(x)} ms`);
+    const dd = (d) => (d ? cap(longDate(d)) : '–');
+    const mb = (x) => `${(x < 10 ? Number(x.toFixed(1)) : Math.round(x)).toLocaleString('it-IT')} MB`;
+    const lv = ['', 'warn', 'bad'][s.capacity.level];
+    const maxA = Math.max(1, ...s.days.map((d) => d.active));
+    const o = s.overview, h = s.health, sv = s.server, t = s.totals;
+    const users = s.users.filter((u) => u.requests || u.created || u.done);
+    const idle = s.users.filter((u) => !u.requests && !u.created && !u.done && u.active !== false);
+    const q = (x) => esc(new URLSearchParams(x).toString());
+    body.innerHTML = title + `<div class="stats usage">
+      <form class="usagePeriod" id="usagePeriod">
+        <label class="field"><span>Dal</span><input class="inp" type="date" name="from" value="${esc(s.from)}"></label>
+        <label class="field"><span>Al</span><input class="inp" type="date" name="to" value="${esc(s.to)}"></label>
+        <button class="btn sm" type="submit">Mostra</button>
+        <button class="btn sm" type="button" data-u-days="7">7 giorni</button><button class="btn sm" type="button" data-u-days="30">30 giorni</button>
+      </form>
+      <div class="usageCap ${lv}"><b>Configurazione attuale: ${esc(s.capacity.label)}</b><ul>${s.capacity.reasons.map((r) => `<li>${esc(r.text)}</li>`).join('')}</ul></div>
+      <div class="statGrid">
+        <div><b>${n(o.active_users)}</b><small>persone attive su ${n(t.users_active)}</small></div>
+        <div><b>${n(o.created)}</b><small>task creati</small></div>
+        <div><b>${n(o.done)}</b><small>task fatti</small></div>
+        <div><b>${n(o.requests)}</b><small>richieste al server</small></div>
+        <div><b>${o.sync_p95 == null ? '–' : '≤ ' + n(o.sync_p95)}</b><small>ms per il 95% dei sync</small></div>
+        <div><b>${n(o.e5)}</b><small>errori del server</small></div>
+      </div>
+      <b>Persone attive al giorno</b>
+      <div class="bars" style="--n:${s.days.length}" role="img" aria-label="Persone attive per giorno">${s.days.map((d) => `<div class="b" title="${esc(dd(d.day))}: ${d.active} attive, ${n(d.requests)} richieste, ${d.created} task creati, ${d.done} fatti${d.e5 ? `, ${d.e5} errori` : ''}"><span>${s.days.length <= 31 && d.active ? d.active : ''}</span><i style="height:${Math.round(d.active / maxA * 80)}%"></i><span>${s.days.length <= 14 ? Number(d.day.slice(8)) : ''}</span></div>`).join('')}</div>
+      <b>Persone</b>
+      <div class="usageScroll"><table class="usageTable"><thead><tr><th>Persona</th><th>Giorni</th><th>Richieste</th><th>App</th><th>Creati</th><th>Fatti</th><th>Commenti</th><th>Ultimo giorno</th></tr></thead><tbody>
+        ${users.map((u) => `<tr><td>${esc(u.name)}</td><td>${n(u.days)}</td><td>${n(u.requests)}</td><td>${u.requests ? Math.round((u.android / u.requests) * 100) + '%' : '–'}</td><td>${n(u.created)}</td><td>${n(u.done)}</td><td>${n(u.comments)}</td><td>${u.last_day ? esc(u.last_day.slice(8) + '/' + u.last_day.slice(5, 7)) : '–'}</td></tr>`).join('') || '<tr><td colspan="8">Nessuno nel periodo</td></tr>'}
+      </tbody></table></div>
+      ${idle.length ? `<p class="hint">Mai entrati nel periodo: ${idle.map((u) => esc(u.name)).join(', ')}.</p>` : ''}
+      <b>Server</b>
+      <div class="statGrid">
+        <div><b>${mb(sv.db_mb)}</b><small>database${sv.wal_mb >= 1 ? ` (+${mb(sv.wal_mb)} in scrittura)` : ''}</small></div>
+        <div><b>${h.cpu_p95 == null ? '–' : n(Math.round(h.cpu_p95)) + '%'}</b><small>CPU nei momenti di punta</small></div>
+        <div><b>${h.loop_p99_p95 == null ? '–' : ms(Math.round(h.loop_p99_p95))}</b><small>attesa massima tipica</small></div>
+        <div><b>${h.req_min_max == null ? '–' : n(Math.round(h.req_min_max))}</b><small>richieste al minuto, picco</small></div>
+        <div><b>${h.users_max == null ? '–' : n(h.users_max)}</b><small>persone insieme, picco (5 min)</small></div>
+        <div><b>${n(sv.max_visible_tasks)}</b><small>task visti da chi ne vede di più</small></div>
+      </div>
+      <p class="hint">${n(t.tasks)} task (${n(t.tasks_open)} aperti), ${n(t.projects)} progetti, ${n(t.events)} eventi, ${n(t.comments)} commenti, ${n(t.attachments)} allegati, ${n(t.devices)} app collegate. Memoria ${mb(sv.rss_mb)}, acceso da ${sv.uptime_h < 1 ? "meno di un'ora" : sv.uptime_h < 48 ? n(Math.round(sv.uptime_h)) + ' ore' : n(Math.round(sv.uptime_h / 24)) + ' giorni'}, Node ${esc(sv.node)}.</p>
+      <b>Richieste più frequenti</b>
+      <div class="usageScroll"><table class="usageTable"><thead><tr><th>Percorso</th><th>Richieste</th><th>Media</th><th>95%</th><th>Errori</th></tr></thead><tbody>
+        ${s.routes.slice(0, 10).map((r) => `<tr><td>${esc(r.route)}</td><td>${n(r.n)}</td><td>${ms(r.avg)}</td><td>${r.p95 == null ? '–' : '≤ ' + ms(r.p95)}</td><td>${r.e5 ? `<span class="warn">${n(r.e5)}</span>` : 0}${r.e4 ? ` · ${n(r.e4)} rifiutate` : ''}</td></tr>`).join('') || '<tr><td colspan="5">Nessuna</td></tr>'}
+      </tbody></table></div>
+      <b>Ultimi errori del server</b>
+      ${s.errors.length ? `<div class="usageLog">${s.errors.map((e) => `<div class="error">${esc(new Date(e.at).toLocaleString('it-IT'))}  ${esc(e.message)}</div>`).join('')}</div>` : '<p class="hint">Nessun errore nel periodo.</p>'}
+      <div class="btns"><button class="btn sm" data-u-log="">Log del server</button><button class="btn sm" data-u-log="error">Solo errori</button></div>
+      <b>Esporta per l'analisi</b>
+      <p class="hint">Un .zip con riepilogo e CSV per Excel: giorni, persone, richieste, tempi, stato del server ogni 5 minuti, log, registro attività (solo i campi cambiati). Anonimizzato: persone come «utente N», senza titoli né email.</p>
+      <label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" id="usageAnon"> Anonimizza</label>
+      <div class="btns"><a class="btn primary" id="usageZip" href="/api/admin/usage/export?${q({ from: s.from, to: s.to })}" download>Scarica .zip</a></div>
+      <p class="hint">Si registrano solo i conteggi e i tempi delle richieste, mai il contenuto né gli indirizzi IP. Statistiche e stato del server restano 400 giorni, il log 180.</p>
+    </div>`;
+    const zipA = $('#usageZip', body);
+    $('#usageAnon', body).addEventListener('change', (e) => { zipA.href = '/api/admin/usage/export?' + new URLSearchParams({ from: s.from, to: s.to, ...(e.target.checked ? { anon: 1 } : {}) }); });
+    $('#usagePeriod', body).addEventListener('submit', (e) => { e.preventDefault(); openUsage({ from: e.target.from.value, to: e.target.to.value }); });
+    body.onclick = (e) => {
+      const d = e.target.closest('[data-u-days]');
+      if (d) return openUsage({ from: M.addDays(M.today(), 1 - Number(d.dataset.uDays)), to: M.today() });
+      const l = e.target.closest('[data-u-log]');
+      if (l) return openServerLog(l.dataset.uLog, range);
+    };
+  }
+  async function openServerLog(level = '', back = {}) {
+    const body = $('#sideBody');
+    body.onchange = null; body.onclick = null;
+    let r;
+    try { r = await S.api('/api/admin/log?' + new URLSearchParams({ limit: 500, ...(level ? { level } : {}) })); } catch (e) { toast(e.message); return; }
+    body.innerHTML = head(level === 'error' ? 'Errori del server' : 'Log del server') + `<div class="stats">
+      <p class="hint">${r.entries.length === 1 ? "L'ultima riga" : `Le ultime ${r.entries.length} righe, le più recenti in alto`}. Le stesse di «docker logs raptor», tenute 180 giorni.</p>
+      <div class="usageLog">${r.entries.map((x) => `<div class="${x.level}">${esc(new Date(x.at).toLocaleString('it-IT'))}  ${esc(x.message)}</div>`).join('') || 'Vuoto'}</div>
+      <div class="btns"><button class="btn sm" data-u-back="1">Statistiche</button>${level ? '<button class="btn sm" data-u-lv="">Tutto</button>' : '<button class="btn sm" data-u-lv="error">Solo errori</button>'}</div></div>`;
+    body.onclick = (e) => {
+      if (e.target.closest('[data-u-back]')) return openUsage(back);
+      const b = e.target.closest('[data-u-lv]');
+      if (b) openServerLog(b.dataset.uLv, back);
+    };
   }
 
   async function openUsers() {

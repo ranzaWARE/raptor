@@ -81,6 +81,8 @@ services:
       DIGEST_HOUR: ${DIGEST_HOUR:-7}
       WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-false}
       MAX_ATTACHMENT_MB: ${MAX_ATTACHMENT_MB:-25}
+      LOGIN_FAILS_PER_IP: ${LOGIN_FAILS_PER_IP:-200}
+      API_RATE_PER_MIN: ${API_RATE_PER_MIN:-600}
 
 volumes:
   raptor_data:   # DB con task, utenti e impostazioni: è il dato da proteggere

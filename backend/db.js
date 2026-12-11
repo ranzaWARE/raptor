@@ -886,6 +886,10 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     if (cols.every((c) => c === 'updated_at' || (same(m[c], cur[c]) && same(row[c], cur[c])))) return false;
     Object.assign(row, m);
   } else if (cur && cur.updated_at >= row.updated_at) return false;
+  // Progetto eliminato: chi lo vedeva (anche attraverso una madre) deve
+  // riceverlo come eliminato, e quello che c'era dentro non deve restare
+  // appeso a un progetto che non c'è più (vedi dropProject).
+  const dropping = table === 'projects' && cur && !cur.deleted && row.deleted ? audiencesOf([row.id]) : null;
   if (table === 'tasks' && cur) {
     // Promemoria spostato: va inviato di nuovo. Se il client non sa che è già
     // partito (reminded_at vuoto), non lo si fa ripartire.
@@ -903,6 +907,7 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     for (const u of projectAudience(cur.project_id, true)) if (!still.has(u)) markGone(u, table, row.id, nextRev());
   }
   if (reparent) applyReshare(reparent);
+  if (dropping) dropProject(row.id, row.parent_id, dropping);
   if (table === 'tasks') logActivity(userId, cur, row);
   if (table === 'tasks' && (row.project_id || cur?.project_id)) {
     const kind = !cur ? 'task.created' : row.deleted && !cur.deleted ? 'task.deleted' : row.status === 'done' && cur.status !== 'done' ? 'task.done' : 'task.updated';
@@ -914,6 +919,43 @@ function upsert(table, cols, userId, row, base = null, conflicts = [], notices =
     for (const u of cleanAssignees(row.assignees)) if (!had.has(u) && u !== userId) notices.push({ user: u, by: userId, task: row });
   }
   return true;
+}
+
+// Un progetto appena eliminato. L'app, eliminandolo, sposta i sottoprogetti
+// al posto della madre e lascia i task senza progetto; ma un altro utente può
+// aver aggiunto un sottoprogetto, un task o un evento che l'app di chi
+// elimina non aveva ancora ricevuto. Il server fa lo stesso con quelli: senza,
+// resterebbero visibili a chi era nel progetto ma senza permessi, e diversi
+// tra un sync completo e uno incrementale.
+function dropProject(pid, parentId, before) {
+  const now = Date.now();
+  const up = parentId && db.prepare('SELECT 1 FROM projects WHERE id = ? AND deleted = 0').get(parentId) ? parentId : null;
+  const audience = before.get(pid) || new Set();
+  const owner = db.prepare('SELECT user_id FROM projects WHERE id = ?').get(pid)?.user_id;
+  for (const u of audience) if (u !== owner) markGone(u, 'projects', pid, nextRev());
+  for (const c of db.prepare('SELECT id FROM projects WHERE parent_id = ? AND deleted = 0').all(pid)) {
+    db.prepare('UPDATE projects SET parent_id = ?, updated_at = ?, rev = ? WHERE id = ?').run(up, now, nextRev(), c.id);
+  }
+  for (const t of ['tasks', 'events']) {
+    for (const r of db.prepare(`SELECT id, user_id FROM ${t} WHERE project_id = ? AND deleted = 0`).all(pid)) {
+      db.prepare(`UPDATE ${t} SET project_id = NULL, updated_at = ?, rev = ? WHERE id = ?`).run(now, nextRev(), r.id);
+      for (const u of audience) if (u !== r.user_id) markGone(u, t, r.id, nextRev());
+    }
+  }
+  applyReshare(before);
+}
+
+// All'avvio: righe rimaste appese a progetti eliminati prima di questa
+// correzione. Ripara quello che c'è, poi non fa nulla.
+function repairOrphans() {
+  return db.transaction(() => {
+    const dead = db.prepare(`SELECT p.id, p.parent_id FROM projects p WHERE p.deleted = 1 AND (
+      EXISTS (SELECT 1 FROM projects c WHERE c.parent_id = p.id AND c.deleted = 0)
+      OR EXISTS (SELECT 1 FROM tasks t WHERE t.project_id = p.id AND t.deleted = 0)
+      OR EXISTS (SELECT 1 FROM events e WHERE e.project_id = p.id AND e.deleted = 0))`).all();
+    for (const p of dead) dropProject(p.id, p.parent_id, audiencesOf([p.id]));
+    return dead.length;
+  })();
 }
 
 // ── Registro delle attività ──────────────────────────────────
@@ -1209,6 +1251,10 @@ function changesSince(userId, since = 0) {
   return { tasks, projects, events, alarms, rev: lastRev, me: userId };
 }
 
+// Quanti task vede un utente (suoi e dei progetti che vede): il peso del suo
+// primo sync. Per le statistiche dell'amministratore.
+const visibleTaskCount = (userId) => db.prepare(`SELECT COUNT(*) n FROM tasks WHERE deleted = 0 AND (user_id = @u OR project_id IN ${MINE_OR_SHARED})`).get({ u: userId }).n;
+
 // Condivide un progetto con una persona: la riceve al prossimo sync.
 // Chi ha il permesso admin (o il proprietario) gestisce le condivisioni.
 const canManageProject = (userId, pid) => projectRight(userId, pid) >= 3;
@@ -1452,8 +1498,16 @@ function purgeTrash(now = Date.now()) {
   let n = 0;
   db.transaction(() => {
     for (const { id } of old) {
+      // Chi vedeva il progetto riceve anche le cancellazioni dei sottoprogetti
+      // e dei loro task (non li vedrebbe più passare dal progetto).
+      const who = audiencesOf([id]);
       for (const pid of [id, ...descendants(id)]) {
         const r = nextRev();
+        const owner = db.prepare('SELECT user_id FROM projects WHERE id = ?').get(pid)?.user_id;
+        for (const u of who.get(pid) || []) {
+          if (u !== owner) markGone(u, 'projects', pid, r);
+          for (const t of ['tasks', 'events']) for (const x of db.prepare(`SELECT id FROM ${t} WHERE project_id = ? AND deleted = 0 AND user_id != ?`).all(pid, u)) markGone(u, t, x.id, r);
+        }
         n += db.prepare('UPDATE tasks SET deleted = 1, updated_at = ?, rev = ? WHERE project_id = ? AND deleted = 0').run(now, r, pid).changes;
         n += db.prepare('UPDATE events SET deleted = 1, updated_at = ?, rev = ? WHERE project_id = ? AND deleted = 0').run(now, r, pid).changes;
         n += db.prepare('UPDATE projects SET deleted = 1, updated_at = ?, rev = ? WHERE id = ? AND deleted = 0').run(now, r, pid).changes;
@@ -1500,7 +1554,7 @@ module.exports = {
   projectOwner, projectMembers, projectTeams, cleanRole,
   getTeam, listTeams, teamMembers, createTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, setTeamAdmin, isTeamAdmin, isTeamMember,
   taskActivity, listComments, getComment, addComment, mentioned, editComment, deleteComment, taskFollowers,
-  projectPrefs, setProjectPrefs, purgeTrash, TRASH_DAYS, notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, createApiKey, apiKeyByToken, listApiKeys, deleteApiKey, WEBHOOK_EVENTS, listWebhooks, createWebhook, deleteWebhook, setWebhookActive, getWebhook, webhooksFor, webhookResult, onChange,
+  projectPrefs, setProjectPrefs, purgeTrash, repairOrphans, visibleTaskCount, TRASH_DAYS, notifyPrefs, setNotifyPrefs, requestEmail, confirmEmail, clearEmail, mailFor, createApiKey, apiKeyByToken, listApiKeys, deleteApiKey, WEBHOOK_EVENTS, listWebhooks, createWebhook, deleteWebhook, setWebhookActive, getWebhook, webhooksFor, webhookResult, onChange,
   cleanAssigneesNames: (v) => cleanAssignees(v).map(personOf).filter(Boolean).map((p) => ({ id: p.id, name: p.name })),
   listTemplates, saveTemplate, deleteTemplate, digestUsers, markDigest, calendarRows, calEventsAfter, canSeeEvent, calShared,
   listLinks, createLink, deleteLink, linkByToken, linkPasswordOk, linkView, linkWrite,

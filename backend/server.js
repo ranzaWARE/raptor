@@ -1,5 +1,6 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
+const compression = require('compression');
 const session = require('express-session');
 const SQLiteStore = require('./session-store')(session);
 const path = require('path');
@@ -12,6 +13,7 @@ const auth = require('./auth');
 const push = require('./push');
 const calendars = require('./calsync');
 const mailer = require('./mailer');
+const usage = require('./usage');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -45,6 +47,14 @@ app.use((req, res, next) => {
 });
 
 app.get('/healthz', (req, res) => res.json({ ok: true }));
+
+// Statistiche d'uso (richieste, tempi, errori) per l'amministratore: usage.js.
+app.use(usage.middleware);
+
+// Risposte compresse (gzip) per chi le accetta: il primo sync di chi vede
+// migliaia di task pesa megabyte, compresso un decimo. Lo zlib di Node lavora
+// fuori dal thread principale, quindi non rallenta le altre richieste.
+app.use(compression({ threshold: 2048 }));
 
 // Porta HTTP: solo redirect verso HTTPS (salvo ALLOW_HTTP=true).
 app.use((req, res, next) => {
@@ -103,10 +113,17 @@ app.use(session({
 }));
 
 const loginLimiterRef = () => loginLimiter;
-// Contano solo i tentativi falliti: dietro un proxy o un NAT tutti gli
-// accessi riusciti dell'ufficio arrivano dallo stesso indirizzo.
-const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, skipSuccessfulRequests: true, message: { error: 'Troppi tentativi, riprova tra 15 minuti' } });
-const apiLimiter = rateLimit({ windowMs: 60 * 1000, max: 600, keyGenerator: (req) => (req.session?.userId ? `u:${req.session.userId}` : req.ip) });
+// Contano solo i tentativi falliti, per indirizzo e nome utente: dietro un
+// proxy o un NAT tutto l'ufficio arriva dallo stesso indirizzo, e chi sbaglia
+// la password più volte non deve bloccare l'accesso ai colleghi. Un limite
+// più largo per indirizzo ferma chi prova tanti nomi diversi.
+const LOGIN_WINDOW = 15 * 60 * 1000;
+const loginMsg = { error: 'Troppi tentativi, riprova tra 15 minuti' };
+const loginUser = (req) => String(req.body?.username || '').trim().toLowerCase().slice(0, 100);
+const loginUserLimiter = rateLimit({ windowMs: LOGIN_WINDOW, max: 10, skipSuccessfulRequests: true, message: loginMsg, keyGenerator: (req) => `${req.ip}|${loginUser(req)}` });
+const loginIpLimiter = rateLimit({ windowMs: LOGIN_WINDOW, max: Number(process.env.LOGIN_FAILS_PER_IP) || 200, skipSuccessfulRequests: true, message: loginMsg });
+const loginLimiter = [loginIpLimiter, loginUserLimiter];
+const apiLimiter = rateLimit({ windowMs: 60 * 1000, max: Number(process.env.API_RATE_PER_MIN) || 600, keyGenerator: (req) => (req.session?.userId ? `u:${req.session.userId}` : req.ip) });
 app.use(['/api/login', '/api/setup', '/api/devices/login', '/api/invite'], loginLimiter);
 app.use('/api/', apiLimiter);
 
@@ -244,10 +261,41 @@ app.delete('/api/devices/:id', requireAuth, (req, res) => {
 // ── Sincronizzazione ─────────────────────────────────────────
 // GET: tutto ciò che è cambiato dopo "since". POST: le modifiche del client,
 // poi le modifiche del server dopo "since" (una sola andata e ritorno).
-app.get('/api/sync', requireAuth, (req, res) => {
+// Il primo sync di un dispositivo (since 0) manda tutto quello che l'utente
+// vede: con migliaia di task pesa megabyte e tiene occupato il server per
+// qualche decimo di secondo. Quando tutto l'ufficio apre Raptor insieme (il
+// primo giorno, dopo un ripristino) si mettono in fila, FULL_SYNC_MAX alla
+// volta: tra uno e l'altro passano i sync normali degli altri, e in memoria
+// restano le risposte di pochi sync invece che di tutti (test di carico con
+// 300 utenti che ne vedono 20.000 ciascuno: 3,5 GB senza la fila).
+const FULL_SYNC_MAX = Number(process.env.FULL_SYNC_MAX) || 2;
+let fullRunning = 0;
+const fullQueue = [];
+function fullSyncSlot(req, res, next) {
+  const since = Number(req.method === 'GET' ? req.query.since : req.body?.since) || 0;
+  if (since > 0) return next();
+  let state = 'waiting';
+  const release = () => {
+    if (state === 'running') { fullRunning--; const go = fullQueue.shift(); if (go) go(); }
+    state = 'done';
+  };
+  res.once('finish', release);
+  res.once('close', release);
+  const go = () => {
+    // Chi ha chiuso mentre aspettava non occupa il posto: tocca al prossimo.
+    if (state === 'done') { const g = fullQueue.shift(); if (g) g(); return; }
+    state = 'running';
+    fullRunning++;
+    next();
+  };
+  if (fullRunning < FULL_SYNC_MAX) go(); else fullQueue.push(go);
+}
+const fullSyncWaiting = () => ({ running: fullRunning, waiting: fullQueue.length });
+
+app.get('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
   res.json(db.changesSince(req.user.id, Number(req.query.since) || 0));
 });
-app.post('/api/sync', requireAuth, (req, res) => {
+app.post('/api/sync', requireAuth, fullSyncSlot, (req, res) => {
   const since = Number(req.body.since) || 0;
   const conflicts = [], notices = [];
   const applied = db.applyChanges(req.user.id, { tasks: req.body.tasks || [], projects: req.body.projects || [], events: req.body.events || [], alarms: req.body.alarms || [] }, conflicts, notices, req.device ? req.device.name : 'browser');
@@ -776,6 +824,21 @@ app.post('/api/invite/:token', (req, res) => {
   } catch (e) { res.status(400).json({ error: e.message.includes('UNIQUE') ? 'Nome utente già usato' : e.message }); }
 });
 
+// ── Statistiche e log (amministratori) ───────────────────────
+// Riepilogo del periodo, ultime righe del log del server, e tutto in un .zip
+// di CSV da aprire in Excel per l'analisi dopo il periodo di prova.
+app.get('/api/admin/usage', requireAuth, requireAdmin, (req, res) => res.json(usage.summary(req.query)));
+app.get('/api/admin/log', requireAuth, requireAdmin, (req, res) => {
+  const level = ['info', 'warn', 'error'].includes(req.query.level) ? req.query.level : null;
+  res.json({ entries: usage.recentLog({ level, limit: req.query.limit }) });
+});
+app.get('/api/admin/usage/export', requireAuth, requireAdmin, async (req, res, next) => {
+  try {
+    const z = await usage.exportZip(req.query);
+    res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${z.name}"`, 'Cache-Control': 'no-store' }).send(z.data);
+  } catch (e) { next(e); }
+});
+
 app.use('/api/', (req, res) => res.status(404).json({ error: 'Non trovato' }));
 
 // Il link del calendario non usa la sessione: il codice nell'indirizzo basta.
@@ -808,7 +871,9 @@ app.use((err, req, res, next) => {
 
 // ── Avvio ────────────────────────────────────────────────────
 function start() {
+  usage.start();
   try { db.purgeTrash(); } catch (e) { console.error('[raptor] cestino:', e.message); }
+  try { const n = db.repairOrphans(); if (n) console.log(`[raptor] ${n} progetti eliminati: sottoprogetti e task rimasti dentro sistemati`); } catch (e) { console.error('[raptor] riparazione progetti:', e.message); }
   push.init();
   push.startScheduler();
   require('./digest').start(db, mailer, PUBLIC_URL);
@@ -824,6 +889,7 @@ function start() {
   for (const sig of ['SIGTERM', 'SIGINT']) {
     process.on(sig, () => {
       console.log(`[raptor] ${sig}: chiusura`);
+      usage.flush();
       try { db.raw.close(); } catch { /* già chiuso */ }
       process.exit(0);
     });
@@ -836,4 +902,4 @@ function start() {
 }
 
 if (require.main === module) start();
-module.exports = { app, start };
+module.exports = { app, start, fullSyncWaiting };
