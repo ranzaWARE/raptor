@@ -3692,7 +3692,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     const n = (x) => (x == null ? '–' : Number(x).toLocaleString('it-IT'));
     const ms = (x) => (x == null ? '–' : `${n(x)} ms`);
     const dd = (d) => (d ? cap(longDate(d)) : '–');
-    const mb = (x) => `${(x < 10 ? Number(x.toFixed(1)) : Math.round(x)).toLocaleString('it-IT')} MB`;
+    const mb = (x) => (x < 1 ? 'meno di 1 MB' : `${(x < 10 ? Number(x.toFixed(1)) : Math.round(x)).toLocaleString('it-IT')} MB`);
     const lv = ['', 'warn', 'bad'][s.capacity.level];
     const maxA = Math.max(1, ...s.days.map((d) => d.active));
     const o = s.overview, h = s.health, sv = s.server, t = s.totals;
