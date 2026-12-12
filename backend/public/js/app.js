@@ -1322,6 +1322,27 @@
   $('#q').addEventListener('input', (e) => { ui.q = e.target.value; paintFilters(); render(); });
   $('#btnSettings').addEventListener('click', openSettings);
 
+  // ── Chi sono, anche senza rete ──────────────────────────────
+  // L'ultimo profilo avuto dal server (/api/me) resta sul dispositivo: senza
+  // rete il saluto e le persone dei progetti usano quello, non lo username.
+  // Vale solo per lo stesso server e lo stesso account.
+  const ME_KEY = 'raptor.me';
+  const meScope = () => S.isApp ? `${S.server()?.url || ''}|${S.server()?.user || ''}` : location.origin;
+  function setUser(u) {
+    ui.user = u || null;
+    try {
+      if (u) localStorage.setItem(ME_KEY, JSON.stringify({ scope: meScope(), user: { id: u.id, username: u.username, displayName: u.displayName, firstName: u.firstName, lastName: u.lastName } }));
+    } catch {}
+  }
+  function knownUser() {
+    if (ui.user) return ui.user;
+    try {
+      const c = JSON.parse(localStorage.getItem(ME_KEY) || 'null');
+      if (c && c.user && c.scope === meScope() && (S.isApp || String(c.user.id) === localStorage.getItem('raptor.owner'))) return c.user;
+    } catch {}
+    return null;
+  }
+
   // ── L'ingresso di Raptor all'apertura ───────────────────────
   // Corre dentro, frena, ruggisce e saluta; poi lascia il posto all'app.
   // Un tocco lo salta; si spegne da Impostazioni.
@@ -1332,7 +1353,8 @@
     const d = today();
     const n = d.late.length + d.todayAll.length;
     const h = new Date().getHours();
-    const who = (ui.user?.displayName || S.server?.()?.user || '').split(/\s+/)[0];
+    const me = knownUser();
+    const who = (me?.displayName || S.server?.()?.user || '').split(/\s+/)[0];
     const hello = (h < 13 ? 'Buongiorno' : h < 18 ? 'Buon pomeriggio' : 'Buonasera') + (who ? ', ' + who : '');
     const line = n ? `${n} task per oggi${d.next ? ' · il prossimo alle ' + d.next.due_time : ''}` : 'Oggi niente in programma';
     return `<span class="kicker"><i class="amber"></i>Raptor</span><b>${esc(hello)}</b><span>${esc(line)}</span>`;
@@ -3250,7 +3272,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       const f = e.target;
       try {
         const r = await S.api('/api/me/profile', { method: 'PUT', body: { firstName: f.firstName.value, lastName: f.lastName.value, displayName: f.displayName.value } });
-        ui.user = r.user; toast('Profilo salvato'); openSettings();
+        setUser(r.user); toast('Profilo salvato'); openSettings();
       } catch (err) { toast(err.message); }
     }));
     const side = $('#sideSheet');
@@ -3537,13 +3559,13 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
           if (S.status().error && !confirm('Alcune modifiche non sono arrivate al server e andranno perse. Uscire lo stesso?')) return;
           await S.api('/api/logout', { body: {} });
           S.resetLocal();
-          for (const k of ['raptor.saved', 'raptor.places', 'raptor.pomo', 'raptor.owner']) localStorage.removeItem(k);
+          for (const k of ['raptor.saved', 'raptor.places', 'raptor.pomo', 'raptor.owner', ME_KEY]) localStorage.removeItem(k);
           location.href = '/login.html';
         }
         if (s === 'alarms') return showAlarms();
         if (s === 'syncNow') { await S.sync(); openSettings(); }
         if (s === 'tips') { side.close(); openTips(); }
-        if (s === 'unlink' && confirm('Scollegare il server? I task restano sul telefono.')) { S.setServer(null); openSettings(); }
+        if (s === 'unlink' && confirm('Scollegare il server? I task restano sul telefono.')) { S.setServer(null); ui.user = null; openSettings(); }
         if (s === 'pushOn') { await enablePush(); openSettings(); toast('Notifiche attivate'); }
         if (s === 'pushOff') { await disablePush(); openSettings(); }
         if (s === 'pushTest') { const r = await S.api('/api/push/test', { body: {} }); toast(r.sent ? 'Notifica di prova inviata' : 'Nessun browser iscritto'); }
@@ -3652,7 +3674,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     try {
       if (!/^https?:\/\//.test(url)) throw new Error("L'indirizzo deve iniziare con https://");
       let token = f.token.value.trim();
-      let user = null;
+      let user = null, profile = null;
       if (!token) {
         const res = await fetch(url + '/api/devices/login', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -3660,14 +3682,15 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         });
         const j = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(j.error || 'Accesso non riuscito');
-        token = j.token; user = j.user.username;
+        token = j.token; user = j.user.username; profile = j.user;
       } else {
         const res = await fetch(url + '/api/me', { headers: { Authorization: 'Bearer ' + token } });
         const j = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(j.error || 'Codice non valido');
-        user = j.user.username;
+        user = j.user.username; profile = j.user;
       }
       S.setServer({ url, token, user });
+      setUser(profile.displayName ? profile : null);
       await S.sync();
       toast('Server collegato');
       openSettings();
@@ -3794,7 +3817,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
         const f = e.target;
         try {
           const r = await S.api(`/api/admin/users/${u.id}`, { method: 'PUT', body: { username: f.username.value.trim(), firstName: f.firstName.value, lastName: f.lastName.value, displayName: f.displayName.value, email: f.email.value.trim() } });
-          if (u.id === ui.user.id) ui.user = r.user;
+          if (u.id === ui.user.id) setUser(r.user);
           toast('Utente aggiornato'); draw();
         } catch (err) { toast(err.message); }
       }));
@@ -4097,7 +4120,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
   }
   $('#fTalkSeg').addEventListener('click', (e) => { const b = e.target.closest('[data-talk]'); if (b) { talkTab = b.dataset.talk; paintTalk(); } });
   // @nome nei commenti: evidenziato, e un elenco mentre si scrive.
-  const talkPeople = (pid) => { const l = people(pid); return l.length ? l : [S.me() && { id: S.me(), name: ui.user?.displayName || ui.user?.username || '', username: ui.user?.username || '' }].filter(Boolean); };
+  const talkPeople = (pid) => { const l = people(pid); const u = knownUser(); return l.length ? l : [S.me() && { id: S.me(), name: u?.displayName || u?.username || '', username: u?.username || '' }].filter(Boolean); };
   function mentionHtml(text, pid) {
     const who = talkPeople(pid);
     return esc(text).replace(/(^|[^\p{L}\p{N}._%+-])@([\p{L}\p{N}._-]{2,40})/gu, (m, pre, k) => (P.findPerson(k.replace(/[._-]+$/, ''), who) ? `${pre}<b class="ment">@${k}</b>` : m));
@@ -5395,7 +5418,7 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
     if (!S.isApp) {
       const whoami = async () => {
         const { user } = await S.api('/api/me');
-        ui.user = user;
+        setUser(user);
         if (localStorage.getItem('raptor.owner') !== String(user.id)) { S.resetLocal(); localStorage.setItem('raptor.owner', String(user.id)); }
       };
       try { await whoami(); } catch (e) {
@@ -5424,8 +5447,8 @@ GET    /tasks/:id/comments    POST {"body": "…"}</pre></details>
       if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(refreshPush).then(render).catch(() => {});
     }
     // Nell'app: chi sono sul server collegato (per il saluto col nome e il
-    // profilo). Senza rete resta lo username salvato al collegamento.
-    if (S.isApp && S.hasServer()) S.api('/api/me').then(({ user }) => { if (user) ui.user = user; }).catch(() => {});
+    // profilo). Senza rete resta l'ultimo profilo salvato (knownUser).
+    if (S.isApp && S.hasServer()) S.api('/api/me').then(({ user }) => { if (user) setUser(user); }).catch(() => {});
     const em = new URLSearchParams(location.search).get('email');
     if (em) {
       history.replaceState(null, '', location.pathname);
