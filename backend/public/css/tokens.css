@@ -55,8 +55,13 @@
   --auror-info:         #1d4ed8;
 
   /* ---- Radius ----
-     Single radius for the whole system. No pills, no varied corners. */
+     10 per controlli, Righe e Riquadri; gli altri solo per la forma indicata. */
   --auror-r:            10px;
+  --auror-r-2:          2px;    /* quadratino del dato */
+  --auror-r-3:          3px;    /* quadratino del nome */
+  --auror-r-5:          5px;    /* Distintivo */
+  --auror-r-8:          8px;    /* Interruttore, Voce di menu, interno del Selettore */
+  --auror-r-20:         20px;   /* Fogli */
   /* Legacy aliases — all map to the single radius for backward compat */
   --auror-r-sm:         10px;
   --auror-r-md:         10px;
@@ -149,7 +154,7 @@
      e riquadri non hanno una barra di colore a sinistra o a destra
      (border-left/right spessi, box-shadow inset, ::before verticali) per
      dire categoria, progetto o stato. Il colore si mostra con il
-     quadratino o il pallino accanto al testo (.pdot, 8-9 px) o con un
+     quadratino o il pallino accanto al testo (.pdot, --sq-name o --sq-data) o con un
      badge pieno; il riquadro resta uniforme. Ammesse solo le linee
      sottili e neutre (1 px, --border) che separano colonne o righe.
      Controllato da backend/tests/design.test.js. */
@@ -200,70 +205,24 @@
   --inverse-text:       #e8e8f0;
   --inverse-text-muted: rgba(255,255,255,.35);
 
+  /* Forme base (#225): una misura sola per ogni forma, più alta col dito.
+     Sono altezze minime: se il testo va a capo la forma cresce. */
+  --h-control:          40px;   /* Pulsante, Pulsante icona, Selettore, campo di una riga */
+  --h-chip:             36px;
+  --h-menu:             44px;   /* Voce di menu */
+  --h-row:              52px;   /* Riga */
+  --h-badge:            20px;   /* Distintivo */
+  --sq-name:            12px;   /* quadratino accanto al nome del progetto */
+  --sq-data:            8px;    /* quadratino fra i dati di un task o davanti a un titolo */
+
   /* Etichette in maiuscoletto: ambra scura leggibile sul chiaro */
   --kick:               #946000;
 
   color-scheme: light;
 }
-
-/* =========================================================
-   AUROR Switch — single source of truth.
-   Used in design-system.html (Components) and settings.html.
-   Markup:
-     <label class="aurorSwitch">
-       <input type="checkbox">
-       <span class="track"><span class="thumb"></span></span>
-       <span>Label</span>           // optional, only when inline next to text
-     </label>
-   ========================================================= */
-.aurorSwitch{
-  --aurorSw-w: 44px;
-  --aurorSw-h: 24px;
-  --aurorSw-pad: 3px;
-  --aurorSw-thumb: 16px;
-  position: relative;
-  display: inline-flex; align-items: center; gap: 10px;
-  cursor: pointer; user-select: none;
-  font-size: 12px; color: var(--text-secondary);
-}
-.aurorSwitch input{
-  position: absolute; opacity: 0; pointer-events: none;
-  width: 0; height: 0;
-}
-.aurorSwitch .track{
-  box-sizing: border-box;
-  width: var(--aurorSw-w); height: var(--aurorSw-h);
-  flex-shrink: 0;
-  border-radius: 7px;
-  background: var(--surface-sunken);
-  border: 1px solid var(--border);
-  position: relative;
-  transition:
-    background var(--auror-dur-base) var(--auror-ease),
-    border-color var(--auror-dur-base) var(--auror-ease);
-}
-.aurorSwitch .thumb{
-  box-sizing: border-box;
-  position: absolute;
-  top: var(--aurorSw-pad);
-  left: var(--aurorSw-pad);
-  width: var(--aurorSw-thumb); height: var(--aurorSw-thumb);
-  border-radius: 4px;
-  background: var(--text-muted);
-  transition:
-    left var(--auror-dur-base) var(--auror-ease),
-    background var(--auror-dur-base) var(--auror-ease);
-}
-.aurorSwitch input:checked + .track{
-  background: var(--state-bg);
-  border-color: var(--state-bg);
-}
-.aurorSwitch input:checked + .track .thumb{
-  left: calc(var(--aurorSw-w) - var(--aurorSw-thumb) - var(--aurorSw-pad) - 2px);
-  background: var(--state-text);
-}
-.aurorSwitch input:focus-visible + .track{
-  box-shadow: var(--focus-ring);
+/* Sul PC le forme sono più basse. Un tablet largo si usa col dito: tiene le misure sopra. */
+@media (min-width: 1280px) and (pointer: fine), (min-width: 1280px) and (pointer: none){
+  :root{ --h-control: 32px; --h-chip: 32px; --h-menu: 36px; }
 }
 
 /* =========================================================
@@ -419,28 +378,3 @@
   transition: none !important;
   animation: none !important;
 }
-
-/* Switch in e-ink: outlined track, solid ink thumb when on.
-   State is also spelled out with I / O — the thumb covers the inactive
-   letter, so the visible glyph is always the current state. */
-[data-theme="eink"] .aurorSwitch .track{ background: #fff; border-color: #000; }
-[data-theme="eink"] .aurorSwitch .thumb{
-  background: #fff; border: 1px solid #000;
-  top: calc(var(--aurorSw-pad) + 1px); left: calc(var(--aurorSw-pad) + 1px);
-  width: calc(var(--aurorSw-thumb) - 2px); height: calc(var(--aurorSw-thumb) - 2px);
-  border-radius: 3px;
-}
-[data-theme="eink"] .aurorSwitch input:checked + .track .thumb{
-  left: calc(var(--aurorSw-w) - var(--aurorSw-thumb) - var(--aurorSw-pad) - 1px);
-}
-[data-theme="eink"] .aurorSwitch input:checked + .track{ background: #fff; border-color: #000; }
-[data-theme="eink"] .aurorSwitch input:checked + .track .thumb{ background: #000; }
-[data-theme="eink"] .aurorSwitch .track::before,
-[data-theme="eink"] .aurorSwitch .track::after{
-  position: absolute; top: 0; bottom: 0; width: calc(var(--aurorSw-w) / 2);
-  display: flex; align-items: center; justify-content: center;
-  font: 700 11px/1 var(--auror-font);
-  color: #000;
-}
-[data-theme="eink"] .aurorSwitch .track::before{ content: "I"; left: 0; }
-[data-theme="eink"] .aurorSwitch .track::after{ content: "O"; left: calc(var(--aurorSw-w) / 2); }
